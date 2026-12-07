@@ -106,30 +106,63 @@ jobs:
             fi
           done
           proto="${UPDATE_PROTOCOL:-ftps}"
-          dir="${UPDATE_DIR:-public_html/licensing/updates}"
           if [ "$proto" = "sftp" ]; then
             url="sftp://${UPDATE_HOST}:22"
           else
             url="ftp://${UPDATE_HOST}"
           fi
-          script="$RUNNER_TEMP/upload.lftp"
+          settings="$RUNNER_TEMP/settings.lftp"
           {
             echo "set net:max-retries 3"
-            echo "set net:timeout 20"
+            echo "set net:timeout 25"
             echo "set sftp:auto-confirm yes"
             if [ "$proto" != "sftp" ]; then
               echo "set ftp:ssl-force true"
               echo "set ftp:ssl-protect-data true"
-              echo "set ssl:verify-certificate no"
+              echo "set ssl:verify-certificate false"
             fi
-            echo "mkdir -p -f ${dir}"
-            echo "cd ${dir}"
+          } > "$settings"
+
+          # تشخیص محل ورود: اگر ریشه‌ی حساب FTP خانه‌ی هاست باشد، فهرستش public_html دارد و
+          # باید مسیر کامل را بسازیم؛ اگر حساب مستقیم روی پوشه‌ی آپدیت باز شود (حساب FTP
+          # جداگانه‌ی cPanel) همان‌جا آپلود می‌کنیم. UPDATE_DIR دستی، این تشخیص را نادیده می‌گیرد.
+          probe="$RUNNER_TEMP/probe.lftp"
+          { cat "$settings"; echo "cls -1"; echo "bye"; } > "$probe"
+          set +e
+          listing=$(lftp -u "${UPDATE_USER}","${UPDATE_PASS}" "$url" -f "$probe" 2>&1)
+          probe_status=$?
+          set -e
+          if [ "$probe_status" -ne 0 ]; then
+            echo "::error::اتصال به FTP برقرار نشد؛ host/user/pass و پشتیبانی FTPS را بررسی کن."
+            printf '%s\n' "$listing"
+            exit 1
+          fi
+
+          if [ -n "${UPDATE_DIR:-}" ]; then
+            dir="$UPDATE_DIR"
+            echo "مسیر آپلود از UPDATE_DIR: $dir"
+          elif printf '%s\n' "$listing" | tr -d '\r' | grep -qx 'public_html'; then
+            dir="public_html/licensing/updates"
+            echo "ریشه‌ی ورود، خانه‌ی هاست است → $dir"
+          else
+            dir=""
+            echo "حساب FTP مستقیم روی پوشه‌ی آپدیت باز می‌شود → آپلود در همان پوشه"
+          fi
+
+          upload="$RUNNER_TEMP/upload.lftp"
+          {
+            cat "$settings"
+            if [ -n "$dir" ]; then
+              echo "mkdir -p -f ${dir}"
+              echo "cd ${dir}"
+            fi
             echo "mput -O . artifact/*"
+            echo "pwd"
             echo "cls -1"
             echo "bye"
-          } > "$script"
-          echo "آپلود به ${proto} روی ${UPDATE_HOST} در ${dir}"
-          lftp -u "${UPDATE_USER}","${UPDATE_PASS}" "$url" -f "$script"
+          } > "$upload"
+          echo "آپلود با ${proto} به ${UPDATE_HOST}"
+          lftp -u "${UPDATE_USER}","${UPDATE_PASS}" "$url" -f "$upload"
 
       # فایل‌های نسخه‌های قبلی روی هاست را پاک نکن؛ blockmap قدیمی برای دانلود تفاضلی
       # (چند مگابایت به‌جای صد مگابایت) لازم است.

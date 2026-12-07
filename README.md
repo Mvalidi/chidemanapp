@@ -113,7 +113,12 @@ npm run dist:win      # ساخت نصب‌کننده ویندوز (NSIS) — ر�
    | `UPDATE_HOST` | دامنه‌ی هاست، مثلاً `chidmanvalidi.ir` |
    | `UPDATE_USER` | نام کاربری FTP |
    | `UPDATE_PASS` | رمز FTP |
-   | `UPDATE_DIR` | `public_html/licensing/updates` |
+   | `UPDATE_DIR` | اختیاری؛ معمولاً خالی بگذار |
+
+   اگر `UPDATE_DIR` خالی باشد، workflow خودش تشخیص می‌دهد: وقتی با حساب اصلی cPanel وارد شود
+   (ریشه = خانه‌ی هاست، جایی که `public_html` هست) در `public_html/licensing/updates` آپلود
+   می‌کند و پوشه را می‌سازد؛ وقتی با حساب FTP جداگانه‌ای وارد شود که ریشه‌اش همان پوشه‌ی آپدیت
+   است، مستقیم همان‌جا آپلود می‌کند. فقط اگر مسیر خاصی می‌خواهی، `UPDATE_DIR` را پرش کن.
 
 3. اگر هاست SSH هم دارد می‌توانی `UPDATE_PROTOCOL` را `sftp` بگذاری (پیش‌فرض `ftps` است).
 4. اختیاری: در تب `Variables` متغیری به نام `UPDATE_PUBLIC_URL` با مقدار
