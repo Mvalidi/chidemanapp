@@ -85,11 +85,6 @@ jobs:
           name: windows-installer
           path: artifact
 
-      - name: نصب lftp
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq lftp
-
       - name: آپلود فایل‌های آپدیت روی هاست
         env:
           UPDATE_HOST: ${{ secrets.UPDATE_HOST }}
@@ -106,38 +101,53 @@ jobs:
             fi
           done
           proto="${UPDATE_PROTOCOL:-ftps}"
-          if [ "$proto" = "sftp" ]; then
-            url="sftp://${UPDATE_HOST}:22"
-          else
-            url="ftp://${UPDATE_HOST}"
-          fi
-          settings="$RUNNER_TEMP/settings.lftp"
-          {
-            echo "set net:max-retries 3"
-            echo "set net:timeout 25"
-            echo "set sftp:auto-confirm yes"
-            if [ "$proto" != "sftp" ]; then
-              echo "set ftp:ssl-force true"
-              echo "set ftp:ssl-protect-data true"
-              echo "set ssl:verify-certificate false"
-            fi
-          } > "$settings"
+          candidates=("$UPDATE_HOST")
+          case "$UPDATE_HOST" in
+            ftp.* | www.* | sftp.*) ;;
+            *) candidates+=("ftp.$UPDATE_HOST") ;;
+          esac
 
-          # تشخیص محل ورود: اگر ریشه‌ی حساب FTP خانه‌ی هاست باشد، فهرستش public_html دارد و
-          # باید مسیر کامل را بسازیم؛ اگر حساب مستقیم روی پوشه‌ی آپدیت باز شود (حساب FTP
-          # جداگانه‌ی cPanel) همان‌جا آپلود می‌کنیم. UPDATE_DIR دستی، این تشخیص را نادیده می‌گیرد.
-          probe="$RUNNER_TEMP/probe.lftp"
-          { cat "$settings"; echo "cls -1"; echo "bye"; } > "$probe"
-          set +e
-          listing=$(lftp -u "${UPDATE_USER}","${UPDATE_PASS}" "$url" -f "$probe" 2>&1)
-          probe_status=$?
-          set -e
-          if [ "$probe_status" -ne 0 ]; then
-            echo "::error::اتصال به FTP برقرار نشد؛ host/user/pass و پشتیبانی FTPS را بررسی کن."
-            printf '%s\n' "$listing"
+          # فهرست ریشه‌ی حساب. اگر FTPS برقرار نشد با FTP ساده هم تلاش می‌شود (با هشدار،
+          # تا بدانی رمز رمزنگاری نمی‌شود) و اگر دامنه جواب نداد، ftp.<دامنه> امتحان می‌شود.
+          list_remote() {
+            curl -sS --connect-timeout 20 --max-time 40 ${ssl_args[@]+"${ssl_args[@]}"} \
+              --user "${UPDATE_USER}:${UPDATE_PASS}" "${base_url}/"
+          }
+
+          connected=""
+          for host in "${candidates[@]}"; do
+            if [ "$proto" = "sftp" ]; then
+              base_url="sftp://${host}:22"
+              ssl_args=()
+            else
+              base_url="ftp://${host}"
+              ssl_args=(--ssl-reqd)
+            fi
+            set +e
+            listing=$(list_remote 2>&1)
+            status=$?
+            if [ "$status" -ne 0 ] && [ "${#ssl_args[@]}" -gt 0 ]; then
+              echo "::warning::${host} با FTPS وصل نشد؛ با FTP ساده تلاش می‌شود."
+              ssl_args=()
+              listing=$(list_remote 2>&1)
+              status=$?
+            fi
+            set -e
+            if [ "$status" -eq 0 ]; then
+              connected="$host"
+              break
+            fi
+            echo "اتصال به ${host} برقرار نشد:"
+            printf '%s\n' "$listing" | head -3
+          done
+          if [ -z "$connected" ]; then
+            echo "::error::به هیچ‌کدام از این‌ها وصل نشدم: ${candidates[*]} — UPDATE_USER و UPDATE_PASS را در cPanel چک کن."
             exit 1
           fi
+          echo "متصل شد به ${connected} با ${proto}"
 
+          # تشخیص محل ورود: اگر ریشه‌ی حساب خانه‌ی هاست باشد فهرستش public_html دارد و باید
+          # مسیر کامل ساخته شود؛ اگر حساب مستقیم روی پوشه‌ی آپدیت باز شود، همان‌جا آپلود می‌کنیم.
           if [ -n "${UPDATE_DIR:-}" ]; then
             dir="$UPDATE_DIR"
             echo "مسیر آپلود از UPDATE_DIR: $dir"
@@ -148,21 +158,19 @@ jobs:
             dir=""
             echo "حساب FTP مستقیم روی پوشه‌ی آپدیت باز می‌شود → آپلود در همان پوشه"
           fi
+          target="${dir:+$dir/}"
 
-          upload="$RUNNER_TEMP/upload.lftp"
-          {
-            cat "$settings"
-            if [ -n "$dir" ]; then
-              echo "mkdir -p -f ${dir}"
-              echo "cd ${dir}"
-            fi
-            echo "mput -O . artifact/*"
-            echo "pwd"
-            echo "cls -1"
-            echo "bye"
-          } > "$upload"
-          echo "آپلود با ${proto} به ${UPDATE_HOST}"
-          lftp -u "${UPDATE_USER}","${UPDATE_PASS}" "$url" -f "$upload"
+          echo "آپلود با ${proto} به ${connected} در مسیر ${dir:-.}"
+          for file in artifact/*; do
+            name=$(basename "$file")
+            echo "→ $name ($(du -h "$file" | cut -f1))"
+            curl -sS --connect-timeout 20 --max-time 600 --ftp-create-dirs ${ssl_args[@]+"${ssl_args[@]}"} \
+              --user "${UPDATE_USER}:${UPDATE_PASS}" -T "$file" "${base_url}/${target}${name}"
+            echo
+          done
+
+          echo 'محتوای پوشه‌ی آپدیت روی سرور:'
+          list_remote | tr -d '\r' | sed "s|^|  |" | head -20
 
       # فایل‌های نسخه‌های قبلی روی هاست را پاک نکن؛ blockmap قدیمی برای دانلود تفاضلی
       # (چند مگابایت به‌جای صد مگابایت) لازم است.
