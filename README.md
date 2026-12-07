@@ -76,12 +76,52 @@ npm run dist:win      # ساخت نصب‌کننده ویندوز (NSIS) — ر�
 - اگر لایسنس معتبر نباشد فقط صفحه‌ی «فعال‌سازی» می‌آید؛ بعد از تأیید، برنامه باز می‌شود و همان رکورد در «حساب کاربری» هم دیده می‌شود.
 - فعال‌سازی/تمدید از همان کلید مدیر انجام می‌شود (`admin.php`).
 
-### انتشار آپدیت
+### انتشار آپدیت (خودکار)
 
-1. `version` در `package.json` را بالا ببر (مثلاً `1.0.1`).
-2. `npm run dist:win` (روی ویندوز یا CI) → در `release/` فایل `CabinetDesigner-1.0.1-setup.exe` و `latest.yml` ساخته می‌شود.
-3. هر دو فایل را در `https://chidmanvalidi.ir/licensing/updates/` آپلود کن (پوشه‌ای کنار سرور لایسنس).
-4. برنامه‌ی نصب‌شده در هر اجرا `latest.yml` را می‌خواند، نسخه‌ی جدید را دانلود می‌کند و با تأیید کاربر نصب می‌کند.
+هر انتشار = یک تگ. بقیه‌اش را GitHub انجام می‌دهد: بیلد ویندوز، آپلود روی هاست، و بعد
+نسخه‌ی نصب‌شده‌ی مشتری در اجرای بعدی پیام آپدیت می‌بیند.
+
+1. تغییرات را کامیت کن و نسخه را بالا ببر و تگ بزن (هر سه با یک دستور):
+
+   ```bash
+   npm version patch -m "نسخه %s"
+   git push --follow-tags
+   ```
+
+2. workflow `build-windows` اجرا می‌شود → `CabinetDesigner-<نسخه>-setup.exe` می‌سازد و
+   همان سه فایل (`exe`، `latest.yml`، `exe.blockmap`) را با FTPS روی
+   `public_html/licensing/updates/` می‌گذارد.
+3. برنامه‌ی نصب‌شده در هر اجرا `latest.yml` را می‌خواند؛ اگر نسخه بالاتر بود، می‌پرسد،
+   دانلود می‌کند و با تأیید کاربر نصب می‌کند.
+
+نکته‌ها:
+
+- `version` باید با تگ یکی باشد (workflow خودش این را چک می‌کند و اگر یکی نباشد fail می‌شود).
+- فایل‌های نسخه‌های قبلی را روی هاست پاک نکن؛ `.blockmap` قدیمی برای دانلود تفاضلی لازم است
+  (با وجودش آپدیت چند مگابایت است، نه صد مگابایت).
+- اولین نصب هنوز دستی است؛ آپدیت خودکار از نسخه‌ی بعد از نصب‌شده کار می‌کند.
+- بیلد فقط از روی تگ یا دکمه‌ی `Run workflow` انجام می‌شود (push معمولی روی `main` بیلد نمی‌سازد).
+
+#### تنظیم یک‌باره‌ی سرور و گیت‌هاب
+
+1. در cPanel یک حساب FTP با مسیر `public_html/licensing/updates` بساز (یا از حساب اصلی
+   استفاده کن و `UPDATE_DIR` را همان مسیر بده).
+2. در GitHub → `Settings` → `Secrets and variables` → `Actions` → `New repository secret`:
+
+   | نام | مقدار |
+   |---|---|
+   | `UPDATE_HOST` | دامنه‌ی هاست، مثلاً `chidmanvalidi.ir` |
+   | `UPDATE_USER` | نام کاربری FTP |
+   | `UPDATE_PASS` | رمز FTP |
+   | `UPDATE_DIR` | `public_html/licensing/updates` |
+
+3. اگر هاست SSH هم دارد می‌توانی `UPDATE_PROTOCOL` را `sftp` بگذاری (پیش‌فرض `ftps` است).
+4. اختیاری: در تب `Variables` متغیری به نام `UPDATE_PUBLIC_URL` با مقدار
+   `https://chidmanvalidi.ir/licensing/updates` بساز تا workflow بعد از آپلود، خودِ
+   `latest.yml` را از اینترنت بخواند و موفقیت را تأیید کند.
+5. پوشه‌ی `updates` باید از اینترنت بدون رمز و بدون `403` قابل خواندن باشد. آدرس این پوشه
+   همان `build.publish[0].url` در `package.json` است؛ اگر مسیر را عوض کردی، آن را هم عوض کن
+   و یک نسخه‌ی جدید بساز (آدرس داخل `resources/app-update.yml` بسته‌بندی می‌شود).
 
 تست آپدیت روی لوکال: `npx http-server release -p 8080` و بعد
 `CABINET_UPDATE_URL=http://localhost:8080 npm run desktop` (فقط بیلد `dist:dir` قابل تست است، نه حالت dev).

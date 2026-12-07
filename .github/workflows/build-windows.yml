@@ -1,6 +1,18 @@
-# ساخت نصب‌کننده ویندوز (NSIS) روی گیت‌هاب.
-# چون ساخت exe از مک/لینوکس قابل اعتماد نیست، این workflow فایل نصب را می‌سازد:
-# Actions → build-windows → Run workflow  (یا با زدن تگ v*)
+# ساخت نصب‌کننده ویندوز (NSIS) و انتشار خودکار آپدیت.
+# اجرا: Actions → build-windows → Run workflow   یا   git tag v1.0.1 && git push --tags
+#
+# مرحله‌ی «ساخت» روی ویندوز انجام می‌شود (ساخت exe از مک قابل اعتماد نیست) و مرحله‌ی
+# «آپلود» همان سه فایل آپدیت (exe، latest.yml، blockmap) را روی هاست می‌گذارد؛
+# بعد از آن نسخه‌ی نصب‌شده در هر اجرا latest.yml را می‌خواند و خودش را آپدیت می‌کند.
+#
+# کلیدها در Settings → Secrets and variables → Actions:
+#   UPDATE_HOST       دامنه‌ی هاست (مثلاً chidmanvalidi.ir)
+#   UPDATE_USER       نام کاربری FTP/SFTP
+#   UPDATE_PASS       رمز FTP/SFTP
+#   UPDATE_DIR        پوشه‌ی مقصد (پیش‌فرض public_html/licensing/updates)
+#   UPDATE_PROTOCOL   اختیاری: ftps (پیش‌فرض) یا sftp
+# و متغیر اختیاری (تب Variables):
+#   UPDATE_PUBLIC_URL آدرس عمومی همان پوشه، برای بررسی وضعیت بعد از آپلود
 name: build-windows
 
 on:
@@ -9,8 +21,11 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
 jobs:
-  windows:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,13 +38,32 @@ jobs:
       - name: نصب وابستگی‌ها
         run: npm ci
 
+      # تگ v1.0.1 باید با version در package.json یکی باشد؛ وگرنه نسخه‌ی نصب‌شده
+      # هیچ‌وقت آپدیت را نمی‌بیند.
+      - name: هم‌خوانی نسخه با تگ
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          tag="${GITHUB_REF_NAME#v}"
+          echo "package.json=$pkg   tag=$tag"
+          if [ "$pkg" != "$tag" ]; then
+            echo "::error::نسخه‌ی package.json ($pkg) با تگ ($tag) یکی نیست."
+            exit 1
+          fi
+
       - name: تست و لینت
         run: |
           npm run lint
+          npm test
           npm run build
 
       - name: ساخت نصب‌کننده ویندوز
-        run: npx electron-builder --win nsis --publish never
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: فهرست خروجی
+        shell: bash
+        run: ls -lh release
 
       - name: آپلود فایل‌های انتشار
         uses: actions/upload-artifact@v4
@@ -37,5 +71,78 @@ jobs:
           name: windows-installer
           path: |
             release/*.exe
+            release/*.blockmap
             release/latest.yml
           if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: artifact
+
+      - name: نصب lftp
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lftp
+
+      - name: آپلود فایل‌های آپدیت روی هاست
+        env:
+          UPDATE_HOST: ${{ secrets.UPDATE_HOST }}
+          UPDATE_USER: ${{ secrets.UPDATE_USER }}
+          UPDATE_PASS: ${{ secrets.UPDATE_PASS }}
+          UPDATE_DIR: ${{ secrets.UPDATE_DIR }}
+          UPDATE_PROTOCOL: ${{ secrets.UPDATE_PROTOCOL }}
+        run: |
+          set -euo pipefail
+          for v in UPDATE_HOST UPDATE_USER UPDATE_PASS; do
+            if [ -z "${!v}" ]; then
+              echo "::error::کلید $v در GitHub Secrets تنظیم نشده است."
+              exit 1
+            fi
+          done
+          proto="${UPDATE_PROTOCOL:-ftps}"
+          dir="${UPDATE_DIR:-public_html/licensing/updates}"
+          if [ "$proto" = "sftp" ]; then
+            url="sftp://${UPDATE_HOST}:22"
+          else
+            url="ftp://${UPDATE_HOST}"
+          fi
+          script="$RUNNER_TEMP/upload.lftp"
+          {
+            echo "set net:max-retries 3"
+            echo "set net:timeout 20"
+            echo "set sftp:auto-confirm yes"
+            if [ "$proto" != "sftp" ]; then
+              echo "set ftp:ssl-force true"
+              echo "set ftp:ssl-protect-data true"
+              echo "set ssl:verify-certificate no"
+            fi
+            echo "mkdir -p -f ${dir}"
+            echo "cd ${dir}"
+            echo "mput -O . artifact/*"
+            echo "cls -1"
+            echo "bye"
+          } > "$script"
+          echo "آپلود به ${proto} روی ${UPDATE_HOST} در ${dir}"
+          lftp -u "${UPDATE_USER}","${UPDATE_PASS}" "$url" -f "$script"
+
+      # فایل‌های نسخه‌های قبلی روی هاست را پاک نکن؛ blockmap قدیمی برای دانلود تفاضلی
+      # (چند مگابایت به‌جای صد مگابایت) لازم است.
+      - name: بررسی فایل آپدیت روی سرور
+        if: vars.UPDATE_PUBLIC_URL != ''
+        env:
+          PUBLIC_URL: ${{ vars.UPDATE_PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          base="${PUBLIC_URL%/}"
+          echo "بررسی $base/latest.yml"
+          for i in 1 2 3; do
+            if curl -fsS "$base/latest.yml" -o /tmp/latest.yml; then break; fi
+            sleep 10
+          done
+          head -6 /tmp/latest.yml
