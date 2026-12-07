@@ -9,7 +9,7 @@
 #   UPDATE_HOST       دامنه‌ی هاست (مثلاً chidmanvalidi.ir)
 #   UPDATE_USER       نام کاربری FTP/SFTP
 #   UPDATE_PASS       رمز FTP/SFTP
-#   UPDATE_DIR        پوشه‌ی مقصد (پیش‌فرض public_html/licensing/updates)
+#   UPDATE_DIR        اختیاری؛ مسیر FTP کامل مقصد (پیش‌فرض public_html/chidmanvalidi.ir/ChidemanHv)
 #   UPDATE_PROTOCOL   اختیاری: ftps (پیش‌فرض) یا sftp
 # و متغیر اختیاری (تب Variables):
 #   UPDATE_PUBLIC_URL آدرس عمومی همان پوشه، برای بررسی وضعیت بعد از آپلود
@@ -152,7 +152,8 @@ jobs:
             dir="$UPDATE_DIR"
             echo "مسیر آپلود از UPDATE_DIR: $dir"
           elif printf '%s\n' "$listing" | tr -d '\r' | grep -qx 'public_html'; then
-            dir="public_html/licensing/updates"
+            # مسیر واقعی addon-domain این پروژه روی هاست.
+            dir="public_html/chidmanvalidi.ir/ChidemanHv"
             echo "ریشه‌ی ورود، خانه‌ی هاست است → $dir"
           else
             dir=""

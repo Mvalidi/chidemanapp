@@ -116,16 +116,17 @@ npm run dist:win      # ساخت نصب‌کننده ویندوز (NSIS) — ر�
    | `UPDATE_DIR` | اختیاری؛ معمولاً خالی بگذار |
 
    اگر `UPDATE_DIR` خالی باشد، workflow خودش تشخیص می‌دهد: وقتی با حساب اصلی cPanel وارد شود
-   (ریشه = خانه‌ی هاست، جایی که `public_html` هست) در `public_html/licensing/updates` آپلود
-   می‌کند و پوشه را می‌سازد؛ وقتی با حساب FTP جداگانه‌ای وارد شود که ریشه‌اش همان پوشه‌ی آپدیت
+   (ریشه = خانه‌ی هاست، جایی که `public_html` هست) در `public_html/chidmanvalidi.ir/ChidemanHv`
+   آپلود می‌کند و پوشه را می‌سازد؛ وقتی با حساب FTP جداگانه‌ای وارد شود که ریشه‌اش همان پوشه‌ی آپدیت
    است، مستقیم همان‌جا آپلود می‌کند. فقط اگر مسیر خاصی می‌خواهی، `UPDATE_DIR` را پرش کن.
 
 3. اگر هاست SSH هم دارد می‌توانی `UPDATE_PROTOCOL` را `sftp` بگذاری (پیش‌فرض `ftps` است).
 4. اختیاری: در تب `Variables` متغیری به نام `UPDATE_PUBLIC_URL` با مقدار
-   `https://chidmanvalidi.ir/licensing/updates` بساز تا workflow بعد از آپلود، خودِ
+   `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv` بساز تا workflow بعد از آپلود، خودِ
    `latest.yml` را از اینترنت بخواند و موفقیت را تأیید کند.
 5. پوشه‌ی `updates` باید از اینترنت بدون رمز و بدون `403` قابل خواندن باشد. آدرس این پوشه
-   همان `build.publish[0].url` در `package.json` است؛ اگر مسیر را عوض کردی، آن را هم عوض کن
+   همان `build.publish[0].url` در `package.json` است؛ مسیر عمومی فعلی
+   `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv/` است. اگر مسیر را عوض کردی، آن را هم عوض کن
    و یک نسخه‌ی جدید بساز (آدرس داخل `resources/app-update.yml` بسته‌بندی می‌شود).
 
 تست آپدیت روی لوکال: `npx http-server release -p 8080` و بعد
