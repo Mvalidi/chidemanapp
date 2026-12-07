@@ -12,7 +12,6 @@ import { buildAppliance } from './appliances3d.js'
 const WALL_THICKNESS = 100
 const DOOR_THICKNESS = 18
 const DEFAULT_DEPTH = 100
-const FLOOR_COLOR = 0xe2e8f0
 const WALL_COLOR = 0xcbd5e1
 const BUILT_COLOR = 0xd6b98c
 const DOOR_COLOR = 0xf8fafc
@@ -55,6 +54,7 @@ export function roomSize(layout) {
     D: Math.max(1, b.D),
     H: layout.roomHeight,
     plinth: layout.plinth || 0,
+    // مختصات واقعی اتاق ممکن است از صفر شروع نشوند؛ دوربین باید با همین مبدأ هم‌راستا باشد.
     minX: b.minX,
     minY: b.minY,
     maxX: b.maxX,
@@ -72,9 +72,14 @@ export function wallSpace(layout, wallId) {
   const geo = room.geo
   const frame = geo.byId[wallId] || geo.walls[0]
   if (!frame) return null
+  // چرخش Y در Three.js محور محلی x را به (cos(theta), -sin(theta)) می‌برد؛
+  // با theta برابر زاویه‌ی نقشه، مؤلفه‌ی y نقشه به z با علامت درست تبدیل می‌شود.
   const theta = Math.atan2(frame.dir.y, frame.dir.x)
-  // بردار عمود محلی z در نقشه: (dir.y, -dir.x)
-  const sw = frame.dir.y * frame.inward.x - frame.dir.x * frame.inward.y >= 0 ? 1 : -1
+  // محور عمق محلی z پس از چرخش در نقشه برابر (sin(theta), -cos(theta)) است؛
+  // چون y نقشه رو به پایین است، مؤلفه‌ی y این‌جا منفی می‌شود.
+  // علامت sw آن را با نرمال داخلی واقعی هم‌جهت می‌کند تا عمق ماژول داخل اتاق باشد.
+  const localDepthInPlan = { x: frame.dir.y, y: -frame.dir.x }
+  const sw = localDepthInPlan.x * frame.inward.x + localDepthInPlan.y * frame.inward.y >= 0 ? 1 : -1
   return {
     ...room,
     frame,
@@ -93,8 +98,8 @@ export function wallSpace(layout, wallId) {
 // aspect نسبت عرض/ارتفاع کادر است تا روی صفحه‌های پهن هم نما بُرش نخورد.
 // opts.pad حاشیه‌ی اختیاری (پیش‌فرض ۱٫۱۲) و opts.inset فاصله‌ی پیش‌آمدگی ماژول‌ها از دیوار است:
 // کابینت‌های همان دیوار به دوربین نزدیک‌ترند، پس بدون این فاصله لبه‌هایشان از کادر بیرون می‌زند.
-export function cameraFor(viewId, { W, D, H }, aspect = 1.6, opts = {}) {
-  const cx = W / 2
+export function cameraFor(viewId, { W, D, H, minX = 0 }, aspect = 1.6, opts = {}) {
+  const cx = minX + W / 2
   const cy = H / 2
   const cz = D / 2
   const far = Math.max(W, D, H)
@@ -129,11 +134,11 @@ export function cameraFor(viewId, { W, D, H }, aspect = 1.6, opts = {}) {
     }
     case 'left': {
       const d = dist(D, H) + inset
-      return { position: [d, cy, cz], target: [0, cy, cz] }
+      return { position: [minX + d, cy, cz], target: [minX, cy, cz] }
     }
     case 'right': {
       const d = dist(D, H) + inset
-      return { position: [W - d, cy, cz], target: [W, cy, cz] }
+      return { position: [minX + W - d, cy, cz], target: [minX + W, cy, cz] }
     }
     case 'top': {
       // فاصله‌ی کادر پلان، و همیشه بالاتر از دیوارها تا لبه‌ی دیوارها جلوی دید را نگیرد
@@ -142,9 +147,9 @@ export function cameraFor(viewId, { W, D, H }, aspect = 1.6, opts = {}) {
       return { position: [cx, d, cz + 1], target: [cx, 0, cz] }
     }
     case 'all':
-      return { position: [W + far * 1.5, H + far, D + far * 1.5], target: [cx, cy, cz] }
+      return { position: [minX + W + far * 1.5, H + far, D + far * 1.5], target: [cx, cy, cz] }
     default:
-      return { position: [W + far * 0.8, H + far * 0.6, D + far * 0.8], target: [cx, cy, cz] }
+      return { position: [minX + W + far * 0.8, H + far * 0.6, D + far * 0.8], target: [cx, cy, cz] }
   }
 }
 
@@ -231,6 +236,8 @@ function addBox(group, size, center, color, opts = {}) {
     metalness: opts.metalness ?? 0.04,
     transparent: opacity < 1 || Boolean(opts.transparent),
     opacity,
+    // دیوارهای نیمه‌شفاف نباید عمق قطعات پیش‌آمده را قفل کنند.
+    depthWrite: opts.depthWrite === undefined ? true : opts.depthWrite,
     polygonOffset: layer > 0,
     polygonOffsetFactor: layer,
     polygonOffsetUnits: layer,
@@ -574,24 +581,10 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
   const group = new THREE.Group()
   const hiddenMap = hidden || {}
 
-  // کف: چندضلعی واقعی اتاق (هر زاویه‌ای) در صفحه‌ی افقی
-  const shape = new THREE.Shape()
-  geo.points.forEach((point, i) => {
-    const x = point.x
-    const y = room.maxY - point.y
-    if (i === 0) shape.moveTo(x, y)
-    else shape.lineTo(x, y)
-  })
-  const floor = new THREE.Mesh(
-    new THREE.ShapeGeometry(shape),
-    new THREE.MeshStandardMaterial({ color: FLOOR_COLOR, roughness: 0.9, side: THREE.DoubleSide }),
-  )
-  floor.rotation.x = Math.PI / 2
-  floor.receiveShadow = true
-  group.add(floor)
-
   const grid = new THREE.GridHelper(Math.max(room.W, room.D) * 3, 30, 0x94a3b8, 0xcbd5e1)
   grid.position.set(room.minX + room.W / 2, 1, room.minY + room.D / 2)
+  grid.renderOrder = 1
+  grid.material.depthWrite = false
   group.add(grid)
 
   // دیوارها: نوار ضخامت‌دار بیرون هر ضلع اتاق، با چرخش همان ضلع
@@ -606,7 +599,7 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
       [space.length, H, thickness],
       [space.length / 2, H / 2, (-space.sw * thickness) / 2],
       WALL_COLOR,
-      { opacity: 0.3, castShadow: false, offset: DEPTH_WALL },
+      { opacity: 0.3, castShadow: false, depthWrite: false, offset: DEPTH_WALL },
     )
   })
 

@@ -1,7 +1,7 @@
 {
   "name": "architect-cabinet-app",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.3",
   "description": "نرم‌افزار طراحی و تولید کابینت (نسخه دسکتاپ)",
   "author": "Zaribaf",
   "type": "module",
@@ -38,8 +38,8 @@
   },
   "build": {
     "appId": "ir.chidmanvalidi.cabinetdesigner",
-    "productName": "CabinetDesigner",
-    "artifactName": "CabinetDesigner-${version}-setup.${ext}",
+    "productName": "چیدمان",
+    "artifactName": "Chideman-${version}-setup.${ext}",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -72,7 +72,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "طراحی کابینت",
+      "shortcutName": "چیدمان",
       "deleteAppDataOnUninstall": false
     },
     "mac": {

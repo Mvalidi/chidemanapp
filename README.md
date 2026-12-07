@@ -88,9 +88,8 @@ npm run dist:win      # ساخت نصب‌کننده ویندوز (NSIS) — ر�
    git push --follow-tags
    ```
 
-2. workflow `build-windows` اجرا می‌شود → `CabinetDesigner-<نسخه>-setup.exe` می‌سازد و
-   همان سه فایل (`exe`، `latest.yml`، `exe.blockmap`) را با FTPS روی
-   `public_html/licensing/updates/` می‌گذارد.
+2. workflow `build-windows` اجرا می‌شود → `Chideman-<نسخه>-setup.exe` می‌سازد و
+   همان سه فایل (`exe`، `latest.yml`، `exe.blockmap`) را با FTPS روی پوشه‌ی آپدیت هاست می‌گذارد.
 3. برنامه‌ی نصب‌شده در هر اجرا `latest.yml` را می‌خواند؛ اگر نسخه بالاتر بود، می‌پرسد،
    دانلود می‌کند و با تأیید کاربر نصب می‌کند.
 

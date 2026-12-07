@@ -1,5 +1,5 @@
 # ساخت نصب‌کننده ویندوز (NSIS) و انتشار خودکار آپدیت.
-# اجرا: Actions → build-windows → Run workflow   یا   git tag v1.0.1 && git push --tags
+# اجرا: Actions → build-windows → Run workflow   یا   git tag v1.0.3 && git push --tags
 #
 # مرحله‌ی «ساخت» روی ویندوز انجام می‌شود (ساخت exe از مک قابل اعتماد نیست) و مرحله‌ی
 # «آپلود» همان سه فایل آپدیت (exe، latest.yml، blockmap) را روی هاست می‌گذارد؛
@@ -38,7 +38,7 @@ jobs:
       - name: نصب وابستگی‌ها
         run: npm ci
 
-      # تگ v1.0.1 باید با version در package.json یکی باشد؛ وگرنه نسخه‌ی نصب‌شده
+      # تگ v1.0.3 باید با version در package.json یکی باشد؛ وگرنه نسخه‌ی نصب‌شده
       # هیچ‌وقت آپدیت را نمی‌بیند.
       - name: هم‌خوانی نسخه با تگ
         if: startsWith(github.ref, 'refs/tags/v')

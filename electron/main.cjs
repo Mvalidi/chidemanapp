@@ -244,7 +244,7 @@ function createWindow(startup) {
     minHeight: 680,
     show: false,
     backgroundColor: '#f5f2ec',
-    title: 'طراحی و تولید کابینت',
+    title: 'چیدمان',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),

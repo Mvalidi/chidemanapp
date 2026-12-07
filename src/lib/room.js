@@ -263,7 +263,7 @@ export function roomGeometry(room) {
     const frame = {
       id: wall.id,
       name: wall.name || '',
-      label: wall.name || `دیوار ${index + 1}`,
+      label: wallDirectionLabel(wall.id) || wall.name || `دیوار ${index + 1}`,
       index,
       from: { ...a },
       to: { ...b },
@@ -313,6 +313,12 @@ export function withSyncedWalls(layout) {
   if (!layout) return layout
   const room = normalizeRoom(layout)
   return { ...layout, room, walls: wallLengthMap(room) }
+}
+
+// نام استاندارد جهات در تمام نماها باید یکی باشد تا «روبه‌رو» در نقشه و سه‌بعدی همان دیوار باشد.
+export const STANDARD_WALL_LABELS = { front: 'روبه‌رو', back: 'پشت', right: 'راست', left: 'چپ' }
+export function wallDirectionLabel(id) {
+  return STANDARD_WALL_LABELS[id] || ''
 }
 
 // فهرست دیوارها برای منوها و حلقه‌ها: [{ id, label }] به ترتیب ذخیره‌شده
@@ -380,6 +386,18 @@ export function appendPoint(input, { x, y }) {
   return room
 }
 
+// افزودن یک دیوار مستقل با دو نقطه؛ هر جفت کلیک یک دیوار جداست و به زنجیره‌ی قبلی وصل نمی‌شود.
+export function addFreeWall(input, start, end) {
+  const room = toRoom(input)
+  const from = room.points.length
+  room.points.push({ id: uid('pt'), x: round(start.x), y: round(start.y) })
+  const to = room.points.length
+  room.points.push({ id: uid('pt'), x: round(end.x), y: round(end.y) })
+  room.walls.push({ id: uid('w'), name: '', from, to, thickness: DEFAULT_WALL_THICKNESS })
+  room.closed = false
+  return room
+}
+
 // بستن اتاق: دیوار آخرین نقطه تا نقطه‌ی اول اضافه می‌شود
 export function closeRoom(input) {
   const room = toRoom(input)
@@ -429,7 +447,7 @@ export function removePoint(input, index) {
   return { points, walls, closed: room.closed, flip: room.flip }
 }
 
-// شکافتن یک دیوار با نقطه‌ی تازه (افزودن گوشه در وسط یک دیوار)
+// شکافتن یک دیوار با نقطه‌ی تازه (افزودن گوشه در هر محل دیوار)
 export function insertPointOnWall(input, wallId, t = 0.5) {
   const room = toRoom(input)
   const idx = room.walls.findIndex((w) => w.id === wallId)

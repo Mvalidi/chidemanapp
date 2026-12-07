@@ -466,15 +466,15 @@ td.error { background: rgba(251, 113, 133, 0.10); color: var(--danger); font-wei
 .layout-split {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(330px, 0.9fr);
+  grid-template-rows: minmax(560px, 620px);
   gap: 16px;
-  /* هر دو ستون هم‌ارتفاع: ارتفاع ردیف ثابت است و هر دو کارت آن را پر می‌کنند */
-  /* ارتفاع ردیف را نقشه/فرم تعیین می‌کند و هر دو کارت با stretch دقیقاً هم‌ارتفاع می‌شوند */
+  /* ارتفاع ثابت: طول زیاد دیوار فقط مقیاس افقی نقشه را تغییر می‌دهد، نه فرم ماژول. */
   align-items: stretch;
   margin-bottom: 18px;
 }
 .layout-split-plan { min-width: 0; display: flex; min-height: 0; }
 .layout-split-plan .preview { margin: 0; height: 100%; display: flex; flex-direction: column; }
-.layout-split-plan .preview svg { flex: 1 1 auto; min-height: 0; height: auto; }
+.layout-split-plan .preview svg { flex: 1 1 auto; min-height: 0; height: 100%; max-height: 590px; }
 .layout-split-add { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .layout-split-add h3 { margin: 0 0 10px; flex: 0 0 auto; }
 .layout-split-add .card { margin-bottom: 0; }
@@ -513,7 +513,7 @@ td.error { background: rgba(251, 113, 133, 0.10); color: var(--danger); font-wei
 .module-form > .hint { flex: 0 0 auto; margin: 0; font-size: 11.5px; }
 .module-form > .actions { flex: 0 0 auto; margin-top: auto; margin-bottom: 0; }
 @media (max-width: 1180px) {
-  .layout-split { grid-template-columns: 1fr; align-items: start; height: auto; }
+  .layout-split { grid-template-columns: 1fr; grid-template-rows: none; align-items: start; height: auto; }
   .layout-split-plan, .layout-split-plan .preview { display: block; height: auto; }
   .layout-split-plan .preview svg { height: clamp(360px, 52vh, 620px); }
   .layout-split-add, .layout-split-add .card { height: auto; }
@@ -1023,7 +1023,7 @@ tr.row-selected td:first-child { box-shadow: inset -3px 0 0 var(--accent); }
    زیر هم می‌آیند و در فضای پهن کنار هم — همان قاعده‌ی واکنش‌گرای بخش اصلی */
 .pro-pane-layout .pro-pane-body { container-type: inline-size; }
 @container (max-width: 760px) {
-  .pro-pane-layout .layout-split { grid-template-columns: minmax(0, 1fr); align-items: start; height: auto; }
+  .pro-pane-layout .layout-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; align-items: start; height: auto; }
   .pro-pane-layout .layout-split-plan,
   .pro-pane-layout .layout-split-plan .preview { display: block; height: auto; }
   .pro-pane-layout .layout-split-plan .preview svg { height: clamp(250px, 38vh, 420px); }
@@ -1820,18 +1820,18 @@ body.pro-resizing, body.pro-resizing * { cursor: col-resize; user-select: none; 
   position: absolute;
   top: 0;
   left: 0;
-  padding: 3px 9px;
+  padding: 2px 5px;
   border-radius: var(--r-pill);
   background: rgba(15, 23, 42, 0.9);
   color: #f0f9ff;
   border: 1px solid rgba(56, 189, 248, 0.75);
   box-shadow: 0 2px 8px rgba(2, 6, 23, 0.45);
-  font-size: 12.5px;
+  font-size: 6.25px;
   font-weight: 600;
-  letter-spacing: 0.2px;
-  line-height: 1.25;
+  letter-spacing: 0.1px;
+  line-height: 1.2;
   white-space: nowrap;
-  direction: ltr;
+  direction: rtl;
   font-variant-numeric: tabular-nums;
   transition: opacity 120ms var(--ease);
   will-change: transform;

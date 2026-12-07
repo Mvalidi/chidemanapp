@@ -1,12 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import {
   roomGeometry,
-  appendPoint,
-  closeRoom,
-  openRoom,
   movePoint,
   removePoint,
   insertPointOnWall,
+  addFreeWall,
   setWallLength,
   setWallAngle,
   updateWall,
@@ -65,6 +63,7 @@ export default function RoomEditor({ room, onChange }) {
   const geo = useMemo(() => roomGeometry(room), [room])
   const svgRef = useRef(null)
   const [drawing, setDrawing] = useState(false)
+  const [drawStart, setDrawStart] = useState(null)
   const [dragIndex, setDragIndex] = useState(null)
   const [selectedWall, setSelectedWall] = useState(null)
   const [message, setMessage] = useState('')
@@ -102,29 +101,53 @@ export default function RoomEditor({ room, onChange }) {
     return { x: local.x, y: local.y }
   }
 
-  // نقطه‌ی تازه با چسبیدن به زاویه‌های ۱۵ درجه و طول گرد (۱۰ میلی‌متر) ساخته می‌شود
-  const snapped = (target) => {
-    const points = room.points
-    const last = points[points.length - 1]
-    if (!last || room.closed) return { x: Math.round(target.x), y: Math.round(target.y) }
-    const dx = target.x - last.x
-    const dy = target.y - last.y
-    const step = Math.PI / 12
-    let angle = Math.atan2(dy, dx)
-    const near = Math.round(angle / step) * step
-    if (Math.abs(angle - near) < (6 * Math.PI) / 180) angle = near
-    const length = Math.max(300, Math.round(Math.hypot(dx, dy) / 10) * 10)
-    return { x: last.x + Math.cos(angle) * length, y: last.y + Math.sin(angle) * length }
+  const pointOnWall = (target) => {
+    const wall = geo.walls.find((candidate) => {
+      const ax = candidate.from.x; const ay = candidate.from.y
+      const bx = candidate.to.x; const by = candidate.to.y
+      const dx = bx - ax; const dy = by - ay
+      const length2 = dx * dx + dy * dy || 1
+      const ratio = Math.max(0, Math.min(1, ((target.x - ax) * dx + (target.y - ay) * dy) / length2))
+      const px = ax + ratio * dx; const py = ay + ratio * dy
+      return Math.hypot(target.x - px, target.y - py) <= Math.max(90, candidate.thickness * 1.5)
+    })
+    if (!wall) return null
+    const ax = wall.from.x; const ay = wall.from.y
+    const dx = wall.to.x - ax; const dy = wall.to.y - ay
+    const length2 = dx * dx + dy * dy || 1
+    const ratio = Math.max(0.04, Math.min(0.96, ((target.x - ax) * dx + (target.y - ay) * dy) / length2))
+    return { x: ax + ratio * dx, y: ay + ratio * dy }
   }
 
   function handleCanvasClick(event) {
     if (event.target.dataset.vertex) return
+    const raw = toPlan(event)
     if (!drawing) {
-      // کلیک روی زمینه‌ی نقشه، انتخاب دیوار را برمی‌دارد
       setSelectedWall(null)
       return
     }
-    onChange(appendPoint(room, snapped(toPlan(event))))
+    const target = pointOnWall(raw) || (drawStart ? snappedFrom(drawStart, raw) : { x: Math.round(raw.x / 10) * 10, y: Math.round(raw.y / 10) * 10 })
+    if (!drawStart) {
+      setDrawStart(target)
+      setMessage('نقطه‌ی اول ثبت شد؛ برای پایان این دیوار روی نقطه‌ی دوم کلیک کن.')
+      return
+    }
+    if (Math.hypot(target.x - drawStart.x, target.y - drawStart.y) < 20) return
+    onChange(addFreeWall(room, drawStart, target))
+    setDrawStart(null)
+    setMessage('دیوار ثبت شد؛ کلیک بعدی نقطه‌ی اول دیوار جدید است.')
+  }
+
+  function snappedFrom(start, target) {
+    const dx = target.x - start.x
+    const dy = target.y - start.y
+    const distance = Math.hypot(dx, dy)
+    const axisThreshold = Math.max(90, distance * 0.12)
+    let x = target.x
+    let y = target.y
+    if (Math.abs(dx) >= Math.abs(dy) && Math.abs(dy) <= axisThreshold) y = start.y
+    else if (Math.abs(dy) > Math.abs(dx) && Math.abs(dx) <= axisThreshold) x = start.x
+    return { x: Math.round(x / 10) * 10, y: Math.round(y / 10) * 10 }
   }
 
   function startDrag(event, index) {
@@ -159,8 +182,8 @@ export default function RoomEditor({ room, onChange }) {
 
   const startDrawing = () => {
     setDrawing(true)
-    setMessage('روی نقشه کلیک کن تا دیوار بعدی اضافه شود؛ با «پایان ترسیم» تمام می‌شود.')
-    if (room.closed) onChange(openRoom(room))
+    setDrawStart(null)
+    setMessage('کلیک اول مبدأ و کلیک دوم پایان هر دیوار است؛ سپس جفت کلیک بعدی دیوار بعدی را می‌سازد.')
   }
 
   return (
@@ -176,20 +199,11 @@ export default function RoomEditor({ room, onChange }) {
       <div className="actions tabs">
         <button type="button" className={drawing ? 'primary' : ''} onClick={startDrawing}>
           <Icon name="plan" size={15} />
-          افزودن گوشه روی نقشه
+          ترسیم آزاد دیوار
         </button>
-        <button type="button" onClick={() => setDrawing(false)} disabled={!drawing}>
+        <button type="button" onClick={() => { setDrawing(false); setDrawStart(null) }} disabled={!drawing}>
           پایان ترسیم
         </button>
-        {geo.closed ? (
-          <button type="button" onClick={() => onChange(openRoom(room))}>
-            باز کردن اتاق
-          </button>
-        ) : (
-          <button type="button" onClick={() => onChange(closeRoom(room))} disabled={room.points.length < 3}>
-            بستن اتاق
-          </button>
-        )}
         <button type="button" onClick={() => onChange(flipRoomSide(room))} title="برای اتاق باز که سمت داخلش اشتباه افتاده">
           برگرداندن سمت داخل
         </button>
@@ -298,8 +312,10 @@ export default function RoomEditor({ room, onChange }) {
                 opacity={selectedWall === wall.id ? '1' : '0.85'}
                 style={{ cursor: drawing ? 'crosshair' : 'pointer' }}
                 onClick={(event) => {
-                  event.stopPropagation()
-                  if (!drawing) setSelectedWall(wall.id)
+                  if (!drawing) {
+                    event.stopPropagation()
+                    setSelectedWall(wall.id)
+                  }
                 }}
               />
               {selectedWall === wall.id && (

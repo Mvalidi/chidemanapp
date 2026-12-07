@@ -27,6 +27,7 @@ import { buildSheetMap } from './lib/sheets.js'
 import { nowMs, clockText } from './lib/format.js'
 import { readNavCollapsed, saveNavCollapsed } from './lib/theme.js'
 import { cncMeters } from './lib/cnc.js'
+import packageInfo from '../package.json'
 
 // بخش‌های بخش کارفرما. بخش‌های بدون پیاده‌سازی در مراحل بعد تکمیل می‌شوند.
 // بخش‌های پنل کارفرما. بخش‌های لوازم اداری (خرید، برچسب، سند، پروفایل، پشتیبان) زیر
@@ -732,8 +733,8 @@ export default function App() {
             <Icon name="cabinet" size={21} strokeWidth={1.6} />
           </span>
           <span className="brand-text">
-            <h1>طراحی و تولید کابینت</h1>
-            <em>نسخه‌ی دسکتاپ کارگاه</em>
+            <h1>چیدمان</h1>
+            <em>طراحی و تولید کابینت · نسخه {packageInfo.version}</em>
           </span>
         </div>
 

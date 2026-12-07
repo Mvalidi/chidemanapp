@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { VIEWS, roomSize, cameraFor, buildScene, hiddenWallsOf, wallsKey, placementWorldBox } from '../lib/scene3d.js'
-import { roomGeometry } from '../lib/room.js'
+import { roomGeometry, wallDirectionLabel } from '../lib/room.js'
 import HardwareLegend from './HardwareLegend.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 import { MATERIAL_LABELS } from '../lib/parts.js'
@@ -91,7 +91,7 @@ function rebuild(engine, hidden) {
 // دیواری که دوربین پشت آن است، خودکار پنهان می‌شود
 function refreshWalls(engine) {
   if (!engine.layout) return
-  const hidden = hiddenWallsOf(engine.camera.position.toArray(), roomSize(engine.layout))
+  const hidden = engine.fixedWalls ? {} : hiddenWallsOf(engine.camera.position.toArray(), roomSize(engine.layout))
   if (wallsKey(hidden) !== engine.hiddenKey) rebuild(engine, hidden)
 }
 
@@ -372,6 +372,7 @@ export default function View3D({
   const [present, setPresent] = useState(false)
   // نمایش ابعاد روی مدل (طول دیوارها + ابعاد یونیت انتخاب‌شده)
   const [showDims, setShowDims] = useState(true)
+  const [fixedWalls, setFixedWalls] = useState(false)
   const dimRefs = useRef({})
   const leaderRefs = useRef({})
 
@@ -392,6 +393,7 @@ export default function View3D({
     // نسبت کادر برای حساب‌کردن فاصله‌ی دوربین (روی صفحه‌های پهن، نما بُرش نمی‌خورد)
     const cam = cameraFor(view, room, engine && engine.camera ? engine.camera.aspect : 1.6)
     engine.layout = layout
+    engine.fixedWalls = fixedWalls
     engine.bodyThickness = bodyThickness
     engine.countertop = countertop
     engine.plinthSheet = plinthSheet
@@ -406,8 +408,9 @@ export default function View3D({
     engine.camera.position.set(...cam.position)
     engine.controls.target.set(...cam.target)
     engine.controls.update()
-    rebuild(engine, hiddenWallsOf(cam.position, room))
-  }, [layout, view, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties])
+    const hidden = fixedWalls ? {} : hiddenWallsOf(cam.position, room)
+    rebuild(engine, hidden)
+  }, [layout, view, fixedWalls, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties])
 
   // تغییر کارکرد کلیک چپ
   useEffect(() => {
@@ -437,7 +440,7 @@ export default function View3D({
       const off = Math.max(0, wall.thickness) + 220
       return {
         key: `wall-${wall.id}`,
-        text: `${Math.round(wall.length)}`,
+        text: `${wallDirectionLabel(wall.id) || wall.label} · ${Math.round(wall.length)} mm`,
         pos: [mid.x - wall.inward.x * off, H + 220, room.maxY - mid.y + wall.inward.y * off],
       }
     })
@@ -639,6 +642,9 @@ export default function View3D({
           <Icon name="measure" size={15} />
           ابعاد روی مدل
         </button>
+        <button type="button" className={fixedWalls ? 'primary' : ''} onClick={() => setFixedWalls((v) => !v)}>
+          {fixedWalls ? 'دیوارها ثابت هستند' : 'دیوارها خودکار پنهان شوند'}
+        </button>
         <button type="button" onClick={saveShot}>
           <Icon name="camera" size={15} />
           ذخیره‌ی عکس با کیفیت
@@ -656,6 +662,7 @@ export default function View3D({
         نمایش یراق‌آلات روی مدل سه‌بعدی (کره‌های رنگی لولا، دستگیره، ریل و پایه)
       </label>
       <p className="hint">
+        در حالت «دیوارها ثابت هستند» همه‌ی دیوارها هنگام چرخش دیده می‌شوند؛ در حالت خودکار دیوار پشت دوربین برای دیدن داخل اتاق پنهان می‌شود.
         خروجی DAE کل مدل را با واحد متر و رنگ قطعات ذخیره می‌کند؛ در اسکچ‌آپ از File → Import → Collada (.dae) باز کنید.
         هر ماژول یک گروه است و داخل آن هر قطعه (بغل، کف، سقف، پشت، تقسیم طبقه، قفسه، درب، جلوی کشو، کنج گرد) یک
         کامپوننت/گروه جدا با نام خودش است؛ کلیک روی هر وجه یک درب، همان درب را کامل انتخاب می‌کند و برای رسیدن به کل

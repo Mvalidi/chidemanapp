@@ -17,13 +17,13 @@ import {
   DEFAULT_PROFILE,
 } from '../src/lib/storage.js'
 import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes } from '../src/lib/layout.js'
-import { roomGeometry, defaultRoom, movePoint, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon } from '../src/lib/room.js'
+import { roomGeometry, defaultRoom, movePoint, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel } from '../src/lib/room.js'
 import { generateParts, sumAreaByMaterial } from '../src/lib/parts.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
 import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage } from '../src/lib/nesting.js'
 import { designChecklist } from '../src/lib/checklist.js'
 import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
-import { buildScene, cameraFor } from '../src/lib/scene3d.js'
+import { buildScene, cameraFor, roomSize, wallSpace } from '../src/lib/scene3d.js'
 import { cabinetPieces, createFloor, drawerFrontHeights, floorBands } from '../src/lib/cabinet.js'
 import { fitLabel } from '../src/lib/format.js'
 import { layoutWallLabels } from '../src/lib/roomLabels.js'
@@ -327,6 +327,84 @@ test('نام ماژول در کادر باریک دو خط می‌شود و از
   assert.ok(tiny.size > 0 && tiny.size < 40)
 })
 
+test('کف پروژه‌ی مدل ۷ با دیوارهای مستقل، مثلث بیرونی و گپ داخلی ندارد', () => {
+  const layout = {
+    ...sampleLayout(),
+    room: {
+      points: [
+        { id: 'pt-1', x: 0, y: 3000 }, { id: 'pt-2', x: 3000, y: 3000 },
+        { id: 'pt-3', x: 3000, y: 0 }, { id: 'p4', x: 2465, y: 0 },
+        { id: 'p5', x: 2459, y: 900 }, { id: 'p6', x: 1491, y: 0 },
+        { id: 'p7', x: 1479, y: 900 }, { id: 'p8', x: 2460, y: 900 },
+        { id: 'p9', x: 1480, y: 900 }, { id: 'p10', x: 1077, y: 0 },
+        { id: 'p11', x: 1080, y: -500 }, { id: 'p12', x: 468, y: 0 },
+        { id: 'p13', x: 470, y: -500 }, { id: 'p14', x: 470, y: -500 },
+        { id: 'p15', x: 1080, y: -500 }, { id: 'p16', x: 1080, y: 0 },
+        { id: 'p17', x: 30, y: 0 }, { id: 'p18', x: 470, y: 0 },
+        { id: 'p19', x: 30, y: 0 }, { id: 'p20', x: 0, y: 3000 },
+        { id: 'p21', x: 1490, y: 0 }, { id: 'p22', x: 1080, y: 0 },
+        { id: 'p23', x: -110, y: 990 }, { id: 'p24', x: 480, y: 990 },
+        { id: 'p25', x: 480, y: 1560 }, { id: 'p26', x: 480, y: 990 },
+        { id: 'p27', x: 480, y: 1560 }, { id: 'p28', x: -200, y: 1570 },
+      ],
+      walls: [
+        { id: 'front', name: 'جلو', from: 0, to: 1 }, { id: 'right', name: 'راست', from: 2, to: 1 },
+        { id: 'w1', from: 3, to: 4 }, { id: 'w2', from: 5, to: 6 },
+        { id: 'w3', from: 7, to: 8 }, { id: 'w4', from: 9, to: 10 },
+        { id: 'w5', from: 11, to: 12 }, { id: 'w6', from: 13, to: 14 },
+        { id: 'back', name: 'پشت', from: 2, to: 3 }, { id: 'w7', from: 16, to: 17 },
+        { id: 'w8', from: 18, to: 19 }, { id: 'w9', from: 20, to: 21 },
+        { id: 'w10', from: 22, to: 23 }, { id: 'w11', from: 24, to: 25 },
+        { id: 'w12', from: 26, to: 27 },
+      ],
+      closed: false,
+      flip: false,
+    },
+    placements: [],
+  }
+  const content = buildScene(layout, { front: false }, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  assert.equal(content.children.some((child) => child.isMesh && child.geometry.type === 'ShapeGeometry'), false)
+  assert.ok(content.children.some((child) => child.type === 'GridHelper'))
+})
+
+test('نمای سه‌بعدی بدون کف خاکستری، شبکه و ماژول‌ها را حفظ می‌کند', () => {
+  const layout = sampleLayout()
+  const content = buildScene(layout, { back: true, right: true, left: true }, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  assert.equal(content.children.some((child) => child.isMesh && child.geometry.type === 'ShapeGeometry'), false)
+  assert.ok(content.children.some((child) => child.type === 'GridHelper'))
+  assert.ok(content.children.length > 1)
+})
+
+test('جهت‌های استاندارد دیوار در همه‌ی نماها نام ثابت دارند', () => {
+  assert.deepEqual(['front', 'right', 'left', 'back'].map(wallDirectionLabel), ['روبه‌رو', 'راست', 'چپ', 'پشت'])
+  const labels = roomGeometry(defaultRoom(3000, 2000)).walls.map((wall) => wall.label)
+  assert.deepEqual(labels, ['روبه‌رو', 'پشت', 'راست', 'چپ'])
+})
+
+test('جهت دیوارهای نقشه با گروه‌های نمای سه‌بعدی یکسان است', () => {
+  const layout = createDefaultLayout()
+  const geo = roomGeometry(layout.room)
+  geo.walls.forEach((wall) => {
+    const space = wallSpace(layout, wall.id)
+    const endX = space.origin.x + Math.cos(space.theta) * space.length
+    const endZ = space.origin.z - Math.sin(space.theta) * space.length
+    const expectedZ = roomSize(layout).maxY - wall.to.y
+    assert.ok(Math.abs(endX - wall.to.x) < 0.001, `${wall.id}: محور طول x جابه‌جا شده`)
+    assert.ok(Math.abs(endZ - expectedZ) < 0.001, `${wall.id}: محور طول z برعکس شده`)
+  })
+})
+
+test('دوربین نمای روبه‌رو با مبدأ واقعی اتاق هم‌راستا می‌ماند', () => {
+  const layout = createDefaultLayout()
+  const shifted = { ...layout, room: { ...layout.room, points: layout.room.points.map((p) => ({ ...p, x: p.x + 1200, y: p.y - 800 })) } }
+  const room = roomSize(shifted)
+  const cam = cameraFor('front', room, 1.6)
+  assert.equal(cam.target[0], room.minX + room.W / 2)
+  assert.equal(cam.target[2], 0)
+  assert.equal(room.minX, 1200)
+  assert.equal(room.minY, -800)
+})
+
 test('نمای روبه‌رو با پیش‌آمدگی کابینت‌ها دورتر می‌رود تا لبه‌ها در کادر بمانند', () => {
   const room = { W: 3600, D: 3000, H: 2700 }
   const flat = cameraFor('front', room, 1400 / 900, { inset: 0 })
@@ -413,6 +491,25 @@ test('شکستن دیوار نقطه را در ترتیب درست می‌گذا
       })
     })
   })
+})
+
+test('شکستن دیوار در محل دلخواه، نسبت قطعه‌ها را حفظ می‌کند', () => {
+  const room = defaultRoom(4000, 3000)
+  const split = insertPointOnWall(room, 'front', 0.25)
+  const point = split.points.find((p) => p.id !== 'pt-1' && p.id !== 'pt-2' && p.id !== 'pt-3' && p.id !== 'pt-4')
+  assert.equal(point.x, 1000)
+  assert.equal(point.y, 3000)
+  assert.equal(roomGeometry(split).area, roomGeometry(room).area)
+})
+
+test('ترسیم آزاد هر دو نقطه را به یک دیوار مستقل تبدیل می‌کند', () => {
+  const room = addFreeWall(defaultRoom(4000, 3000), { x: 500, y: 500 }, { x: 1700, y: 900 })
+  const wall = room.walls[room.walls.length - 1]
+  assert.equal(room.closed, false)
+  assert.deepEqual(room.points[wall.from], { ...room.points[wall.from], x: 500, y: 500 })
+  assert.deepEqual(room.points[wall.to], { ...room.points[wall.to], x: 1700, y: 900 })
+  assert.equal(wall.to - wall.from, 1)
+  assert.equal(room.walls.filter((candidate) => candidate.from === wall.from || candidate.to === wall.to).length, 1)
 })
 
 test('اتاق قدیمی با نقطه‌ی چسبیده به انتهای فهرست ترمیم می‌شود و ماژولش روبه‌روی اتاق است', () => {
