@@ -1,0 +1,767 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { VIEWS, roomSize, cameraFor, buildScene, hiddenWallsOf, wallsKey, placementWorldBox } from '../lib/scene3d.js'
+import { roomGeometry } from '../lib/room.js'
+import HardwareLegend from './HardwareLegend.jsx'
+import ErrorBoundary from './ErrorBoundary.jsx'
+import { MATERIAL_LABELS } from '../lib/parts.js'
+import { GRAIN_OPTIONS } from '../lib/sheets.js'
+import { downloadDae } from '../lib/exportDae.js'
+import { DEFAULT_GAPS, DEFAULT_TIES } from '../lib/storage.js'
+import { arcDescriptor } from '../lib/curve.js'
+import { bandMeters, canonicalEdges, edgeLabel } from '../lib/nesting.js'
+import { isApplianceModule } from '../lib/modules.js'
+import { boxPanels } from '../lib/layout.js'
+import EdgePicker from './EdgePicker.jsx'
+import ExplodedView from './ExplodedView.jsx'
+import Icon from './Icon.jsx'
+import { num } from '../lib/format.js'
+import { spreadLabels } from '../lib/dimLabels.js'
+
+const BG_COLOR = 0xf1f5f9
+
+// کلیک چپ در هر حالت چه کاری کند. کلیک راست برعکس آن است.
+const MODES = {
+  move: { label: 'حرکت', left: THREE.MOUSE.PAN, right: THREE.MOUSE.ROTATE },
+  rotate: { label: 'چرخش', left: THREE.MOUSE.ROTATE, right: THREE.MOUSE.PAN },
+}
+
+// کمرنگ‌کردن درب‌ها (و لبه‌هایشان) تا یونیت‌های داخلی دیده شوند
+function fadeDoors(content, faded) {
+  if (!content) return
+  content.traverse((obj) => {
+    if (!obj.userData.isDoor || !obj.material) return
+    obj.material.transparent = faded
+    obj.material.opacity = faded ? 0.1 : 1
+    obj.material.depthWrite = !faded
+    obj.material.needsUpdate = true
+  })
+}
+
+// رنگ یونیت انتخاب‌شده: قطعه‌های همان یونیت آبی می‌شوند تا معلوم باشد کدام یونیت باز است.
+// متریال هر قطعه جداست، پس تغییر رنگ فقط روی همان یونیت می‌ماند؛ رنگ اصلی در userData نگه داشته می‌شود.
+const PICK_COLOR = 0x2563eb
+const PICK_TINT = new THREE.Color(0x3b82f6)
+function highlightPlacement(content, placementId) {
+  if (!content) return
+  content.traverse((obj) => {
+    const mat = obj.material
+    const id = obj.userData ? obj.userData.placementId : undefined
+    // فقط قطعه‌های ماژول‌ها (نه کف، دیوار و نقاط یراق) رنگ می‌گیرند
+    if (!mat || id === undefined || id === null) return
+    const on = Boolean(placementId) && id === placementId
+    if (mat.isLineBasicMaterial) {
+      if (obj.userData.baseLineColor === undefined) obj.userData.baseLineColor = mat.color.getHex()
+      mat.color.setHex(on ? PICK_COLOR : obj.userData.baseLineColor)
+      return
+    }
+    if (!mat.isMeshStandardMaterial) return
+    if (obj.userData.baseColor === undefined) obj.userData.baseColor = mat.color.getHex()
+    mat.color.setHex(obj.userData.baseColor)
+    if (on) mat.color.lerp(PICK_TINT, 0.5)
+    mat.emissive.setHex(on ? PICK_COLOR : 0x000000)
+    mat.emissiveIntensity = on ? 0.3 : 1
+  })
+}
+
+// پاک‌کردن و ساختن دوباره‌ی اشیای صحنه با وضعیت دیوارهای پنهان‌شده
+function rebuild(engine, hidden) {
+  const old = engine.scene.getObjectByName('content')
+  if (old) {
+    engine.scene.remove(old)
+    old.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose()
+      if (obj.material) obj.material.dispose()
+    })
+  }
+  const content = buildScene(engine.layout, hidden, engine.bodyThickness, engine.countertop, engine.plinthSheet, engine.crownSheet, engine.markers, {
+    body: engine.bodyColor,
+    facade: engine.facadeColor,
+    back: engine.backColor,
+    sheetColors: engine.sheetColors,
+  }, engine.gaps, engine.ties)
+  content.name = 'content'
+  fadeDoors(content, engine.doorsFaded)
+  highlightPlacement(content, engine.picked)
+  engine.scene.add(content)
+  engine.hiddenKey = wallsKey(hidden)
+}
+
+// دیواری که دوربین پشت آن است، خودکار پنهان می‌شود
+function refreshWalls(engine) {
+  if (!engine.layout) return
+  const hidden = hiddenWallsOf(engine.camera.position.toArray(), roomSize(engine.layout))
+  if (wallsKey(hidden) !== engine.hiddenKey) rebuild(engine, hidden)
+}
+
+// ساخت رندرر، برچسب‌ها، صحنه، دوربین و کنترل‌ها. onPick وقتی کلیک روی ماژول باشد صدا زده می‌شود.
+function createEngine(container, onPick) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true })
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  renderer.shadowMap.enabled = true
+  renderer.setClearColor(BG_COLOR, 1)
+  container.appendChild(renderer.domElement)
+
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(45, 1, 10, 100000)
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.1))
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2)
+  sun.position.set(3000, 5000, 4000)
+  sun.castShadow = true
+  scene.add(sun)
+
+  const controls = new OrbitControls(camera, renderer.domElement)
+  // حرکت نرم‌تر و پاسخ سریع‌تر به ماوس
+  controls.enableDamping = true
+  controls.dampingFactor = 0.12
+  controls.rotateSpeed = 0.9
+  controls.zoomSpeed = 2.2
+  controls.panSpeed = 1.4
+
+  const engine = { renderer, scene, camera, controls, layout: null, hiddenKey: null, doorsFaded: false, picked: null }
+
+  const resize = () => {
+    const w = container.clientWidth
+    const h = container.clientHeight
+    renderer.setSize(w, h)
+    camera.aspect = w / h
+    camera.updateProjectionMatrix()
+  }
+  resize()
+  const observer = new ResizeObserver(resize)
+  observer.observe(container)
+
+  // کلیک بدون حرکت روی یک ماژول: شناسه‌ی آن به onPick داده می‌شود
+  const raycaster = new THREE.Raycaster()
+  const pointer = new THREE.Vector2()
+  let downAt = null
+  const onDown = (e) => {
+    downAt = { x: e.clientX, y: e.clientY }
+  }
+  const onUp = (e) => {
+    if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 5) return
+    const rect = renderer.domElement.getBoundingClientRect()
+    pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
+    pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+    raycaster.setFromCamera(pointer, camera)
+    const content = scene.getObjectByName('content')
+    // recursive: هر ماژول داخل گروه محلی دیوار خودش است، پس باید داخل گروه‌ها هم جست‌وجو شود
+    const hit = content && raycaster.intersectObjects(content.children, true).find((i) => i.object.userData.placementId)
+    onPick(hit ? hit.object.userData.placementId : null)
+  }
+  renderer.domElement.addEventListener('pointerdown', onDown)
+  renderer.domElement.addEventListener('pointerup', onUp)
+
+  let frame
+  const animate = () => {
+    controls.update()
+    refreshWalls(engine)
+    renderer.render(scene, camera)
+    frame = requestAnimationFrame(animate)
+  }
+  animate()
+
+  engine.dispose = () => {
+    cancelAnimationFrame(frame)
+    observer.disconnect()
+    renderer.domElement.removeEventListener('pointerdown', onDown)
+    renderer.domElement.removeEventListener('pointerup', onUp)
+    controls.dispose()
+    renderer.dispose()
+    container.removeChild(renderer.domElement)
+  }
+  return engine
+}
+
+// ریز قطعات یک یونیت: فقط قطعاتی که از همین ماژول ساخته شده‌اند (sourceId)
+// ورودی عددی درجا: با Enter یا خروج از کادر ثبت می‌شود و مقدار نامعتبر برمی‌گردد.
+// مقدار اولیه از prop خوانده می‌شود؛ کلید این کامپوننت در جدول با مقدار همراه است تا پس از تغییر از جای دیگر بازنشانی شود.
+function NumberCell({ value, onCommit, min = 1, max = null }) {
+  const [draft, setDraft] = useState(() => String(num(value)))
+  function commit() {
+    let n = Math.round(Number(draft) * 10) / 10
+    if (max !== null && n > max) n = max
+    if (!Number.isFinite(n) || n < min || n === value) {
+      setDraft(String(num(value)))
+      return
+    }
+    onCommit(n)
+  }
+  return (
+    <input
+      className="inline-number"
+      type="number"
+      min={min}
+      max={max ?? undefined}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+    />
+  )
+}
+
+// ریز قطعات یونیت انتخاب‌شده. ستون‌ها همان ستون‌های جدول «پروژه و قطعات» است و
+// طول، عرض، نوع ورق و رگه همان‌جا قابل ویرایش‌اند و روی قطعه‌های پروژه ذخیره می‌شوند.
+function UnitParts({ layout, placement, parts, onPartUpdate, onPartRemove }) {
+  // داده‌ی قدیمی ممکن است ردیف ناقص داشته باشد؛ همان ردیف‌ها نباید کل بخش را از کار بیندازند
+  const rows = (Array.isArray(parts) ? parts : []).filter((p) => p && p.sourceId === placement.id)
+  const totalArea = rows.reduce((s, p) => s + (p.length * p.width * p.quantity) / 1e6, 0)
+  // وجه‌های نوار هر قطعه: مقدار ذخیره‌شده روی قطعه، وگرنه پیش‌فرض همان نوع ورق
+  const edgesOf = (p) => canonicalEdges(p.edges, p.material)
+  const totalBand = rows.reduce(
+    (s, p) => s + bandMeters(edgesOf(p), p.length, p.width) * Math.max(1, p.quantity || 1),
+    0,
+  )
+
+  return (
+    <div className="card table-wrap">
+      <h3>
+        ریز قطعات: {placement.name} ({num(placement.width)}×{num(placement.height)}×{num(placement.depth)})
+      </h3>
+      {rows.length === 0 ? (
+        <p className="hint">
+          {isApplianceModule(placement.moduleId)
+            ? 'این ماژول لوازم خانگی است (یخچال، گاز، سینک، هود، فر، ظرفشویی یا لباسشویی)؛ قطعه‌ی ورقی ندارد و در لیست برش نمی‌آید. فقط ابعاد و جای آن در چیدمان اثر دارد.'
+            : boxPanels(layout, placement).sides
+              ? 'برای این یونیت قطعه‌ای ثبت نشده است. در بخش «پروژه و قطعات» لیست را از چیدمان بازتولید کنید.'
+              : 'این باکس بین دو کابینت قرار گرفته است؛ بغل‌ها از کابینت‌های همسایه و سقفش از صفحه‌ی کابینتی تأمین می‌شود، پس خودش قطعه‌ی ورقی ندارد. اگر یک طرفش آزاد شد، بغل و سقف خودکار برمی‌گردد.'}
+        </p>
+      ) : (
+        <>
+          <p className="hint">
+            {rows.length} ردیف قطعه · {num(rows.reduce((s, p) => s + (p.quantity || 1), 0))} قطعه · مساحت {totalArea.toFixed(2)} متر مربع
+            · نوار لبه {totalBand.toFixed(2)} متر
+            · طول و عرض و نوع ورق و رگه و تعداد وجه نوار را همین‌جا عوض کنید؛ در لیست برش، پیش‌فاکتور و «پروژه و قطعات» هم اعمال می‌شود.
+          </p>
+          <p className="hint">
+            وجه نوار: روی مستطیل هر قطعه همان لبه‌ای را که نوار می‌خورد روشن کنید — بالا «جلو» و پایین «پشت» (لبه‌های
+            طول)، چپ و راست «کنار چپ» و «کنار راست» (لبه‌های عرض). درب و کشوی نما پیش‌فرض دور تا دور، بدنه فقط جلو و
+            پشت بدون نوار است؛ متراژ هر ردیف زیر همان پیکر نوشته شده است.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>ماژول</th>
+                <th>قطعه</th>
+                <th>طول (mm)</th>
+                <th>عرض (mm)</th>
+                <th>تعداد</th>
+                <th>نوع ورق</th>
+                <th>رگه قطعه</th>
+                <th>وجه نوار</th>
+                <th>عملیات</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.moduleName}</td>
+                  <td>
+                    {p.partName}
+                    {p.arc && (
+                      <span className="hint arc-tag">
+                        کمان R{num(p.arc.radius)} · {num(p.arc.angle)}° · طول کمان {num(p.arc.arcLength)} · سمت{' '}
+                        {p.arc.side === 'left' ? 'چپ' : 'راست'}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <NumberCell
+                      key={`len-${p.id}-${p.length}`}
+                      value={p.length}
+                      onCommit={(n) => onPartUpdate(p.id, { length: n })}
+                    />
+                  </td>
+                  <td>
+                    <NumberCell
+                      key={`wid-${p.id}-${p.width}`}
+                      value={p.width}
+                      onCommit={(n) => onPartUpdate(p.id, { width: n })}
+                    />
+                  </td>
+                  <td>{num(p.quantity)}</td>
+                  <td>
+                    <select
+                      className="inline-select"
+                      value={p.material}
+                      onChange={(e) => onPartUpdate(p.id, { material: e.target.value })}
+                    >
+                      {Object.entries(MATERIAL_LABELS).map(([id, label]) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <select
+                      className="inline-select"
+                      value={p.grain || 'none'}
+                      onChange={(e) => onPartUpdate(p.id, { grain: e.target.value })}
+                    >
+                      {GRAIN_OPTIONS.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <EdgePicker
+                      compact
+                      value={p.edges}
+                      material={p.material}
+                      onChange={(edges) => onPartUpdate(p.id, { edges })}
+                    />
+                    <span className="hint band-meters">
+                      {edgeLabel(p.edges, p.material)} · {bandMeters(edgesOf(p), p.length, p.width).toFixed(2)} م
+                    </span>
+                  </td>
+                  <td className="actions">
+                    <button type="button" className="danger" onClick={() => onPartRemove(p.id)}>
+                      حذف
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </div>
+  )
+}
+
+export default function View3D({
+  layout,
+  bodyThickness,
+  countertop,
+  plinthSheet,
+  crownSheet,
+  onEditPlacement,
+  hardwareMarks = [],
+  bodyColor = '',
+  facadeColor = '',
+  backColor = '',
+  sheetColors = {},
+  parts = [],
+  onPartsChange = () => {},
+  projectName = '',
+  gaps = DEFAULT_GAPS,
+  ties = DEFAULT_TIES,
+  showHardware = true,
+  onToggleHardware = () => {},
+}) {
+  const containerRef = useRef(null)
+  const engineRef = useRef(null)
+  const [view, setView] = useState('iso')
+  const [mode, setMode] = useState('rotate')
+  const [picked, setPicked] = useState(null)
+  // شناسه‌ی یونیتی که ریز قطعاتش باز است (فقط وقتی با ماژول انتخاب‌شده یکی باشد نمایش داده می‌شود)
+  const [partsId, setPartsId] = useState(null)
+  // شناسه‌ی یونیتی که نقشه‌ی انفجاری‌اش باز است
+  const [explodeId, setExplodeId] = useState(null)
+  const [doorsFaded, setDoorsFaded] = useState(false)
+  // پیام کوتاه بعد از خروجی گرفتن
+  const [exportInfo, setExportInfo] = useState('')
+  // حالت ارائه: بدون نوار و دکمه، چرخش آرام خودکار و پس‌زمینه‌ی روشن (برای نشان دادن به مشتری)
+  const [present, setPresent] = useState(false)
+  // نمایش ابعاد روی مدل (طول دیوارها + ابعاد یونیت انتخاب‌شده)
+  const [showDims, setShowDims] = useState(true)
+  const dimRefs = useRef({})
+  const leaderRefs = useRef({})
+
+  // موتور سه‌بعدی یک بار ساخته می‌شود و با خروج از صفحه پاک می‌شود
+  useEffect(() => {
+    const engine = createEngine(containerRef.current, setPicked)
+    engineRef.current = engine
+    return () => {
+      engine.dispose()
+      engineRef.current = null
+    }
+  }, [])
+
+  // با تغییر چیدمان یا نما، دوربین و صحنه به‌روز می‌شوند
+  useEffect(() => {
+    const engine = engineRef.current
+    const room = roomSize(layout)
+    // نسبت کادر برای حساب‌کردن فاصله‌ی دوربین (روی صفحه‌های پهن، نما بُرش نمی‌خورد)
+    const cam = cameraFor(view, room, engine && engine.camera ? engine.camera.aspect : 1.6)
+    engine.layout = layout
+    engine.bodyThickness = bodyThickness
+    engine.countertop = countertop
+    engine.plinthSheet = plinthSheet
+    engine.crownSheet = crownSheet
+    engine.markers = hardwareMarks
+    engine.bodyColor = bodyColor
+    engine.facadeColor = facadeColor
+    engine.backColor = backColor
+    engine.sheetColors = sheetColors
+    engine.gaps = gaps
+    engine.ties = ties
+    engine.camera.position.set(...cam.position)
+    engine.controls.target.set(...cam.target)
+    engine.controls.update()
+    rebuild(engine, hiddenWallsOf(cam.position, room))
+  }, [layout, view, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties])
+
+  // تغییر کارکرد کلیک چپ
+  useEffect(() => {
+    engineRef.current.controls.mouseButtons = {
+      LEFT: MODES[mode].left,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: MODES[mode].right,
+    }
+  }, [mode])
+
+  // حالت ارائه: چرخش آرام خودکار
+  useEffect(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    engine.controls.autoRotate = present
+    engine.controls.autoRotateSpeed = 0.6
+  }, [present])
+
+  // ابعاد روی مدل: مختصات دنیای هر برچسب (طول هر دیوار اتاق + ابعاد یونیت انتخاب‌شده)
+  const dimSpecs = useMemo(() => {
+    if (!showDims || !layout) return []
+    const room = roomSize(layout)
+    const H = layout.roomHeight
+    const geo = roomGeometry(layout.room)
+    const specs = geo.walls.map((wall) => {
+      const mid = { x: (wall.from.x + wall.to.x) / 2, y: (wall.from.y + wall.to.y) / 2 }
+      const off = Math.max(0, wall.thickness) + 220
+      return {
+        key: `wall-${wall.id}`,
+        text: `${Math.round(wall.length)}`,
+        pos: [mid.x - wall.inward.x * off, H + 220, room.maxY - mid.y + wall.inward.y * off],
+      }
+    })
+    const target = layout.placements.find((p) => p.id === picked)
+    if (target) {
+      const box = placementWorldBox(layout, target)
+      if (box) {
+        const [cw, ch, cd] = box.size
+        const [cx, cy, cz] = box.center
+        const [wx, wy, wz] = box.widthDir
+        const [hx, hy, hz] = box.heightDir
+        const [dx, dy, dz] = box.depthDir
+        specs.push({ key: 'w', text: `عرض ${Math.round(cw)}`, pos: [cx - wx * (cw / 2 + 260), cy + wy * (cw / 2 + 260), cz - wz * (cw / 2 + 260)] })
+        specs.push({ key: 'h', text: `ارتفاع ${Math.round(ch)}`, pos: [cx + hx * (ch / 2 + 260), cy + hy * (ch / 2 + 260), cz + hz * (ch / 2 + 260)] })
+        specs.push({ key: 'd', text: `عمق ${Math.round(cd)}`, pos: [cx + dx * 40, cy + dy * 40 + ch / 2 + 160, cz + dz * 40] })
+      }
+    }
+    return specs
+  }, [layout, picked, showDims])
+
+  // هر فریم: مختصات سه‌بعدی برچسب‌ها به مختصات صفحه تبدیل می‌شود (بدون رندر مجدد React).
+  // اعداد روی صفحه پخش می‌شوند تا در پلان‌های پر از دیوار روی هم نیفتند و یک خط راهنمای نازک
+  // هر عدد را به وسط دیوار خودش وصل می‌کند.
+  useEffect(() => {
+    const engine = engineRef.current
+    if (!engine || !dimSpecs.length) return undefined
+    const vector = new THREE.Vector3()
+    const sizes = {}
+    let frame = 0
+    const tick = () => {
+      const rect = engine.renderer.domElement.getBoundingClientRect()
+      // اول اندازه‌ها خوانده می‌شود و بعد نوشته؛ تا هر فریم چیدمان صفحه چند بار باطل نشود
+      const items = dimSpecs.map((spec) => {
+        const el = dimRefs.current[spec.key]
+        if (!el) return null
+        if (!sizes[spec.key]) sizes[spec.key] = { w: el.offsetWidth || 40, h: el.offsetHeight || 18 }
+        vector.set(spec.pos[0], spec.pos[1], spec.pos[2]).project(engine.camera)
+        return {
+          key: spec.key,
+          el,
+          hidden: vector.z >= 1,
+          x: (vector.x * 0.5 + 0.5) * rect.width,
+          y: (-vector.y * 0.5 + 0.5) * rect.height,
+          w: sizes[spec.key].w,
+          h: sizes[spec.key].h,
+        }
+      }).filter(Boolean)
+      const shown = items.filter((item) => !item.hidden)
+      const placed = new Map(
+        spreadLabels(
+          shown.map((item) => ({ key: item.key, x: item.x, y: item.y, w: item.w, h: item.h })),
+          { width: rect.width, height: rect.height },
+        ).map((item) => [item.key, item]),
+      )
+      items.forEach((item) => {
+        const leader = leaderRefs.current[item.key]
+        const spot = item.hidden ? null : placed.get(item.key)
+        if (!spot) {
+          item.el.style.opacity = '0'
+          if (leader) leader.style.opacity = '0'
+          return
+        }
+        item.el.style.opacity = '1'
+        item.el.style.transform = `translate(-50%, -50%) translate(${Math.round(spot.x)}px, ${Math.round(spot.y)}px)`
+        item.el.style.zIndex = spot.shift > 12 ? '4' : '3'
+        if (leader) {
+          leader.setAttribute('x1', String(Math.round(item.x)))
+          leader.setAttribute('y1', String(Math.round(item.y)))
+          leader.setAttribute('x2', String(Math.round(spot.x)))
+          leader.setAttribute('y2', String(Math.round(spot.y)))
+          leader.style.opacity = spot.shift > 6 ? '0.7' : '0'
+        }
+      })
+      frame = requestAnimationFrame(tick)
+    }
+    tick()
+    return () => cancelAnimationFrame(frame)
+  }, [dimSpecs])
+
+  // ذخیره‌ی عکس با کیفیت بالا (برای واتساپ/فایل مشتری)
+  function saveShot() {
+    const engine = engineRef.current
+    if (!engine) return
+    const previous = engine.renderer.getPixelRatio()
+    engine.renderer.setPixelRatio(Math.max(2, previous))
+    engine.renderer.render(engine.scene, engine.camera)
+    let url = ''
+    try {
+      url = engine.renderer.domElement.toDataURL('image/png')
+    } catch {
+      url = ''
+    }
+    engine.renderer.setPixelRatio(previous)
+    engine.renderer.render(engine.scene, engine.camera)
+    if (!url) {
+      setExportInfo('عکس گرفته نشد؛ دوباره تلاش کنید.')
+      return
+    }
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${(projectName || 'cabinet').replace(/\s+/g, '-')}-3d.png`
+    link.click()
+    setExportInfo('عکس سه‌بعدی ذخیره شد.')
+  }
+
+  // یونیت انتخاب‌شده (کلیک روی مدل) با رنگ آبی مشخص می‌شود
+  useEffect(() => {
+    const engine = engineRef.current
+    engine.picked = picked
+    highlightPlacement(engine.scene.getObjectByName('content'), picked)
+  }, [picked])
+
+  // کمرنگ‌کردن همه‌ی درب‌ها برای دیدن دقیق یونیت‌ها
+  useEffect(() => {
+    const engine = engineRef.current
+    engine.doorsFaded = doorsFaded
+    fadeDoors(engine.scene.getObjectByName('content'), doorsFaded)
+  }, [doorsFaded])
+
+  const pickedPlacement = picked ? layout.placements.find((p) => p.id === picked) : null
+
+  // ویرایش قطعه از جدول «ریز قطعات یونیت»: روی قطعه‌های پروژه ذخیره می‌شود و
+  // لیست برش، پیش‌فاکتور و بخش «پروژه و قطعات» هم همان را می‌بینند.
+  function updatePart(id, patch) {
+    onPartsChange(
+      parts.map((p) => {
+        if (p.id !== id) return p
+        const next = { ...p, ...patch }
+        // با تغییر ابعاد، شکل کمانی قطعه‌ی کنج گرد هم بازسازی می‌شود
+        if (next.arc && ('length' in patch || 'width' in patch)) {
+          next.arc = arcDescriptor(next.arc, next.length, next.width)
+        }
+        return next
+      }),
+    )
+  }
+
+  function removePart(id) {
+    if (!window.confirm('این قطعه از لیست قطعه‌های پروژه حذف شود؟')) return
+    onPartsChange(parts.filter((p) => p.id !== id))
+  }
+
+  // خروجی DAE برای اسکچ‌آپ: کل مدل ساخته می‌شود (دیوارهای پنهان‌شده‌ی دوربین هم می‌آیند)
+  // و فایل با واحد متر و محور Z بالا ذخیره می‌شود.
+  function exportDae() {
+    const engine = engineRef.current
+    if (!engine || !engine.layout) return
+    const content = buildScene(
+      engine.layout,
+      {},
+      engine.bodyThickness,
+      engine.countertop,
+      engine.plinthSheet,
+      engine.crownSheet,
+      engine.markers,
+      {
+        body: engine.bodyColor,
+        facade: engine.facadeColor,
+        back: engine.backColor,
+        sheetColors: engine.sheetColors,
+      },
+      engine.gaps,
+      engine.ties,
+    )
+    const names = Object.fromEntries(engine.layout.placements.map((pl) => [pl.id, pl.name]))
+    const size = downloadDae(content, projectName ? `${projectName}-3d` : 'cabinet-3d', {
+      title: projectName || 'cabinet',
+      names,
+    })
+    // هندسه و جنس‌های موقتی همین خروجی آزاد می‌شوند
+    content.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose()
+      if (obj.material) obj.material.dispose()
+    })
+    setExportInfo(`فایل DAE ساخته شد (${Math.max(1, Math.round(size / 1024))} کیلوبایت).`)
+  }
+
+  return (
+    <section>
+      <h2>نمای سه‌بعدی</h2>
+      <p className="hint">
+        نما را از دکمه‌های زیر عوض کنید؛ رفتار کلیک چپ (حرکت/چرخش) را از نوار گوشه‌ی بالا-چپ خود نقشه. کلیک راست
+        برعکس کلیک چپ عمل می‌کند و چرخ ماوس زوم است. روی هر ماژول کلیک کنید تا گزینه‌ی ویرایش آن نمایش داده شود.
+      </p>
+
+      <div className="actions tabs">
+        {VIEWS.map((v) => (
+          <button key={v.id} type="button" className={v.id === view ? 'primary' : ''} onClick={() => setView(v.id)}>
+            {v.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="actions tabs">
+        <button type="button" className={doorsFaded ? 'primary' : ''} onClick={() => setDoorsFaded((v) => !v)}>
+          {doorsFaded ? 'نماها کمرنگ هستند (برای برگشت کلیک کنید)' : 'کمرنگ کردن درب‌ها و کشوها'}
+        </button>
+        <button type="button" className={showDims ? 'primary' : ''} onClick={() => setShowDims((v) => !v)}>
+          <Icon name="measure" size={15} />
+          ابعاد روی مدل
+        </button>
+        <button type="button" onClick={saveShot}>
+          <Icon name="camera" size={15} />
+          ذخیره‌ی عکس با کیفیت
+        </button>
+        <button type="button" className={present ? 'primary' : ''} onClick={() => setPresent((v) => !v)}>
+          <Icon name="expand" size={15} />
+          {present ? 'خروج از حالت ارائه' : 'حالت ارائه'}
+        </button>
+        <button type="button" onClick={exportDae}>
+          دانلود خروجی DAE (اسکچ‌آپ)
+        </button>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={showHardware} onChange={(e) => onToggleHardware(e.target.checked)} />
+        نمایش یراق‌آلات روی مدل سه‌بعدی (کره‌های رنگی لولا، دستگیره، ریل و پایه)
+      </label>
+      <p className="hint">
+        خروجی DAE کل مدل را با واحد متر و رنگ قطعات ذخیره می‌کند؛ در اسکچ‌آپ از File → Import → Collada (.dae) باز کنید.
+        هر ماژول یک گروه است و داخل آن هر قطعه (بغل، کف، سقف، پشت، تقسیم طبقه، قفسه، درب، جلوی کشو، کنج گرد) یک
+        کامپوننت/گروه جدا با نام خودش است؛ کلیک روی هر وجه یک درب، همان درب را کامل انتخاب می‌کند و برای رسیدن به کل
+        ماژول یک بار دوبار کلیک کنید.
+        {exportInfo ? ` ${exportInfo}` : ''}
+      </p>
+
+      <div className={`card view3d${present ? ' is-present' : ''}`} ref={containerRef}>
+        {showDims && dimSpecs.length > 0 && (
+          <div className="view3d-dims" aria-hidden="true">
+            <svg className="dim-leaders">
+              {dimSpecs.map((spec) => (
+                <line
+                  key={`leader-${spec.key}`}
+                  ref={(el) => {
+                    leaderRefs.current[spec.key] = el
+                  }}
+                />
+              ))}
+            </svg>
+            {dimSpecs.map((spec) => (
+              <span
+                key={spec.key}
+                className={`dim-tag${spec.key.length === 1 ? ' is-unit' : ''}`}
+                ref={(el) => {
+                  dimRefs.current[spec.key] = el
+                }}
+              >
+                {spec.text}
+              </span>
+            ))}
+          </div>
+        )}
+        {present && (
+          <button type="button" className="present-exit no-print" onClick={() => setPresent(false)}>
+            <Icon name="expand" size={15} />
+            خروج از ارائه
+          </button>
+        )}
+        {/* نوار روی نقشه: سمت چپ رفتار کلیک چپ، سمت راست کارت انتخاب یونیت.
+            اگر جا کم بیاید (پنجره‌ی باریک یا فضای محیط کار حرفه‌ای) کارت به خط بعد می‌رود. */}
+        <div className="view3d-overlay no-print">
+          <div className="view3d-tools">
+            <div className="view3d-tools-row" role="group" aria-label="رفتار کلیک چپ">
+              <span className="view3d-tools-label">کلیک چپ:</span>
+              {Object.entries(MODES).map(([id, m]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={id === mode ? 'active' : ''}
+                  onClick={() => setMode(id)}
+                  title={`کلیک چپ: ${m.label}`}
+                  aria-pressed={id === mode}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        {pickedPlacement && (
+          <div className="pick-card">
+            <span>
+              {pickedPlacement.name} ({num(pickedPlacement.width)}×{num(pickedPlacement.height)}×{num(pickedPlacement.depth)})
+            </span>
+            <button type="button" className="primary" onClick={() => onEditPlacement(pickedPlacement.id)}>
+              ویرایش در طراحی
+            </button>
+            <button type="button" className={partsId === pickedPlacement.id ? 'primary' : ''} onClick={() => setPartsId(partsId === pickedPlacement.id ? null : pickedPlacement.id)}>
+              نمایش ریز قطعات یونیت
+            </button>
+            <button type="button" className={explodeId === pickedPlacement.id ? 'primary' : ''} onClick={() => setExplodeId(explodeId === pickedPlacement.id ? null : pickedPlacement.id)}>
+              نقشه انفجاری
+            </button>
+            <button type="button" onClick={() => { setPicked(null); setPartsId(null); setExplodeId(null) }}>بستن</button>
+            <span className="pick-hint">یونیت انتخاب‌شده در مدل آبی است</span>
+          </div>
+        )}
+        </div>
+      </div>
+      {pickedPlacement && explodeId === pickedPlacement.id && (
+        <ErrorBoundary key={`explode-${pickedPlacement.id}`} title={`نقشه انفجاری «${pickedPlacement.name}» نمایش داده نشد`}>
+          <ExplodedView
+            layout={layout}
+            placement={pickedPlacement}
+            bodyThickness={bodyThickness}
+            gaps={gaps}
+            ties={ties}
+            bodyColor={bodyColor}
+            facadeColor={facadeColor}
+            backColor={backColor}
+            sheetColors={sheetColors}
+          />
+        </ErrorBoundary>
+      )}
+      {pickedPlacement && partsId === pickedPlacement.id && (
+        <ErrorBoundary key={pickedPlacement.id} title={`ریز قطعات «${pickedPlacement.name}» نمایش داده نشد`}>
+          <UnitParts
+            layout={layout}
+            placement={pickedPlacement}
+            parts={parts}
+            onPartUpdate={updatePart}
+            onPartRemove={removePart}
+          />
+        </ErrorBoundary>
+      )}
+      <HardwareLegend markers={hardwareMarks} />
+    </section>
+  )
+}

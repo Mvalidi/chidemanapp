@@ -1,0 +1,365 @@
+// ذخیره‌سازی محلی. در نسخه‌ی exe این لایه به SQLite منتقل می‌شود.
+import { DEFAULT_HARDWARE } from './hardwareConfig.js'
+import { DEFAULT_LICENSE } from './license.js'
+
+const STORAGE_KEY = 'architect-cabinet:v1'
+
+export const DEFAULT_CUT_RULES = {
+  sheetWidth: 1830, // میلی‌متر (۱۸۳ سانتی‌متر)
+  sheetLength: 2750, // میلی‌متر (۲۷۵ سانتی‌متر)
+  kerf: 3, // عرض برش اره، میلی‌متر
+  wasteMargin: 10, // حاشیه‌ی ضایعات هر لبه، میلی‌متر
+  // حداقل عرض نواری که می‌شود برید و در گیره‌ی اره گرفت؛ صفر یعنی محدودیتی نیست
+  minStrip: 0,
+  // حداقل ابعاد باقیمانده‌ای که ارزش نگه‌داشتن دارد (در لیست «باقیمانده‌ها» می‌آید)
+  offcutMin: 200,
+  // درصد ضایعات نوار لبه برای متراژ خرید (سر رول و برش)
+  bandWastePercent: 8,
+}
+
+// صفحه‌ی کابینتی: طول آن از کابینت‌های زمینی هر دیوار خودکار محاسبه می‌شود
+export const DEFAULT_COUNTERTOP = {
+  name: 'صفحه کابینتی',
+  thickness: 38, // mm
+  depth: 600, // mm، عمق صفحه از دیوار به داخل اتاق
+  pricePerMeter: 0, // تومان بر متر طول
+}
+
+// ورق پاخور: پوشش فضای خالی زیر کابینت زمینی. مساحت آن از طول کابینت و ارتفاع پاخور محاسبه می‌شود.
+export const DEFAULT_PLINTH_SHEET = {
+  name: 'ورق پاخور',
+  thickness: 18, // mm
+  pricePerSquareMeter: 0, // تومان بر متر مربع
+}
+
+// ورق تاج: نوار بالای کابینت‌های هوایی. مساحت آن از طول کابینت‌های هوایی و ارتفاع تاج محاسبه می‌شود.
+export const DEFAULT_CROWN_SHEET = {
+  name: 'ورق تاج',
+  thickness: 18, // mm
+  pricePerSquareMeter: 0, // تومان بر متر مربع
+}
+
+// نرخ‌های پیش‌فاکتور. قیمت ورق بدنه و نما برای هر ورق کامل است.
+// ۰ یعنی «از قیمت موجودی انبار» (ورق انتخاب‌شده‌ی همان نوع)؛ عدد مثبت = قیمت دستی برای همین پروژه.
+export const DEFAULT_ESTIMATE = {
+  bodySheetPrice: 0, // تومان برای هر ورق بدنه؛ ۰ = قیمت موجودی انبار
+  facadeSheetPrice: 0, // تومان برای هر ورق نما؛ ۰ = قیمت موجودی انبار
+  wagePerMeter: 0, // دستمزد ساخت، تومان بر متر طول کابینت
+  installPerMeter: 0, // نصب، تومان بر متر طول
+  transport: 0, // حمل، تومان ثابت
+  profitPercent: 0, // درصد سود
+}
+
+// هزینه‌ی کار CNC و خم ورق: نرخ هر متر مسیر منحنی (تومان)
+export const DEFAULT_CNC = {
+  cncPerMeter: 0,
+  bendPerMeter: 0,
+}
+
+// نوار لبه‌ی موجود در انبار: نام، ضخامت (mm) و قیمت هر متر (تومان)
+export const DEFAULT_EDGE_BAND = {
+  name: '',
+  thickness: 1, // mm
+  pricePerMeter: 0, // تومان بر متر
+}
+
+// درز استاندارد بین درب‌ها و کشوها (mm). صفر یعنی درب‌ها کامل به هم می‌چسبند.
+export const DEFAULT_GAPS = {
+  door: 2, // درز بین دو درب و بین لبه‌ی درب و لبه‌ی یونیت
+  drawer: 2, // درز بین نماهای کشو
+}
+
+// قید: نوار بالای یونیت زمینی برای بستن بدنه‌های مجاور به هم.
+// پشت یونیت زمینی ۳ میلی است و پیچ اتصال را نگه نمی‌دارد، پس دو قید (لبه‌ی جلو و لبه‌ی انتهایی)
+// بین دو بغل کار می‌شود: طول = عرض داخلی یونیت، عرض و ضخامت از همین تنظیمات.
+export const DEFAULT_TIES = {
+  enabled: true,
+  width: 80, // عرض نوار قید، میلی‌متر
+  thickness: 16, // ضخامت قید، میلی‌متر
+}
+
+// لایسنس این دستگاه: آدرس سرور مدیر، کلید و توکن امضاشده‌ی دریافتی
+
+// پروفایل کارگاه: پیش‌فرض‌هایی که هر پروژه‌ی جدید و هر تنظیمات از آن ارث می‌برد.
+// یک بار پر می‌شود تا لازم نباشد ارتفاع اتاق/پاخور/درز در هر پروژه تکرار شود.
+export const DEFAULT_PROFILE = {
+  name: '', // نام کارگاه (روی سرفصل سندهای چاپی می‌آید)
+  roomHeight: 2700, // مثل DEFAULT_ROOM_HEIGHT در layout.js (بدون ایمپورت تا وابستگی حلقه‌ای ساخته نشود)
+  plinth: 100, // ارتفاع پاخور (mm)
+  crown: 0, // ارتفاع تاج کابینت هوایی (mm)
+  defaultDepth: 560, // عمق پیش‌فرض کابینت زمینی (mm)
+  sheetLength: DEFAULT_CUT_RULES.sheetLength,
+  sheetWidth: DEFAULT_CUT_RULES.sheetWidth,
+  gapDoor: DEFAULT_GAPS.door,
+  gapDrawer: DEFAULT_GAPS.drawer,
+  tieEnabled: DEFAULT_TIES.enabled,
+  tieWidth: DEFAULT_TIES.width,
+  tieThickness: DEFAULT_TIES.thickness,
+}
+
+export function createDefaultData() {
+  return {
+    customers: [],
+    projects: [],
+    inventory: [],
+    cutRules: { ...DEFAULT_CUT_RULES },
+    countertop: { ...DEFAULT_COUNTERTOP },
+    plinthSheet: { ...DEFAULT_PLINTH_SHEET },
+    crownSheet: { ...DEFAULT_CROWN_SHEET },
+    cnc: { ...DEFAULT_CNC },
+    gaps: { ...DEFAULT_GAPS },
+    ties: { ...DEFAULT_TIES },
+    // نوار لبه‌های انبار: هر ردیف { id, name, thickness, pricePerMeter }
+    edgeBands: [],
+    // الگوهای آماده‌ی ذخیره‌شده‌ی کاربر (و نسخه‌های ویرایش‌شده‌ی الگوهای پیش‌فرض).
+    // هر ردیف: { id, baseId?, name, note, layout, updatedAt }
+    presets: [],
+    hardware: { rules: { ...DEFAULT_HARDWARE.rules }, prices: { ...DEFAULT_HARDWARE.prices } },
+    // نمایش نقاط یراق: جدا برای نقشه‌ی دوبعدی و نمای سه‌بعدی
+    showHardwareOnPlan: true,
+    showHardwareIn3d: true,
+    // نمایش زنجیره‌ی اندازه روی نقشه‌ی دوبعدی و ابعاد روی نمای سه‌بعدی
+    showDimensions: true,
+    estimate: { ...DEFAULT_ESTIMATE },
+    // پیش‌فرض‌های کارگاه
+    profile: { ...DEFAULT_PROFILE },
+    // کتابخانه‌ی ماژول‌های کارگاه: هر ردیف { id, name, moduleId, width, height, depth, elevation, floors?, … }
+    moduleLibrary: [],
+    // لایسنس مجموعه؛ تمدید فقط از پنل مدیر سرور انجام می‌شود
+    license: { ...DEFAULT_LICENSE },
+  }
+}
+
+// داده‌ی ذخیره‌شده (فایل دسکتاپ یا localStorage) را با پیش‌فرض‌ها کامل می‌کند.
+// کلیدهای ناشناخته حذف نمی‌شوند تا نسخه‌های بعدی برنامه هم داده‌ی قدیمی را بخوانند.
+export function normalizeData(parsed) {
+  const defaults = createDefaultData()
+  const src = parsed && typeof parsed === 'object' ? parsed : {}
+  return {
+    ...defaults,
+    ...src,
+    customers: Array.isArray(src.customers) ? src.customers : defaults.customers,
+    projects: Array.isArray(src.projects) ? src.projects : defaults.projects,
+    inventory: Array.isArray(src.inventory) ? src.inventory : defaults.inventory,
+    cutRules: { ...defaults.cutRules, ...(src.cutRules || {}) },
+    countertop: { ...defaults.countertop, ...(src.countertop || {}) },
+    plinthSheet: { ...defaults.plinthSheet, ...(src.plinthSheet || {}) },
+    crownSheet: { ...defaults.crownSheet, ...(src.crownSheet || {}) },
+    cnc: { ...defaults.cnc, ...(src.cnc || {}) },
+    gaps: { ...defaults.gaps, ...(src.gaps || {}) },
+    ties: { ...defaults.ties, ...(src.ties || {}) },
+    edgeBands: Array.isArray(src.edgeBands) ? src.edgeBands : defaults.edgeBands,
+    presets: Array.isArray(src.presets) ? src.presets : defaults.presets,
+    moduleLibrary: Array.isArray(src.moduleLibrary) ? src.moduleLibrary : defaults.moduleLibrary,
+    showHardwareOnPlan: src.showHardwareOnPlan !== false,
+    showHardwareIn3d: src.showHardwareIn3d !== false,
+    showDimensions: src.showDimensions !== false,
+    estimate: { ...defaults.estimate, ...(src.estimate || {}) },
+    profile: { ...defaults.profile, ...(src.profile || {}) },
+    license: { ...defaults.license, ...(src.license || {}) },
+    hardware: {
+      rules: { ...defaults.hardware.rules, ...((src.hardware && src.hardware.rules) || {}) },
+      prices: { ...defaults.hardware.prices, ...((src.hardware && src.hardware.prices) || {}) },
+    },
+  }
+}
+
+// پل ذخیره‌سازی دسکتاپ (Electron). در نسخه‌ی وب خالی است و همه‌چیز در localStorage می‌ماند.
+function desktopStore() {
+  if (typeof window === 'undefined') return null
+  const bridge = window.cabinetDesktop
+  return bridge && bridge.store ? bridge.store : null
+}
+
+export function isDesktopStore() {
+  return Boolean(desktopStore())
+}
+
+export function loadData() {
+  try {
+    const bridge = desktopStore()
+    if (bridge) {
+      const res = bridge.readSync()
+      if (res && res.json) return normalizeData(JSON.parse(res.json))
+    }
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return createDefaultData()
+    return normalizeData(JSON.parse(raw))
+  } catch {
+    return createDefaultData()
+  }
+}
+
+// ---------------------------------------------------------------- ذخیره‌سازی
+// هر تغییر در localStorage نوشته می‌شود (سریع و برای نسخه‌ی وب کافی است) و در نسخه‌ی
+// دسکتاپ بعد از ۵۰۰ میلی‌ثانیه سکون روی فایل هم نوشته می‌شود تا کش مرورگر داده را نبرد.
+const SAVE_DELAY = 500
+let saveTimer = null
+let pendingJson = null
+let lastSavedAt = null
+let lastError = null
+const statusListeners = new Set()
+
+export function getSaveStatus() {
+  return { savedAt: lastSavedAt, error: lastError, desktop: Boolean(desktopStore()), pending: pendingJson !== null }
+}
+
+function notifyStatus() {
+  const status = getSaveStatus()
+  statusListeners.forEach((listener) => {
+    try {
+      listener(status)
+    } catch {
+      // شنونده‌ی خراب نباید ذخیره‌سازی را متوقف کند
+    }
+  })
+}
+
+export function onSaveStatus(listener) {
+  statusListeners.add(listener)
+  return () => statusListeners.delete(listener)
+}
+
+function writeNow() {
+  if (pendingJson === null) return
+  const json = pendingJson
+  pendingJson = null
+  const bridge = desktopStore()
+  if (!bridge) {
+    lastSavedAt = new Date().toISOString()
+    lastError = null
+    notifyStatus()
+    return
+  }
+  Promise.resolve(bridge.write(json))
+    .then((res) => {
+      if (res && res.ok) {
+        lastSavedAt = res.savedAt || new Date().toISOString()
+        lastError = null
+      } else {
+        lastError = (res && res.error) || 'ذخیره نشد'
+      }
+      notifyStatus()
+    })
+    .catch((err) => {
+      lastError = String((err && err.message) || err)
+      notifyStatus()
+    })
+}
+
+export function saveData(data) {
+  let json = ''
+  try {
+    json = JSON.stringify(data)
+    localStorage.setItem(STORAGE_KEY, json)
+  } catch {
+    // حافظه پر است؛ نسخه‌ی دسکتاپ فایل جدا دارد
+  }
+  pendingJson = json
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    writeNow()
+  }, SAVE_DELAY)
+}
+
+// ذخیره‌ی فوری (Ctrl+S، خروجی گرفتن، بستن برنامه)
+export function flushSave() {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  writeNow()
+  return getSaveStatus()
+}
+
+// ذخیره‌سازی روی فایل (دسکتاپ)
+export function desktopFilePath() {
+  const bridge = desktopStore()
+  if (!bridge) return ''
+  try {
+    const res = bridge.readSync()
+    return (res && res.file) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function desktopBackupNow() {
+  const bridge = desktopStore()
+  return bridge ? bridge.backup() : Promise.resolve({ ok: false, error: 'فقط در نسخه‌ی دسکتاپ' })
+}
+
+export function desktopListBackups() {
+  const bridge = desktopStore()
+  return bridge ? bridge.list() : Promise.resolve({ ok: true, items: [] })
+}
+
+export function desktopRestoreBackup(name) {
+  const bridge = desktopStore()
+  return bridge ? bridge.restore(name) : Promise.resolve({ ok: false, error: 'فقط در نسخه‌ی دسکتاپ' })
+}
+
+export function desktopExportFile(json) {
+  const bridge = desktopStore()
+  return bridge ? bridge.exportFile(json) : Promise.resolve({ ok: false, error: 'فقط در نسخه‌ی دسکتاپ' })
+}
+
+export function desktopImportFile() {
+  const bridge = desktopStore()
+  return bridge ? bridge.importFile() : Promise.resolve({ ok: false, error: 'فقط در نسخه‌ی دسکتاپ' })
+}
+
+export function desktopReveal() {
+  const bridge = desktopStore()
+  return bridge ? bridge.reveal() : Promise.resolve({ ok: false })
+}
+
+// چاپ/PDF صفحه‌ی جاری. در دسکتاپ فایل PDF مستقیم ذخیره می‌شود؛ در وب پنجره‌ی چاپ مرورگر.
+export async function savePagePdf({ name = 'cabinet-document', landscape = false } = {}) {
+  if (typeof window !== 'undefined' && window.cabinetDesktop && window.cabinetDesktop.pdf) {
+    return window.cabinetDesktop.pdf({ name, landscape })
+  }
+  window.print()
+  return { ok: true, print: true }
+}
+
+// ---------------------------------------------------------------- پشتیبان
+// فایل پشتیبان یک JSON خوانا با هدر است تا کاربر بداند از چه نسخه‌ای و چه تاریخی است.
+export function serializeBackup(data) {
+  return JSON.stringify(
+    { app: 'architect-cabinet', version: 1, exportedAt: new Date().toISOString(), data },
+    null,
+    2,
+  )
+}
+
+export function parseBackup(text) {
+  const parsed = JSON.parse(String(text || ''))
+  const raw = parsed && parsed.data ? parsed.data : parsed
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('این فایل پشتیبان معتبر نیست.')
+  // فایل باید دست‌کم یکی از بخش‌های شناخته‌شده‌ی برنامه را داشته باشد
+  const known = ['projects', 'customers', 'inventory', 'cutRules', 'presets', 'profile', 'moduleLibrary']
+  if (!known.some((key) => key in raw)) throw new Error('این فایل پشتیبان مربوط به این برنامه نیست.')
+  const data = normalizeData(raw)
+  if (!Array.isArray(data.projects)) throw new Error('ساختار پروژه‌ها در فایل پیدا نشد.')
+  return data
+}
+
+// دانلود فایل در نسخه‌ی وب (در دسکتاپ دیالوگ ذخیره‌ی خود برنامه استفاده می‌شود)
+export function downloadText(filename, text) {
+  const blob = new Blob([text], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+export function createId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+

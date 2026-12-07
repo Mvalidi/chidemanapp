@@ -1,0 +1,633 @@
+// اتاق آزاد: دیوارها زنجیره‌ی نقطه‌های نقشه‌اند (میلیمتر، محور y به پایین).
+// هر دیوار یک دستگاه محلی دارد: مبدأ = نقطه‌ی `from`، محور u روی راستای دیوار،
+// محور w به سمت داخل اتاق. فاصله‌ی ماژول (`offset` از leftEdge) روی u و عمق روی w است،
+// پس همه‌ی منطق ماژول‌ها (offset/عرض/عمق/setback) با هر زاویه‌ای همان معنی قبلی را دارد.
+//
+// قواعد:
+// - `points` به ترتیب دورگردش (یا ترتیب کشیدن) است؛ دیوار i بین نقطه‌ی i و i+1 (و در اتاق
+//   بسته، آخرین دیوار بین آخرین نقطه و نقطه‌ی اول) قرار می‌گیرد.
+// - `walls[].from/to` ایندکس نقطه‌اند. اگر `from` برابر i+1 و `to` برابر i باشد، جهت دیوار
+//   برعکس دورگردش است (`reversed`) و نرمال داخلی همان نرمال یال دورگردش می‌ماند.
+// - دیوارهای قدیمی (front/back/right/left) با همین ساختار بازسازی می‌شوند تا نقشه، نما و
+//   سه‌بعدی پروژه‌های قبلی بدون جابه‌جایی ماژول‌ها ادامه پیدا کنند.
+export const DEFAULT_WALL_THICKNESS = 100
+export const MIN_WALL_LENGTH = 300
+
+const num = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback)
+
+let idSeq = 0
+function uid(prefix) {
+  idSeq += 1
+  return `${prefix}${Date.now().toString(36)}${idSeq.toString(36)}`
+}
+
+// نقاط مستطیل قدیمی، به ترتیب دورگردش: (0,D) → (W,D) → (W,0) → (0,0)
+// جهت هر دیوار طوری انتخاب شده که مبدأ offset همان مبدأ نسخه‌ی قبلی باشد:
+// جلو از چپ، پشت از راست، راست از گوشه‌ی پشت، چپ از گوشه‌ی جلو.
+export function defaultRoom(width = 3000, depth = 3000) {
+  const W = Math.max(MIN_WALL_LENGTH, Math.round(num(width, 3000)))
+  const D = Math.max(MIN_WALL_LENGTH, Math.round(num(depth, 3000)))
+  const points = [
+    { id: 'pt-1', x: 0, y: D },
+    { id: 'pt-2', x: W, y: D },
+    { id: 'pt-3', x: W, y: 0 },
+    { id: 'pt-4', x: 0, y: 0 },
+  ]
+  const walls = [
+    { id: 'front', name: 'جلو', from: 0, to: 1 },
+    { id: 'back', name: 'پشت', from: 2, to: 3 },
+    { id: 'right', name: 'راست', from: 2, to: 1 },
+    { id: 'left', name: 'چپ', from: 0, to: 3 },
+  ]
+  return { points, walls, closed: true, flip: false }
+}
+
+// مهاجرت داده‌ی قدیمی: چهار طول دیوار → اتاق مستطیلی (طول نما از جلو، عمق از چپ/راست)
+export function roomFromWalls(walls = {}) {
+  const front = num(walls.front, 3000)
+  const depth = num(walls.left ?? walls.right, num(walls.right, 3000))
+  return defaultRoom(front, depth)
+}
+
+// اتاق معتبر برمی‌گرداند؛ اگر نبود، از دیوارهای قدیمی می‌سازد.
+// `from/to` دست‌نخورده می‌مانند چون مبدأ شمارش offset هر دیوار همان `from` است.
+export function normalizeRoom(layout) {
+  const room = layout && layout.room
+  const count = room && Array.isArray(room.points) ? room.points.length : 0
+  if (room && count >= 2 && Array.isArray(room.walls) && room.walls.length >= 1) {
+    const points = room.points.map((p) => ({ id: String(p.id), x: num(p.x, 0), y: num(p.y, 0) }))
+    const walls = []
+    room.walls.forEach((w) => {
+      const independent = w.hostWall !== undefined && w.hostWall !== null && w.hostWall !== ''
+      const from = Math.round(num(w.from, 0))
+      const to = Math.round(num(w.to, 0))
+      if (!independent && (from < 0 || to < 0 || from >= count || to >= count || from === to)) return
+      if (independent && !String(w.hostWall)) return
+      walls.push({
+        id: String(w.id),
+        name: w.name || '',
+        from,
+        to,
+        thickness: Math.max(0, Math.round(num(w.thickness, DEFAULT_WALL_THICKNESS))),
+        ...(w.hostWall ? {
+          hostWall: String(w.hostWall),
+          startGap: Math.max(0, Math.round(num(w.startGap, 0))),
+          segmentLength: Math.max(MIN_WALL_LENGTH, Math.round(num(w.segmentLength ?? w.length, MIN_WALL_LENGTH))),
+        } : {}),
+      })
+    })
+    if (walls.length >= 1) {
+      const closed = room.closed !== false
+      const repaired = walls.some((wall) => wall.hostWall) ? null : repairOrder(points, walls, closed)
+      return {
+        points: repaired ? repaired.points : points,
+        walls: repaired ? repaired.walls : walls,
+        closed,
+        flip: Boolean(room.flip),
+      }
+    }
+  }
+  return roomFromWalls(layout ? layout.walls : {})
+}
+
+// مساحت علامت‌دار چندضلعی (با y به پایین، منفی یعنی دورگردش ساعت‌گرد روی صفحه)
+function signedArea(points) {
+  let sum = 0
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i]
+    const b = points[(i + 1) % points.length]
+    sum += a.x * b.y - b.x * a.y
+  }
+  return sum / 2
+}
+
+export function polygonArea(room) {
+  return Math.abs(signedArea(room.points))
+}
+
+// آزمون داخل بودن نقطه در چندضلعی (پرتاب پرتو، فرد-زوج). نقطه‌ی روی لبه، بیرون حساب می‌شود.
+export function pointInPolygon(points, p) {
+  if (!Array.isArray(points) || points.length < 3 || !p) return false
+  let hit = false
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i]
+    const b = points[(i + 1) % points.length]
+    if (a.y > p.y !== b.y > p.y) {
+      const x = a.x + ((p.y - a.y) / (b.y - a.y)) * (b.x - a.x)
+      if (x > p.x) hit = !hit
+    }
+  }
+  return hit
+}
+
+// ترتیب نقطه‌های اتاق را از زنجیره‌ی دیوارها بازسازی می‌کند.
+// اتاق‌هایی که نقطه‌ی تازه‌شان (شکستن دیوار در نسخه‌های قبلی) به انتهای فهرست اضافه شده بود،
+// چندضلعی‌شان خودش را قطع می‌کرد و نرمال بعضی دیوارها برعکس می‌شد (یونیت با پشت به بیرون).
+// اگر دیوارها یک زنجیره‌ی پیوسته روی همه‌ی نقطه‌ها بسازند، نقطه‌ها به ترتیب واقعی می‌نشینند
+// و ایندکس دیوارها هم به‌روز می‌شود؛ مبدأ offset هر دیوار همان نقطه‌ی قبلی‌اش می‌ماند.
+function repairOrder(points, walls, closed) {
+  const count = points.length
+  if (count < 3 || walls.length < 2) return null
+  if (walls.length !== (closed ? count : count - 1)) return null
+  const links = new Map()
+  points.forEach((_, i) => links.set(i, []))
+  for (const w of walls) {
+    if (!links.has(w.from) || !links.has(w.to) || w.from === w.to) return null
+    links.get(w.from).push({ to: w.to, id: w.id })
+    links.get(w.to).push({ to: w.from, id: w.id })
+  }
+  const deg = points.map((_, i) => links.get(i).length)
+  if (closed) {
+    if (deg.some((d) => d !== 2)) return null
+  } else {
+    const ends = deg.filter((d) => d === 1).length
+    if (ends !== 2 || deg.some((d) => d !== 1 && d !== 2)) return null
+  }
+  const begin = closed ? walls[0].from : deg.findIndex((d) => d === 1)
+  if (begin < 0) return null
+  const used = new Set()
+  const order = [begin]
+  let current = begin
+  for (let step = 0; step < walls.length; step += 1) {
+    const list = links.get(current)
+    const candidates = step === 0 && closed ? list.filter((l) => l.id === walls[0].id) : []
+    const link = (candidates.length ? candidates : list).find((l) => !used.has(l.id))
+    if (!link) return null
+    used.add(link.id)
+    if (link.to === begin) break
+    order.push(link.to)
+    current = link.to
+  }
+  if (order.length !== count) return null
+  const index = new Map(order.map((old, i) => [old, i]))
+  return {
+    points: order.map((old) => points[old]),
+    walls: walls.map((w) => ({ ...w, from: index.get(w.from), to: index.get(w.to) })),
+  }
+}
+
+// یال دورگردش هر دیوار: ایندکس شروع و اینکه جهت دیوار برعکس آن است یا نه
+function cycleEdgeOf(points, wall) {
+  const count = points.length
+  for (let i = 0; i < count; i += 1) {
+    const j = (i + 1) % count
+    if (wall.from === i && wall.to === j) return { start: i, reversed: false }
+    if (wall.from === j && wall.to === i) return { start: i, reversed: true }
+  }
+  return null
+}
+
+// هندسه‌ی کامل اتاق: نقاط، دورگردش، مساحت، جعبه‌ی محیطی و دستگاه محلی هر دیوار.
+// frame هر دیوار: { id, name, index, from/to (نقطه), length, dir (واحد), inward (واحد به سمت داخل),
+//   angle (درجه نسبت به +x)، thickness, maxDepth, reversed }
+// inward با جهت دورگردش تعیین می‌شود، نه با جهت خود دیوار؛ پس برای دیواری که برعکس کشیده شده
+// هم درست به داخل اتاق اشاره می‌کند. room.flip جهت را برای اتاق‌های باز برمی‌گرداند.
+export function roomGeometry(room) {
+  const safe = normalizeRoom({ room })
+  const points = safe.points
+  const closed = safe.closed
+  const areaSigned = signedArea(points)
+  const orientSign = areaSigned < 0 ? 1 : -1
+  const flip = safe.flip ? -1 : 1
+  const bounds = points.reduce(
+    (acc, p) => ({
+      minX: Math.min(acc.minX, p.x),
+      minY: Math.min(acc.minY, p.y),
+      maxX: Math.max(acc.maxX, p.x),
+      maxY: Math.max(acc.maxY, p.y),
+    }),
+    { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
+  )
+  const walls = []
+  const byId = {}
+  const frames = new Map()
+  safe.walls.forEach((wall, index) => {
+    let a = points[wall.from]
+    let b = points[wall.to]
+    let host = null
+    if (wall.hostWall) {
+      host = frames.get(wall.hostWall) || null
+      if (!host) {
+        const hostStored = safe.walls.find((candidate) => candidate.id === wall.hostWall && !candidate.hostWall)
+        if (hostStored) {
+          const ha = points[hostStored.from]
+          const hb = points[hostStored.to]
+          const hdx = hb.x - ha.x
+          const hdy = hb.y - ha.y
+          const hlen = Math.hypot(hdx, hdy) || 1
+          host = { from: { ...ha }, dir: { x: hdx / hlen, y: hdy / hlen }, inward: { x: hdy / hlen, y: -hdx / hlen }, length: hlen }
+        }
+      }
+      if (!host) return
+      const start = Math.min(Math.max(0, wall.startGap || 0), Math.max(0, host.length - MIN_WALL_LENGTH))
+      const length = Math.min(Math.max(MIN_WALL_LENGTH, wall.segmentLength || MIN_WALL_LENGTH), Math.max(MIN_WALL_LENGTH, host.length - start))
+      a = { x: host.from.x + host.dir.x * start, y: host.from.y + host.dir.y * start }
+      b = { x: a.x + host.dir.x * length, y: a.y + host.dir.y * length }
+    }
+    if (!a || !b) return
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const length = Math.hypot(dx, dy)
+    if (!(length > 1)) return
+    const dir = { x: dx / length, y: dy / length }
+    // نرمال داخلی: اول با آزمون هندسی تعیین می‌شود (کدام طرف خط دیوار داخل چندضلعی است)،
+    // چون فقط به شکل واقعی اتاق وابسته است و به ترتیب نقطه‌ها یا جهت کشیدن دیوار حساس نیست.
+    // اگر آزمون دو پهلو یکسان شد (اتاق باز یا چندضلعی بسته‌ی نامعتبر)، روش دورگردش به کار می‌رود.
+    const edge = cycleEdgeOf(points, wall)
+    let inward = { x: dir.y, y: -dir.x }
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+    const eps = Math.min(30, Math.max(5, length / 4))
+    const probePlus = { x: mid.x + inward.x * eps, y: mid.y + inward.y * eps }
+    const probeMinus = { x: mid.x - inward.x * eps, y: mid.y - inward.y * eps }
+    const plusInside = closed && points.length >= 3 ? pointInPolygon(points, probePlus) : false
+    const minusInside = closed && points.length >= 3 ? pointInPolygon(points, probeMinus) : false
+    if (plusInside && !minusInside) {
+      inward = { x: inward.x * flip, y: inward.y * flip }
+    } else if (minusInside && !plusInside) {
+      inward = { x: -inward.x * flip, y: -inward.y * flip }
+    } else if (edge) {
+      const c = points[edge.start]
+      const d = points[(edge.start + 1) % points.length]
+      const ex = d.x - c.x
+      const ey = d.y - c.y
+      const el = Math.hypot(ex, ey) || 1
+      inward = { x: (ey / el) * orientSign * flip, y: (-ex / el) * orientSign * flip }
+    } else if (flip < 0) {
+      inward = { x: -inward.x, y: -inward.y }
+    }
+    // بیشترین فاصله‌ی داخل اتاق از خط دیوار (برای محدودکردن setback)
+    let maxDepth = 0
+    points.forEach((p) => {
+      maxDepth = Math.max(maxDepth, (p.x - a.x) * inward.x + (p.y - a.y) * inward.y)
+    })
+    const frame = {
+      id: wall.id,
+      name: wall.name || '',
+      label: wall.name || `دیوار ${index + 1}`,
+      index,
+      from: { ...a },
+      to: { ...b },
+      length,
+      dir,
+      inward,
+      // زاویه روی صفحه (y به پایین): درجه، ۰ = به سمت راست
+      angle: (Math.atan2(dy, dx) * 180) / Math.PI,
+      thickness: Math.max(0, Number(wall.thickness) || 0),
+      maxDepth: Math.max(0, maxDepth),
+      reversed: Boolean(edge && edge.reversed),
+    }
+    frame.independent = Boolean(wall.hostWall)
+    frame.hostWall = wall.hostWall || null
+    frame.startGap = wall.hostWall ? Math.max(0, Number(wall.startGap) || 0) : 0
+    frame.segmentLength = wall.hostWall ? length : null
+    walls.push(frame)
+    byId[frame.id] = frame
+    frames.set(frame.id, frame)
+  })
+  const W = Math.max(0, bounds.maxX - bounds.minX)
+  const D = Math.max(0, bounds.maxY - bounds.minY)
+  return {
+    room: safe,
+    points,
+    closed,
+    area: Math.abs(areaSigned),
+    bounds: { ...bounds, W, D, cx: (bounds.minX + bounds.maxX) / 2, cy: (bounds.minY + bounds.maxY) / 2 },
+    walls,
+    byId,
+  }
+}
+
+// طول دیوارها به شکل نقشه‌ی {wallId: length} — همان ساختار قدیمی layout.walls
+// تا همه‌ی کدهایی که طول دیوار را از layout.walls می‌خوانند کار کنند.
+export function wallLengthMap(room) {
+  const geo = roomGeometry(room)
+  const map = {}
+  geo.walls.forEach((w) => {
+    map[w.id] = Math.round(w.length)
+  })
+  return map
+}
+
+// چیدمان با دیوارهای هم‌گام‌شده با اتاق (همه‌ی ویرایش‌های اتاق باید از این عبور کنند)
+export function withSyncedWalls(layout) {
+  if (!layout) return layout
+  const room = normalizeRoom(layout)
+  return { ...layout, room, walls: wallLengthMap(room) }
+}
+
+// فهرست دیوارها برای منوها و حلقه‌ها: [{ id, label }] به ترتیب ذخیره‌شده
+export function wallsOf(layout) {
+  return roomGeometry(normalizeRoom(layout)).walls.map((w) => ({ id: w.id, label: w.label, name: w.name }))
+}
+
+// دستگاه محلی یک دیوار؛ اگر نبود، اولین دیوار اتاق
+export function wallFrame(layout, wallId) {
+  const geo = roomGeometry(normalizeRoom(layout))
+  return geo.byId[wallId] || geo.walls[0] || null
+}
+
+// جعبه‌ی محیطی اتاق
+export function roomBounds(layout) {
+  return roomGeometry(normalizeRoom(layout)).bounds
+}
+
+// نقطه‌ی نقشه از مختصات محلی دیوار: offset روی راستای دیوار، depth به سمت داخل
+export function pointFromWall(frame, offset, depth = 0) {
+  return {
+    x: frame.from.x + frame.dir.x * offset + frame.inward.x * depth,
+    y: frame.from.y + frame.dir.y * offset + frame.inward.y * depth,
+  }
+}
+
+// چهار گوشه‌ی مستطیل یک ماژول روی نقشه (برای رسم و بررسی برخورد)
+export function placementCorners(frame, left, width, depthFrom = 0, depthTo = 0) {
+  return [
+    pointFromWall(frame, left, depthFrom),
+    pointFromWall(frame, left + width, depthFrom),
+    pointFromWall(frame, left + width, depthTo),
+    pointFromWall(frame, left, depthTo),
+  ]
+}
+
+// ---------- ویرایش اتاق (همه خروجی تازه برمی‌گردانند، بدون دست‌زدن به ورودی) ----------
+const cloneRoom = (room) => ({
+  points: room.points.map((p) => ({ ...p })),
+  walls: room.walls.map((w) => ({ ...w })),
+  closed: room.closed !== false,
+  flip: Boolean(room.flip),
+})
+const round = (v) => Math.round(v)
+const toRoom = (input) => cloneRoom(normalizeRoom({ room: input }))
+
+// دیواری که به نقطه‌ی index می‌رسد (برای پیدا کردن دیوار بعدی در زنجیره)
+export function wallInto(room, pointIndex) {
+  return room.walls.find((w) => w.to === pointIndex && w.from !== pointIndex) || null
+}
+export function wallOutOf(room, pointIndex) {
+  return room.walls.find((w) => w.from === pointIndex && w.to !== pointIndex) || null
+}
+
+// افزودن نقطه‌ی تازه به انتهای زنجیره (کشیدن دیوار با کلیک روی نقشه)
+export function appendPoint(input, { x, y }) {
+  const room = toRoom(input)
+  if (room.closed) return room
+  const index = room.points.length
+  const point = { id: uid('pt'), x: round(x), y: round(y) }
+  room.points.push(point)
+  if (index > 0) {
+    room.walls.push({ id: uid('w'), name: '', from: index - 1, to: index, thickness: DEFAULT_WALL_THICKNESS })
+  }
+  return room
+}
+
+// بستن اتاق: دیوار آخرین نقطه تا نقطه‌ی اول اضافه می‌شود
+export function closeRoom(input) {
+  const room = toRoom(input)
+  if (room.closed || room.points.length < 3) return room
+  const last = room.points.length - 1
+  room.walls.push({ id: uid('w'), name: '', from: last, to: 0, thickness: DEFAULT_WALL_THICKNESS })
+  room.closed = true
+  return room
+}
+
+// باز کردن اتاق: دیوار بسته‌کننده حذف می‌شود تا انتهای زنجیره ادامه پیدا کند
+export function openRoom(input) {
+  const room = toRoom(input)
+  if (!room.closed) return room
+  const last = room.points.length - 1
+  room.walls = room.walls.filter((w) => !(w.from === last && w.to === 0) && !(w.from === 0 && w.to === last))
+  room.closed = false
+  return room
+}
+
+// جابه‌جایی یک نقطه (همه‌ی دیوارهای متصل با آن جابه‌جا می‌شوند)
+export function movePoint(input, index, { x, y }) {
+  const room = toRoom(input)
+  if (!room.points[index]) return room
+  room.points[index] = { ...room.points[index], x: round(x), y: round(y) }
+  return room
+}
+
+// حذف نقطه: دو دیوار متصل حذف و دیوار جایگزین بین همسایه‌ها ساخته می‌شود
+export function removePoint(input, index) {
+  const room = toRoom(input)
+  if (room.points.length <= 2 || !room.points[index]) return room
+  const count = room.points.length
+  const touching = room.walls.filter((w) => w.to === index || w.from === index)
+  const keep = room.walls.filter((w) => !(w.to === index || w.from === index))
+  const prev = (index - 1 + count) % count
+  const next = (index + 1) % count
+  const reindex = (i) => (i > index ? i - 1 : i)
+  const walls = keep.map((w) => ({ ...w, from: reindex(w.from), to: reindex(w.to) }))
+  if (touching.length >= 2 || room.closed) {
+    const from = reindex(prev)
+    const to = reindex(next)
+    const thickness = touching[0] ? touching[0].thickness : DEFAULT_WALL_THICKNESS
+    if (from !== to) walls.push({ id: touching[0].id, name: touching[0].name || '', from, to, thickness })
+  }
+  const points = room.points.filter((_, i) => i !== index)
+  return { points, walls, closed: room.closed, flip: room.flip }
+}
+
+// شکافتن یک دیوار با نقطه‌ی تازه (افزودن گوشه در وسط یک دیوار)
+export function insertPointOnWall(input, wallId, t = 0.5) {
+  const room = toRoom(input)
+  const idx = room.walls.findIndex((w) => w.id === wallId)
+  if (idx < 0) return room
+  const wall = room.walls[idx]
+  const a = room.points[wall.from]
+  const b = room.points[wall.to]
+  const ratio = Math.min(0.9, Math.max(0.1, Number(t) || 0.5))
+  const point = { id: uid('pt'), x: round(a.x + (b.x - a.x) * ratio), y: round(a.y + (b.y - a.y) * ratio) }
+  const count = room.points.length
+  // نقطه باید در جای درست زنجیره بنشیند، وگرنه چندضلعی خودش را قطع می‌کند و نرمال
+  // بعضی دیوارها برعکس می‌شود. اگر دیوار روی یال دورگردش نبود (اتاق باز یا داده‌ی خراب)،
+  // مثل قبل به انتهای فهرست اضافه می‌شود.
+  const forward = (wall.from + 1) % count === wall.to
+  const backward = (wall.to + 1) % count === wall.from
+  let pos = count
+  if (forward || backward) {
+    const start = forward ? wall.from : wall.to
+    pos = start === count - 1 ? count : start + 1
+  }
+  const points = [...room.points]
+  points.splice(pos, 0, point)
+  const shift = (i) => (i >= pos ? i + 1 : i)
+  const walls = room.walls.map((w) => ({ ...w, from: shift(w.from), to: shift(w.to) }))
+  walls.splice(
+    idx,
+    1,
+    { ...walls[idx] },
+    { id: uid('w'), name: '', from: pos, to: walls[idx].to, thickness: wall.thickness },
+  )
+  walls[idx].to = pos
+  return { points, walls, closed: room.closed, flip: room.flip }
+}
+
+// تغییر طول یک دیوار: نقطه‌ی `to` روی همان راستا جابه‌جا می‌شود (دیوارهای همسایه هم تغییر می‌کنند)
+export function setWallLength(input, wallId, length) {
+  const room = toRoom(input)
+  const wall = room.walls.find((w) => w.id === wallId)
+  if (!wall) return room
+  if (wall.hostWall) return setIndependentWall(room, wallId, { length })
+  const a = room.points[wall.from]
+  const b = room.points[wall.to]
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const current = Math.hypot(dx, dy) || 1
+  const target = Math.max(MIN_WALL_LENGTH, round(length))
+  room.points[wall.to] = { ...b, x: round(a.x + (dx / current) * target), y: round(a.y + (dy / current) * target) }
+  return room
+}
+
+// زاویه‌ی مطلق دیوار (نسبت به محور x صفحه، درجه؛ مثبت = چرخش ساعت‌گرد چون y به پایین است).
+// دیوار حول وسط خودش می‌چرخد تا جای دیوار تقریباً سر جایش بماند؛ دو دیوار همسایه خودشان را
+// با نقطه‌های مشترک تطبیق می‌دهند.
+export function setWallAngle(input, wallId, degrees) {
+  const room = toRoom(input)
+  const wall = room.walls.find((w) => w.id === wallId)
+  if (!wall) return room
+  const a = room.points[wall.from]
+  const b = room.points[wall.to]
+  const length = Math.hypot(b.x - a.x, b.y - a.y) || MIN_WALL_LENGTH
+  const mx = (a.x + b.x) / 2
+  const my = (a.y + b.y) / 2
+  const rad = (Number(degrees) || 0) * (Math.PI / 180)
+  const hx = (Math.cos(rad) * length) / 2
+  const hy = (Math.sin(rad) * length) / 2
+  room.points[wall.from] = { ...a, x: round(mx - hx), y: round(my - hy) }
+  room.points[wall.to] = { ...b, x: round(mx + hx), y: round(my + hy) }
+  return room
+}
+
+// چرخاندن دیوار به اندازه‌ی delta درجه حول نقطه‌ی شروع آن
+export function turnWall(input, wallId, deltaDegrees) {
+  const room = toRoom(input)
+  const wall = room.walls.find((w) => w.id === wallId)
+  if (!wall) return room
+  const a = room.points[wall.from]
+  const b = room.points[wall.to]
+  const current = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+  return setWallAngle(room, wallId, current + (Number(deltaDegrees) || 0))
+}
+
+// جابه‌جایی کل اتاق یا یک نقطه در صفحه (برای کشیدن با ماوس: x/y به میلی‌متر)
+export function translateRoom(input, dx, dy) {
+  const room = toRoom(input)
+  room.points = room.points.map((p) => ({ ...p, x: round(p.x + dx), y: round(p.y + dy) }))
+  return room
+}
+
+// برگرداندن جهت داخل/بیرون (برای اتاق باز که سمت داخلی‌اش اشتباه افتاده)
+export function flipRoomSide(input) {
+  const room = toRoom(input)
+  room.flip = !room.flip
+  return room
+}
+
+// ساخت دیوار مستقل روی یک ضلع مادر؛ این دیوار نقاط اتاق را جابه‌جا نمی‌کند.
+export function addIndependentWall(input, hostWall, options = {}) {
+  const room = toRoom(input)
+  const host = room.walls.find((wall) => wall.id === hostWall && !wall.hostWall)
+  if (!host) return room
+  const hostPoint = room.points[host.from]
+  const hostEnd = room.points[host.to]
+  const hostLength = Math.hypot(hostEnd.x - hostPoint.x, hostEnd.y - hostPoint.y)
+  const startGap = Math.min(Math.max(0, round(options.startGap || 0)), Math.max(0, hostLength - MIN_WALL_LENGTH))
+  const length = Math.min(Math.max(MIN_WALL_LENGTH, round(options.length || hostLength - startGap)), Math.max(MIN_WALL_LENGTH, hostLength - startGap))
+  room.walls.push({
+    id: uid('w'),
+    name: options.name || 'دیوار مستقل',
+    from: host.from,
+    to: host.to,
+    thickness: Math.max(0, round(options.thickness ?? host.thickness ?? DEFAULT_WALL_THICKNESS)),
+    hostWall,
+    startGap,
+    segmentLength: length,
+  })
+  return room
+}
+
+export function setIndependentWall(input, wallId, patch = {}) {
+  const room = toRoom(input)
+  const index = room.walls.findIndex((wall) => wall.id === wallId && wall.hostWall)
+  if (index < 0) return room
+  const wall = { ...room.walls[index] }
+  const host = room.walls.find((candidate) => candidate.id === wall.hostWall && !candidate.hostWall)
+  if (!host) return room
+  const a = room.points[host.from]
+  const b = room.points[host.to]
+  const hostLength = Math.hypot(b.x - a.x, b.y - a.y)
+  const nextStart = patch.startGap === undefined ? wall.startGap : Number(patch.startGap)
+  const startGap = Math.min(Math.max(0, round(nextStart)), Math.max(0, hostLength - MIN_WALL_LENGTH))
+  const nextLength = patch.length === undefined ? wall.segmentLength : Number(patch.length)
+  const length = Math.min(Math.max(MIN_WALL_LENGTH, round(nextLength)), Math.max(MIN_WALL_LENGTH, hostLength - startGap))
+  room.walls[index] = { ...wall, startGap, segmentLength: length }
+  return room
+}
+
+// ویژگی‌های ساده‌ی دیوار: نام، ضخامت و برعکس‌کردن جهت (مبدأ offset از سر دیگر)
+export function updateWall(input, wallId, patch = {}) {
+  const room = toRoom(input)
+  const idx = room.walls.findIndex((w) => w.id === wallId)
+  if (idx < 0) return room
+  const wall = { ...room.walls[idx] }
+  if (patch.name !== undefined) wall.name = String(patch.name || '').slice(0, 40)
+  if (patch.thickness !== undefined) wall.thickness = Math.max(0, round(patch.thickness))
+  if (patch.reverse) {
+    const from = wall.from
+    wall.from = wall.to
+    wall.to = from
+  }
+  room.walls[idx] = wall
+  return room
+}
+
+// پاک‌سازی: دیوارهای بی‌طول و نقطه‌های تکراری حذف می‌شوند و گرنه هندسه معنا ندارد
+export function tidyRoom(input) {
+  const room = toRoom(input)
+  const points = room.points.map((p) => ({ ...p }))
+  const walls = room.walls.filter((w) => {
+    const a = points[w.from]
+    const b = points[w.to]
+    return a && b && Math.hypot(b.x - a.x, b.y - a.y) > 10
+  })
+  return { points, walls, closed: room.closed, flip: room.flip }
+}
+
+// برخورد دو چندضلعی محدب با آزمون محور جداکننده (SAT).
+// true یعنی مساحت مشترک دارند؛ لمس لبه (تا eps میلی‌متر) برخورد حساب نمی‌شود.
+export function polygonsOverlap(a, b, eps = 1) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length < 3 || b.length < 3) return false
+  const axes = []
+  const collect = (poly) => {
+    for (let i = 0; i < poly.length; i += 1) {
+      const p = poly[i]
+      const q = poly[(i + 1) % poly.length]
+      const ex = q.x - p.x
+      const ey = q.y - p.y
+      const len = Math.hypot(ex, ey) || 1
+      axes.push({ x: -ey / len, y: ex / len })
+    }
+  }
+  collect(a)
+  collect(b)
+  for (const axis of axes) {
+    let amin = Infinity
+    let amax = -Infinity
+    let bmin = Infinity
+    let bmax = -Infinity
+    a.forEach((p) => {
+      const d = p.x * axis.x + p.y * axis.y
+      amin = Math.min(amin, d)
+      amax = Math.max(amax, d)
+    })
+    b.forEach((p) => {
+      const d = p.x * axis.x + p.y * axis.y
+      bmin = Math.min(bmin, d)
+      bmax = Math.max(bmax, d)
+    })
+    if (amax - eps <= bmin || bmax - eps <= amin) return false
+  }
+  return true
+}

@@ -1,0 +1,18 @@
+# مسیرهای تمیز برای API و پنل مدیر (اگر mod_rewrite فعال باشد)
+# نکته: بعضی هاست‌ها RewriteRule را اجرا نمی‌کنند؛ در آن حالت آدرس /api/license/status با ۳۰۱
+# به پوشه‌ی /api/license/status/ می‌رود (همان index.php کار را می‌کند) و برنامه‌ی کارفرما
+# خودش مسیر مستقیم license.php را هم امتحان می‌کند.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # /api/license/status?key=...  →  license.php
+  RewriteRule ^api/license/status/?$ license.php [L,QSA]
+
+  # /admin  →  admin.php
+  RewriteRule ^admin/?$ admin.php [L,QSA]
+</IfModule>
+
+# فایل تنظیمات و بکاپ‌هایش هرگز از وب خوانده نشوند
+<FilesMatch "^(config\.php.*|config\.sample\.php|schema\.sql|\.htaccess)$">
+  Require all denied
+</FilesMatch>

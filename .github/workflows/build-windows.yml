@@ -1,0 +1,41 @@
+# ساخت نصب‌کننده ویندوز (NSIS) روی گیت‌هاب.
+# چون ساخت exe از مک/لینوکس قابل اعتماد نیست، این workflow فایل نصب را می‌سازد:
+# Actions → build-windows → Run workflow  (یا با زدن تگ v*)
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: نصب وابستگی‌ها
+        run: npm ci
+
+      - name: تست و لینت
+        run: |
+          npm run lint
+          npm run build
+
+      - name: ساخت نصب‌کننده ویندوز
+        run: npx electron-builder --win nsis --publish never
+
+      - name: آپلود فایل‌های انتشار
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            release/*.exe
+            release/latest.yml
+          if-no-files-found: error

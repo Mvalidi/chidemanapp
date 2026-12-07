@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>پنل مدیر · لایسنس مجموعه‌ها</title>
+    <style>
+      :root {
+        --bg: #0f172a;
+        --panel: #1e293b;
+        --panel-2: #273449;
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+        --border: #334155;
+        --accent: #38bdf8;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Vazirmatn, 'Segoe UI', Tahoma, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.7;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 16px 24px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      header h1 { font-size: 18px; margin: 0; }
+      main { padding: 20px 24px 60px; max-width: 1100px; margin: 0 auto; }
+      .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+      h2 { font-size: 16px; margin: 0 0 12px; }
+      .hint { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
+      .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+      label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+      input, select {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: var(--text);
+        padding: 8px 10px;
+        font: inherit;
+      }
+      button {
+        background: var(--panel-2);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 7px 12px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #04222f; font-weight: 700; }
+      button.danger { color: #fecaca; border-color: #7f1d1d; }
+      button.mini { padding: 3px 8px; font-size: 12px; }
+      .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td { padding: 8px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: middle; }
+      th { color: var(--muted); font-weight: 600; }
+      tr:hover td { background: rgba(56, 189, 248, 0.05); }
+      .badge { border-radius: 999px; padding: 2px 10px; font-size: 12px; border: 1px solid var(--border); white-space: nowrap; }
+      .badge.ok { color: #bbf7d0; border-color: #14532d; background: rgba(34, 197, 94, 0.15); }
+      .badge.warn { color: #fde68a; border-color: #78350f; background: rgba(245, 158, 11, 0.15); }
+      .badge.bad { color: #fecaca; border-color: #7f1d1d; background: rgba(239, 68, 68, 0.15); }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; direction: ltr; display: inline-block; }
+      .msg { font-size: 13px; min-height: 20px; }
+      .msg.error { color: #fca5a5; }
+      .msg.ok { color: #86efac; }
+      .hidden { display: none !important; }
+      .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .spacer { flex: 1; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>پنل مدیر · لایسنس مجموعه‌ها</h1>
+      <div class="row">
+        <span id="who" class="hint"></span>
+        <button id="logout" class="hidden" type="button">خروج</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="login-card" class="card">
+        <h2>ورود مدیر</h2>
+        <p class="hint">رمز مدیر همان مقدار متغیر محیطی <span class="mono">ADMIN_PASSWORD</span> هنگام اجرای سرور است.</p>
+        <form id="login-form" class="row">
+          <input id="password" type="password" placeholder="رمز مدیر" autocomplete="current-password" style="min-width: 220px" />
+          <button class="primary" type="submit">ورود</button>
+          <span id="login-msg" class="msg error"></span>
+        </form>
+      </section>
+
+      <div id="panel" class="hidden">
+        <section class="card">
+          <h2>صدور لایسنس جدید</h2>
+          <p class="hint">
+            نام مجموعه و مدت اعتبار را وارد کنید؛ کلید لایسنس ساخته می‌شود و همان را در بخش «حساب کاربری» برنامه به مشتری
+            می‌دهید. تمدید هم از همین پنل انجام می‌شود.
+          </p>
+          <form id="create-form" class="grid">
+            <label>نام مجموعه
+              <input id="new-name" required placeholder="مثلاً کابینت‌سازان نمونه" />
+            </label>
+            <label>مدت اعتبار (روز)
+              <input id="new-days" type="number" min="1" value="365" required />
+            </label>
+            <label>کلید دلخواه (اختیاری)
+              <input id="new-key" placeholder="خالی = ساخت خودکار" class="mono" />
+            </label>
+            <label>یادداشت (اختیاری)
+              <input id="new-note" placeholder="شماره تماس، شهر…" />
+            </label>
+            <div class="row" style="align-items: flex-end">
+              <button class="primary" type="submit">صدور لایسنس</button>
+            </div>
+          </form>
+          <p id="create-msg" class="msg"></p>
+        </section>
+
+        <section class="card">
+          <div class="row">
+            <h2 style="margin: 0">لایسنس‌ها</h2>
+            <div class="spacer"></div>
+            <input id="search" placeholder="جست‌وجوی نام یا کلید…" style="min-width: 220px" />
+            <button id="refresh" type="button">به‌روزرسانی</button>
+          </div>
+          <p class="hint">تمدید از تاریخ انقضای فعلی حساب می‌شود (اگر منقضی شده باشد، از امروز).</p>
+          <div style="overflow-x: auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>مجموعه</th>
+                  <th>کلید لایسنس</th>
+                  <th>تاریخ اعتبار</th>
+                  <th>روز باقی‌مانده</th>
+                  <th>وضعیت</th>
+                  <th>تمدید</th>
+                  <th>عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <p id="list-msg" class="msg"></p>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const fa = (n) => Number(n).toLocaleString('fa-IR')
+      const faDate = (iso) => (iso ? new Date(iso + 'T00:00:00').toLocaleDateString('fa-IR') : '—')
+      const escapeHtml = (s) =>
+        String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+      let cache = []
+
+      async function api(path, options = {}) {
+        const res = await fetch(path, {
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          ...options,
+        })
+        let data = {}
+        try {
+          data = await res.json()
+        } catch {
+          data = {}
+        }
+        if (res.status === 401) {
+          showLogin()
+          throw new Error('نشست منقضی شده است؛ دوباره وارد شوید.')
+        }
+        if (!res.ok) throw new Error(data.message || 'خطای سرور')
+        return data
+      }
+
+      function showLogin() {
+        $('login-card').classList.remove('hidden')
+        $('panel').classList.add('hidden')
+        $('logout').classList.add('hidden')
+        $('who').textContent = ''
+      }
+
+      $('login-form').addEventListener('submit', async (e) => {
+        e.preventDefault()
+        $('login-msg').textContent = ''
+        try {
+          const res = await fetch('/api/admin/login', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ password: $('password').value }),
+          })
+          if (!res.ok) throw new Error('رمز اشتباه است.')
+          $('password').value = ''
+          showPanel()
+        } catch (err) {
+          $('login-msg').textContent = err.message
+        }
+      })
+
+      $('logout').addEventListener('click', async () => {
+        await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' })
+        showLogin()
+      })
+
+      function statusBadge(lic) {
+        if (lic.active === false) return '<span class="badge bad">غیرفعال</span>'
+        if (lic.daysLeft < 0) return '<span class="badge bad">منقضی</span>'
+        if (lic.daysLeft <= 14) return '<span class="badge warn">در آستانه‌ی انقضا</span>'
+        return '<span class="badge ok">فعال</span>'
+      }
+
+      function say(text, ok = true) {
+        $('list-msg').textContent = text
+        $('list-msg').className = ok ? 'msg ok' : 'msg error'
+      }
+
+      function render(list) {
+        const term = $('search').value.trim().toLowerCase()
+        const rows = list.filter((l) => !term || l.businessName.toLowerCase().includes(term) || l.key.toLowerCase().includes(term))
+        $('rows').innerHTML = rows.length
+          ? rows
+              .map(
+                (l) => `<tr>
+                  <td>${escapeHtml(l.businessName)}<div class="hint">${escapeHtml(l.note || '')}</div></td>
+                  <td><span class="mono">${l.key}</span>
+                    <button class="mini" type="button" data-act="copy" data-key="${l.key}">کپی</button></td>
+                  <td>${faDate(l.expiresAt)}<div class="hint mono">${l.expiresAt}</div></td>
+                  <td>${l.daysLeft < 0 ? '−' + fa(Math.abs(l.daysLeft)) : fa(l.daysLeft)}</td>
+                  <td>${statusBadge(l)}</td>
+                  <td class="actions">
+                    <button class="mini" type="button" data-act="renew" data-key="${l.key}" data-days="30">+۳۰</button>
+                    <button class="mini" type="button" data-act="renew" data-key="${l.key}" data-days="90">+۹۰</button>
+                    <button class="mini" type="button" data-act="renew" data-key="${l.key}" data-days="365">+۳۶۵</button>
+                  </td>
+                  <td class="actions">
+                    <button class="mini" type="button" data-act="rename" data-key="${l.key}">نام</button>
+                    <button class="mini" type="button" data-act="expiry" data-key="${l.key}" data-exp="${l.expiresAt}">تاریخ</button>
+                    <button class="mini" type="button" data-act="toggle" data-key="${l.key}">${l.active === false ? 'فعال' : 'غیرفعال'}</button>
+                    <button class="mini danger" type="button" data-act="remove" data-key="${l.key}">حذف</button>
+                  </td>
+                </tr>`,
+              )
+              .join('')
+          : '<tr><td colspan="7" class="hint">لایسنسی ثبت نشده است.</td></tr>'
+      }
+
+      async function load() {
+        try {
+          const data = await api('/api/admin/licenses')
+          cache = data.licenses || []
+          render(cache)
+          $('list-msg').textContent = ''
+        } catch (err) {
+          say(err.message, false)
+        }
+      }
+
+      function showPanel() {
+        $('login-card').classList.add('hidden')
+        $('panel').classList.remove('hidden')
+        $('logout').classList.remove('hidden')
+        $('who').textContent = 'وارد شده به‌عنوان مدیر'
+        load()
+      }
+
+      // همه‌ی دکمه‌های جدول با data-act
+      $('rows').addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-act]')
+        if (!btn) return
+        const { act, key } = btn.dataset
+        try {
+          if (act === 'copy') {
+            try {
+              await navigator.clipboard.writeText(key)
+              say('کلید کپی شد: ' + key)
+            } catch {
+              say('کپی ممکن نشد؛ کلید را دستی انتخاب کنید.', false)
+            }
+            return
+          }
+          if (act === 'renew') {
+            await api(`/api/admin/licenses/${encodeURIComponent(key)}/renew`, {
+              method: 'POST',
+              body: JSON.stringify({ days: Number(btn.dataset.days) }),
+            })
+            say(`${key} به اندازه‌ی ${fa(btn.dataset.days)} روز تمدید شد.`)
+            load()
+            return
+          }
+          if (act === 'rename') {
+            const name = prompt('نام جدید مجموعه:')
+            if (!name) return
+            await api(`/api/admin/licenses/${encodeURIComponent(key)}/update`, {
+              method: 'POST',
+              body: JSON.stringify({ businessName: name }),
+            })
+            load()
+            return
+          }
+          if (act === 'expiry') {
+            const value = prompt('تاریخ اعتبار (YYYY-MM-DD):', btn.dataset.exp)
+            if (!value) return
+            await api(`/api/admin/licenses/${encodeURIComponent(key)}/update`, {
+              method: 'POST',
+              body: JSON.stringify({ expiresAt: value }),
+            })
+            load()
+            return
+          }
+          if (act === 'toggle') {
+            await api(`/api/admin/licenses/${encodeURIComponent(key)}/toggle`, { method: 'POST' })
+            load()
+            return
+          }
+          if (act === 'remove') {
+            if (!confirm(`لایسنس ${key} حذف شود؟ با این کار برنامه‌ی آن مجموعه دیگر اعتبار نمی‌گیرد.`)) return
+            await api(`/api/admin/licenses/${encodeURIComponent(key)}`, { method: 'DELETE' })
+            load()
+          }
+        } catch (err) {
+          say(err.message, false)
+        }
+      })
+
+      $('create-form').addEventListener('submit', async (e) => {
+        e.preventDefault()
+        $('create-msg').textContent = ''
+        try {
+          const data = await api('/api/admin/licenses', {
+            method: 'POST',
+            body: JSON.stringify({
+              businessName: $('new-name').value,
+              days: Number($('new-days').value),
+              key: $('new-key').value,
+              note: $('new-note').value,
+            }),
+          })
+          $('create-msg').textContent = `لایسنس ساخته شد: ${data.license.key} · اعتبار تا ${data.license.expiresAt}`
+          $('create-msg').className = 'msg ok'
+          $('new-name').value = ''
+          $('new-key').value = ''
+          $('new-note').value = ''
+          load()
+        } catch (err) {
+          $('create-msg').textContent = err.message
+          $('create-msg').className = 'msg error'
+        }
+      })
+
+      $('refresh').addEventListener('click', load)
+      $('search').addEventListener('input', () => render(cache))
+
+      // اگر نشست فعال باشد مستقیم وارد پنل می‌شود
+      fetch('/api/admin/licenses', { credentials: 'same-origin' })
+        .then((r) => (r.ok ? showPanel() : showLogin()))
+        .catch(showLogin)
+    </script>
+  </body>
+</html>
+  </body>
+</html>

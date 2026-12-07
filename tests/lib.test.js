@@ -1,0 +1,591 @@
+// تست‌های واحد منطق برنامه با اجرای مستقیم Node (بدون وابستگی جدید).
+// اجرا: npm test  →  node --test tests/
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  createDefaultData,
+  normalizeData,
+  serializeBackup,
+  parseBackup,
+  DEFAULT_CUT_RULES,
+  DEFAULT_COUNTERTOP,
+  DEFAULT_PLINTH_SHEET,
+  DEFAULT_CROWN_SHEET,
+  DEFAULT_GAPS,
+  DEFAULT_TIES,
+  DEFAULT_PROFILE,
+} from '../src/lib/storage.js'
+import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes } from '../src/lib/layout.js'
+import { roomGeometry, defaultRoom, movePoint, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon } from '../src/lib/room.js'
+import { generateParts, sumAreaByMaterial } from '../src/lib/parts.js'
+import { buildSheetMap } from '../src/lib/sheets.js'
+import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage } from '../src/lib/nesting.js'
+import { designChecklist } from '../src/lib/checklist.js'
+import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
+import { buildScene, cameraFor } from '../src/lib/scene3d.js'
+import { cabinetPieces, createFloor, drawerFrontHeights, floorBands } from '../src/lib/cabinet.js'
+import { fitLabel } from '../src/lib/format.js'
+import { layoutWallLabels } from '../src/lib/roomLabels.js'
+import { spreadLabels } from '../src/lib/dimLabels.js'
+
+const INVENTORY = [
+  { id: 'b1', name: 'بدنه سفید', thickness: 18, length: 2750, width: 1830, quantity: 4, unitPrice: 1500000, color: '#e8ecf2' },
+  { id: 'f1', name: 'نما چوب', thickness: 18, length: 2750, width: 1830, quantity: 2, unitPrice: 2100000, color: '#c8a06a' },
+]
+
+const SHEET_MAP = buildSheetMap(INVENTORY, { body: 'b1', facade: 'f1', back: 'b1' }, DEFAULT_CUT_RULES)
+
+// چیدمان نمونه‌ی معتبر: دو کابینت زمینی + یک کابینت هوایی روی دیوار جلو
+function sampleLayout() {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  layout.placements = [
+    { id: 'p1', moduleId: 'base-cabinet', name: 'کابینت زمینی ۱', wall: 'front', offset: 0, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true },
+    { id: 'p2', moduleId: 'base-cabinet', name: 'کابینت زمینی ۲', wall: 'front', offset: 600, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true },
+    { id: 'p3', moduleId: 'wall-cabinet', name: 'کابینت هوایی ۱', wall: 'front', offset: 0, elevation: 1500, width: 900, height: 720, depth: 320, hasFront: true, hasBack: true },
+  ]
+  return layout
+}
+
+function partsOf(layout) {
+  return generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES)
+}
+
+test('داده‌ی پیش‌فرض شامل پروفایل کارگاه، کتابخانه و کلیدهای تازه است', () => {
+  const data = createDefaultData()
+  assert.equal(data.profile.plinth, DEFAULT_PROFILE.plinth)
+  assert.deepEqual(data.moduleLibrary, [])
+  assert.equal(data.showDimensions, true)
+  assert.equal(data.projects.length, 0)
+})
+
+test('normalizeData داده‌ی قدیمی را بدون از دست دادن کلید کامل می‌کند', () => {
+  const old = { customers: [{ id: 'c1', name: 'قدیمی' }], projects: [], customKey: 5 }
+  const data = normalizeData(old)
+  assert.equal(data.customers.length, 1)
+  assert.equal(data.customKey, 5)
+  assert.equal(data.profile.roomHeight, DEFAULT_PROFILE.roomHeight)
+  assert.equal(data.gaps.door, DEFAULT_GAPS.door)
+})
+
+test('فایل پشتیبان رفت و برگشت دارد و فایل نامعتبر رد می‌شود', () => {
+  const data = normalizeData({ customers: [{ id: 'c1', name: 'مشتری' }], projects: [{ id: 'p1', customerId: 'c1', name: 'پ' }] })
+  const text = serializeBackup(data)
+  assert.ok(text.includes('architect-cabinet'))
+  const back = parseBackup(text)
+  assert.equal(back.customers.length, 1)
+  assert.equal(back.projects.length, 1)
+  assert.throws(() => parseBackup('[]'))
+  assert.throws(() => parseBackup('{}'))
+  assert.throws(() => parseBackup('not json'))
+})
+
+test('چیدمان تازه ارتفاع اتاق و پاخور را از پروفایل کارگاه می‌گیرد', () => {
+  const layout = createDefaultLayout({ roomHeight: 2500, plinth: 150, crown: 40 })
+  assert.equal(layout.roomHeight, 2500)
+  assert.equal(layout.plinth, 150)
+  assert.equal(layout.crown, 40)
+  assert.deepEqual(layout.placements, [])
+  const broken = createDefaultLayout({ roomHeight: 'x', plinth: -5 })
+  assert.equal(broken.roomHeight, 2700)
+  assert.equal(broken.plinth, 0)
+})
+
+test('اعتبارسنجی جای ماژول، هم‌پوشانی و بیرون‌زدگی را می‌گیرد', () => {
+  const layout = sampleLayout()
+  const overlapping = { id: 'x', moduleId: 'base-cabinet', name: 'هم‌پوشان', wall: 'front', offset: 300, elevation: 0, width: 600, height: 720, depth: 560 }
+  assert.match(validatePlacement(overlapping, layout), /هم‌پوشانی/)
+  assert.equal(validatePlacement(layout.placements[0], layout, 'p1'), null)
+  const outside = { ...layout.placements[2], id: 'y', offset: 2400, width: 900 }
+  assert.match(validatePlacement(outside, layout), /بیرون/)
+})
+
+test('همه‌ی الگوهای پیش‌فرض داخل دیوار، بدون هم‌پوشانی و زیر سقف‌اند', () => {
+  const templates = resolveTemplates()
+  assert.equal(templates.length, 18)
+  templates.forEach((tpl) => {
+    const layout = tpl.preview
+    assert.ok(layout.placements.length > 0, `${tpl.name} بدون ماژول است`)
+    layout.placements.forEach((p) => {
+      assert.equal(validatePlacement(p, layout, p.id), null, `${tpl.name} → ${p.name}`)
+      const lift = p.moduleId === 'base-cabinet' ? layout.plinth || 0 : 0
+      assert.ok((p.elevation || 0) + p.height + lift <= layout.roomHeight, `${tpl.name} → ${p.name} از سقف بیرون است`)
+    })
+    assert.equal(summarize(layout).modules, layout.placements.length)
+  })
+})
+
+test('applyTemplate شناسه‌های تازه می‌دهد و چیدمان پایه را دست‌نخورده نگه می‌دارد', () => {
+  const base = createDefaultLayout()
+  const templates = resolveTemplates()
+  const first = applyTemplate(base, templates[0].preview)
+  assert.equal(base.placements.length, 0)
+  assert.ok(first.placements.length > 0)
+  const ids = new Set(first.placements.map((p) => p.id))
+  assert.equal(ids.size, first.placements.length)
+  assert.equal(first.roomHeight, templates[0].preview.roomHeight)
+})
+
+test('قطعات از چیدمان ساخته می‌شوند و روی ورق می‌نشینند', () => {
+  const layout = sampleLayout()
+  const parts = partsOf(layout)
+  assert.ok(parts.length > 10)
+  const areas = sumAreaByMaterial(parts)
+  assert.ok(areas.body > 0)
+  assert.ok(areas.facade > 0)
+  assert.equal(countertopRuns(layout, DEFAULT_COUNTERTOP).length, 1)
+  assert.equal(plinthSheetRuns(layout, DEFAULT_PLINTH_SHEET).length, 1)
+
+  const nest = nestParts(parts, SHEET_MAP)
+  assert.ok(nest.totals.sheetCount > 0)
+  assert.ok(nest.totals.usedArea > 0)
+  assert.ok(nest.totals.wastePercent >= 0 && nest.totals.wastePercent < 100)
+  nest.materials.forEach((m) => m.sheets.forEach((sheet) => assert.ok(Array.isArray(sheet.cuts) && sheet.cuts.length > 0)))
+
+  const agg = aggregateParts(parts)
+  const totalPieces = agg.reduce((s, row) => s + row.count, 0)
+  assert.equal(totalPieces, parts.reduce((s, p) => s + Math.max(1, Math.round(p.quantity || 1)), 0))
+})
+
+test('چیدن قطعات با دو جهت‌گیری، برش معتبر و کد یکتا می‌دهد', () => {
+  const layout = sampleLayout()
+  const parts = partsOf(layout)
+  const nest = nestParts(parts, SHEET_MAP)
+  const codes = new Set()
+  nest.materials.forEach((m) => {
+    const frame = SHEET_MAP.byMaterial[m.material]
+    m.sheets.forEach((sheet) =>
+      sheet.placements.forEach((p) => {
+        assert.ok(p.x >= 0 && p.y >= 0)
+        assert.ok(p.x + p.w <= frame.length + 0.001)
+        assert.ok(p.y + p.h <= frame.width + 0.001)
+        codes.add(p.code)
+      }),
+    )
+  })
+  assert.equal(codes.size, nest.materials.reduce((s, m) => s + m.partCount, 0))
+  assert.ok(bandUsage(nest, [], {}, 0).find((b) => b.key === 'facade').meters > 0)
+})
+
+
+test('چک‌لیست طرح سالم خطا ندارد و مشکلات واقعی را می‌گیرد', () => {
+  const opts = { bodyThickness: 18, countertop: DEFAULT_COUNTERTOP, gaps: DEFAULT_GAPS }
+  const clean = designChecklist(sampleLayout(), opts)
+  assert.equal(clean.filter((i) => i.level === 'error').length, 0)
+
+  const hoodLayout = sampleLayout()
+  hoodLayout.placements.push({ id: 'h1', moduleId: 'hood', name: 'هود', wall: 'front', offset: 2600, elevation: 1600, width: 600, height: 500, depth: 500 })
+  const hoodWarn = designChecklist(hoodLayout, opts)
+  assert.ok(hoodWarn.some((i) => i.key === 'hood-alone-h1' && i.level === 'warn'))
+
+  const badLayout = sampleLayout()
+  badLayout.placements[0] = { ...badLayout.placements[0], offset: 2700 }
+  assert.ok(designChecklist(badLayout, opts).some((i) => i.level === 'error'))
+})
+
+test('پاخور تنها یک نوار پیوسته برای کابینت‌های زمینی همان دیوار می‌سازد', () => {
+  const layout = sampleLayout()
+  const run = plinthSheetRuns(layout, DEFAULT_PLINTH_SHEET)[0]
+  assert.equal(run.wall, 'front')
+  assert.equal(run.length, 1200)
+  assert.equal(run.height, layout.plinth)
+})
+
+
+test('عقب‌نشینی از دیوار، ماژول را داخل اتاق جابه‌جا می‌کند و از اتاق بیرون نمی‌زند', () => {
+  const layout = sampleLayout()
+  const target = { ...layout.placements[2], id: 'island', setback: 400 }
+  layout.placements = [target]
+  const content = buildScene(
+    layout,
+    { front: false, back: true, left: true, right: true },
+    18,
+    DEFAULT_COUNTERTOP,
+    DEFAULT_PLINTH_SHEET,
+    DEFAULT_CROWN_SHEET,
+    [],
+    {},
+    DEFAULT_GAPS,
+    DEFAULT_TIES,
+  )
+  let minZ = Infinity
+  let maxZ = -Infinity
+  content.traverse((obj) => {
+    if (!obj.isMesh || obj.userData.placementId !== 'island' || !obj.geometry.parameters) return
+    const depth = obj.geometry.parameters.depth || 0
+    minZ = Math.min(minZ, obj.position.z - depth / 2)
+    maxZ = Math.max(maxZ, obj.position.z + depth / 2)
+  })
+  assert.ok(Number.isFinite(minZ), 'قطعه‌ای برای ماژول ساخته نشد')
+  assert.ok(minZ >= 395, `قطعه از دیوار عقب‌تر نرفته است (minZ=${minZ})`)
+  assert.ok(maxZ <= layout.walls.left + 1, 'قطعه از عمق اتاق بیرون زده است')
+  // بدون عقب‌نشینی، ماژول به دیوار می‌چسبد
+  const flush = buildScene(
+    { ...layout, placements: [{ ...target, setback: 0 }] },
+    { front: false, back: true, left: true, right: true },
+    18,
+    DEFAULT_COUNTERTOP,
+    DEFAULT_PLINTH_SHEET,
+    DEFAULT_CROWN_SHEET,
+    [],
+    {},
+    DEFAULT_GAPS,
+    DEFAULT_TIES,
+  )
+  let flushMin = Infinity
+  flush.traverse((obj) => {
+    if (!obj.isMesh || obj.userData.placementId !== 'island' || !obj.geometry.parameters) return
+    flushMin = Math.min(flushMin, obj.position.z - (obj.geometry.parameters.depth || 0) / 2)
+  })
+  assert.ok(flushMin < 5, `ماژول بدون عقب‌نشینی باید روی دیوار باشد (minZ=${flushMin})`)
+})
+
+test('ارتفاع کشوها با قاعده‌ی استاندارد، مساوی و دستی محاسبه می‌شود', () => {
+  // استاندارد: کشوی بالایی ۱۴۰ و بقیه هم‌اندازه (یونیت ۷۰۰ میلی‌متری)
+  assert.deepEqual(drawerFrontHeights({ drawerCount: 1 }, 700, 1), [700])
+  assert.deepEqual(drawerFrontHeights({ drawerCount: 2 }, 700, 2), [140, 560])
+  assert.deepEqual(drawerFrontHeights({ drawerCount: 3 }, 700, 3), [140, 280, 280])
+  assert.deepEqual(drawerFrontHeights({ drawerHeightMode: 'equal', drawerCount: 3 }, 700, 3), [233, 233, 234])
+  // طبقه‌ی کوتاه: کشوی بالایی از میانگین بیشتر نمی‌شود
+  assert.deepEqual(drawerFrontHeights({ drawerCount: 2 }, 200, 2), [100, 100])
+
+  // دستی: اعداد کاربر حفظ می‌شود و اختلاف به کشوی پایینی می‌رسد
+  const custom = drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 3, drawerHeights: [120, 200, 300] }, 700, 3)
+  assert.deepEqual(custom.slice(0, 2), [120, 200])
+  assert.equal(custom.reduce((a, b) => a + b, 0), 700)
+  // دستی بزرگ‌تر از فضا: کل فضا پر می‌شود و نسبت‌ها حفظ می‌شوند
+  const big = drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 2, drawerHeights: [500, 700] }, 700, 2)
+  assert.equal(big.reduce((a, b) => a + b, 0), 700)
+  assert.ok(big[1] > big[0])
+  // کم‌ترین ارتفاع مجاز رعایت می‌شود
+  const tiny = drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 2, drawerHeights: [10, 10] }, 700, 2)
+  assert.equal(tiny.reduce((a, b) => a + b, 0), 700)
+  assert.ok(tiny.every((h) => h >= 60))
+})
+
+test('نمای کشوها و جعبه‌ی هر کشو از ارتفاع‌های همان طبقه پیروی می‌کند', () => {
+  const floor = { ...createFloor(560), id: 'f1', mode: 'drawer', drawerCount: 3 }
+  const p = { id: 'p1', moduleId: 'base-cabinet', width: 600, height: 700, depth: 560, hasFront: true, hasBack: true, floors: [floor] }
+  const bands = floorBands(p, 18)
+  assert.equal(bands.length, 1)
+  assert.equal(Math.round(bands[0].height), 700)
+
+  const { pieces } = cabinetPieces(p, 18)
+  const fronts = pieces.filter((pc) => pc.kind === 'drawerFront').sort((a, b) => a.v[0] - b.v[0])
+  assert.equal(fronts.length, 3)
+  const heights = fronts.map((pc) => Math.round(pc.v[1] - pc.v[0]))
+  // از پایین به بالا: کشوی پایینی بلندترین و بالایی کوتاه‌ترین (استاندارد)
+  assert.ok(heights[0] >= heights[1] && heights[1] > heights[2])
+  assert.ok(heights[2] <= 150, `کشوی بالایی باید کوتاه باشد (${heights[2]})`)
+
+  // جعبه‌ی هر کشو داخل فضای همان کشو می‌ماند
+  const sides = pieces.filter((pc) => pc.kind === 'drawerSideLeft').sort((a, b) => a.v[0] - b.v[0])
+  assert.equal(sides.length, 3)
+  assert.ok(sides[0].v[0] >= 0 && sides[2].v[1] <= 700)
+  assert.ok(sides[0].v[1] - sides[0].v[0] > sides[2].v[1] - sides[2].v[0], 'بغل جعبه‌ی کشوی پایینی بلندتر است')
+
+  // حالت دستی: ارتفاع نمای کشوها همان اعداد کاربر است (با احتساب درز)
+  const manual = { ...p, floors: [{ ...floor, drawerHeightMode: 'custom', drawerHeights: [150, 250, 300] }] }
+  const manualFronts = cabinetPieces(manual, 18).pieces.filter((pc) => pc.kind === 'drawerFront').sort((a, b) => a.v[0] - b.v[0])
+  const manualHeights = manualFronts.map((pc) => Math.round(pc.v[1] - pc.v[0]))
+  // اعداد دستی از بالا به پایین است و خروجی از پایین به بالا، پس برعکس می‌شود
+  const gap = 300 - manualHeights[0]
+  assert.ok(gap > 0)
+  assert.deepEqual(manualHeights.map((h) => h + gap), [300, 250, 150])
+})
+
+
+test('کد قطعه‌های چیده‌شده به ردیف‌های هم‌اندازه‌ی لیست برش وصل می‌شوند', () => {
+  const layout = sampleLayout()
+  const parts = partsOf(layout)
+  const nest = nestParts(parts, SHEET_MAP)
+  const aggregated = aggregateParts(parts)
+  const codes = codesByAggregateKey(nest)
+  const placed = nest.materials.reduce((s, m) => s + m.partCount, 0)
+  let matched = 0
+  aggregated.forEach((row) => {
+    const list = codes.get(aggregateKey(row)) || []
+    matched += list.length
+    // تعداد کدهای هر ردیف همان تعداد قطعه‌ی همان ردیف است
+    assert.equal(list.length, list.length ? row.count : 0)
+  })
+  assert.equal(matched, placed, 'همه‌ی قطعه‌های چیده‌شده کد و ردیف دارند')
+  // هر ردیف تجمیعی با تعداد بزرگ‌تر از صفر باید کد داشته باشد
+  aggregated.forEach((row) => assert.ok((codes.get(aggregateKey(row)) || []).length > 0))
+  const allCodes = aggregated.flatMap((row) => codes.get(aggregateKey(row)) || [])
+  assert.equal(new Set(allCodes).size, placed, 'کدها یکتا هستند و تکرار نمی‌شوند')
+})
+
+test('نام ماژول در کادر باریک دو خط می‌شود و از عرض کادر بیرون نمی‌زند', () => {
+  const wide = fitLabel('کابینت زمینی سینک', 900, 90)
+  assert.equal(wide.lines.length, 1)
+  assert.ok(wide.size <= 90)
+  const narrow = fitLabel('کابینت زمینی سینک', 320, 90)
+  assert.equal(narrow.lines.length, 2)
+  narrow.lines.forEach((line) => assert.ok(narrow.size * line.length * 0.6 <= 320))
+  const tiny = fitLabel('کابینت', 120, 90)
+  assert.ok(tiny.size > 0 && tiny.size < 40)
+})
+
+test('نمای روبه‌رو با پیش‌آمدگی کابینت‌ها دورتر می‌رود تا لبه‌ها در کادر بمانند', () => {
+  const room = { W: 3600, D: 3000, H: 2700 }
+  const flat = cameraFor('front', room, 1400 / 900, { inset: 0 })
+  const deep = cameraFor('front', room, 1400 / 900, { inset: 620 })
+  assert.ok(deep.position[2] > flat.position[2] + 600)
+  const wider = cameraFor('front', room, 1400 / 900, { inset: 620, pad: 1.6 })
+  assert.ok(wider.position[2] > deep.position[2])
+})
+
+// ---------- اتاق با دیوارهای آزاد (زاویه‌ی دلخواه) ----------
+
+test('پروژه‌ی قدیمی با چهار طول دیوار به اتاق چندضلعی مهاجرت می‌کند', () => {
+  // پروژه‌ی قدیمی: هندسه‌ی اتاق ندارد و فقط چهار طول دیوار دارد
+  const legacy = createDefaultLayout()
+  delete legacy.room
+  const layout = withSyncedWalls({ ...legacy, walls: { front: 4200, back: 4200, right: 3000, left: 3000 } })
+  assert.equal(layout.room.walls.length, 4)
+  const geo = roomGeometry(layout.room)
+  assert.equal(Math.round(geo.byId.front.length), 4200)
+  assert.equal(Math.round(geo.byId.left.length), 3000)
+  assert.equal(geo.area, 4200 * 3000)
+  // مبدأ شمارش offset دیوارها همان نسخه‌ی قبلی است: جلو از چپ، پشت از راست، راست از گوشه‌ی پشت، چپ از گوشه‌ی جلو
+  assert.ok(geo.byId.front.dir.x === 1 && geo.byId.front.dir.y === 0)
+  assert.ok(geo.byId.back.dir.x === -1)
+  assert.ok(geo.byId.right.dir.y === 1)
+  assert.ok(geo.byId.left.dir.y === -1)
+})
+
+test('نرمال داخلی هر دیوار به سمت داخل اتاق است، حتی اگر اتاق برعکس کشیده شود', () => {
+  const room = defaultRoom(4000, 3000)
+  const reversed = { ...room, points: [...room.points].reverse() }
+  const geo = roomGeometry(reversed)
+  geo.walls.forEach((wall) => {
+    const mid = { x: (wall.from.x + wall.to.x) / 2, y: (wall.from.y + wall.to.y) / 2 }
+    const inside = { x: mid.x + wall.inward.x * 100, y: mid.y + wall.inward.y * 100 }
+    // نقطه‌ی کمی داخل باید داخل چندضلعی باشد
+    const hits = geo.points.reduce((acc, p, i) => {
+      const q = geo.points[(i + 1) % geo.points.length]
+      if (p.y > inside.y !== q.y > inside.y && inside.x < ((q.x - p.x) * (inside.y - p.y)) / (q.y - p.y) + p.x) return acc + 1
+      return acc
+    }, 0)
+    assert.equal(hits % 2, 1, `دیوار ${wall.id} نرمال داخلی درست ندارد`)
+  })
+})
+
+test('ماژول روی دیوار مورب با دستگاه محلی همان دیوار می‌نشیند', () => {
+  let room = defaultRoom(4000, 3000)
+  room = movePoint(room, 2, { x: 2600, y: 700 })
+  const layout = withSyncedWalls({ ...createDefaultLayout(), room, placements: [] })
+  const frame = wallFrame(layout, 'right')
+  assert.ok(Math.abs(frame.angle) > 10) // دیوار راست مورب شد
+  const placement = { id: 'x', moduleId: 'base-cabinet', name: 'B', wall: 'right', width: 600, height: 720, depth: 560, offset: 0, elevation: 0 }
+  const corners = placementCorners(frame, leftEdge(placement, frame.length), 600, 0, 560)
+  // دو گوشه‌ی پشتی باید روی خط دیوار باشند
+  const onLine = corners.slice(0, 2).every((c) => Math.abs((c.x - frame.from.x) * frame.inward.x + (c.y - frame.from.y) * frame.inward.y) < 1)
+  assert.ok(onLine)
+  // ارتفاع (عمق) هر گوشه در راستای نرمال داخلی ۵۶۰ است
+  const depths = corners.slice(2).map((c) => (c.x - frame.from.x) * frame.inward.x + (c.y - frame.from.y) * frame.inward.y)
+  depths.forEach((d) => assert.ok(Math.abs(d - 560) < 1))
+})
+
+test('شکستن دیوار نقطه را در ترتیب درست می‌گذارد و نرمال همه‌ی دیوارها داخل می‌ماند', () => {
+  const base = defaultRoom(4000, 3000)
+  const rooms = {
+    'ساعتگرد': base,
+    'پادساعتگرد': {
+      ...base,
+      points: [...base.points].reverse(),
+      walls: base.walls.map((w) => ({ ...w, from: base.points.length - 1 - w.to, to: base.points.length - 1 - w.from })),
+    },
+  }
+  Object.values(rooms).forEach((room) => {
+    room.walls.forEach((wall) => {
+      const split = insertPointOnWall(room, wall.id, 0.5)
+      // تعداد نقطه‌ها و دیوارها یکی زیاد می‌شود و چندضلعی همچنان یک حلقه‌ی بسته است
+      assert.equal(split.points.length, room.points.length + 1)
+      assert.equal(split.walls.length, room.walls.length + 1)
+      const geo = roomGeometry(split)
+      assert.equal(geo.area, roomGeometry(room).area, 'شکستن دیوار مساحت اتاق را عوض نمی‌کند')
+      // نرمال داخلی هر دیوار باید به سمت داخل اتاق باشد (نقطه‌ی کمی جلوتر داخل چندضلعی)
+      geo.walls.forEach((w) => {
+        const mid = { x: (w.from.x + w.to.x) / 2 + w.inward.x * 15, y: (w.from.y + w.to.y) / 2 + w.inward.y * 15 }
+        assert.ok(pointInPolygon(geo.points, mid), `دیوار ${w.id} بعد از شکستن نرمال داخلی ندارد`)
+      })
+    })
+  })
+})
+
+test('اتاق قدیمی با نقطه‌ی چسبیده به انتهای فهرست ترمیم می‌شود و ماژولش روبه‌روی اتاق است', () => {
+  // خروجی نسخه‌ی قبلی «شکستن دیوار»: نقطه‌ی تازه به انتهای فهرست اضافه شده بود
+  const base = defaultRoom(4000, 3000)
+  const broken = {
+    points: [...base.points.map((p) => ({ ...p })), { id: 'pt-new', x: 2000, y: 3000 }],
+    walls: [
+      { id: 'front', name: 'جلو', from: 0, to: 4, thickness: 100 },
+      { id: 'w-new', name: '', from: 4, to: 1, thickness: 100 },
+      { id: 'back', name: 'پشت', from: 2, to: 3, thickness: 100 },
+      { id: 'right', name: 'راست', from: 2, to: 1, thickness: 100 },
+      { id: 'left', name: 'چپ', from: 0, to: 3, thickness: 100 },
+    ],
+    closed: true,
+    flip: false,
+  }
+  const geo = roomGeometry(normalizeRoom({ room: broken }))
+  assert.equal(geo.area, 4000 * 3000, 'مساحت اتاق نباید با ترمیم عوض شود')
+  geo.walls.forEach((w) => {
+    const mid = { x: (w.from.x + w.to.x) / 2 + w.inward.x * 15, y: (w.from.y + w.to.y) / 2 + w.inward.y * 15 }
+    assert.ok(pointInPolygon(geo.points, mid), `دیوار ${w.id} نرمال داخلی ندارد`)
+  })
+  const frame = wallFrame({ room: geo.room }, 'front')
+  const corners = placementCorners(frame, 200, 600, 500, 560)
+  corners.forEach((c) => assert.ok(pointInPolygon(geo.points, c), 'ماژول باید داخل اتاق بماند نه پشت دیوار'))
+})
+
+test('برچسب طول و زاویه‌ی دیوارها روی نقشه‌ی اتاق روی هم نمی‌افتد', () => {
+  const polygon = (pts, closed = true) => ({
+    points: pts.map((p, i) => ({ id: `p${i}`, x: p[0], y: p[1] })),
+    walls: pts
+      .map((_, i) => ({ id: `w${i}`, name: `دیوار ${i + 1}`, from: i, to: (i + 1) % pts.length, thickness: 100 }))
+      .slice(0, closed ? pts.length : pts.length - 1),
+    closed,
+    flip: false,
+  })
+  const ngon = (n, r) =>
+    Array.from({ length: n }, (_, i) => {
+      const a = (Math.PI * 2 * i) / n
+      return [Math.round(Math.cos(a) * r), Math.round(Math.sin(a) * r)]
+    })
+  const rooms = [
+    defaultRoom(3000, 3000),
+    polygon(ngon(8, 700)), // اتاق تنگ با هشت دیوار کوتاه
+    polygon(ngon(8, 380)),
+    polygon([[0, 0], [900, 200], [300, 800]]),
+    // دیوارهای تودرتو و کوتاه کنار هم
+    polygon([[0, 0], [3000, 0], [3000, 500], [600, 500], [600, 1000], [3000, 1000], [3000, 1500], [0, 1500]]),
+    polygon([[0, 0], [4000, 0], [4000, 4000], [700, 4000], [700, 800], [3200, 800]], false),
+  ]
+  rooms.forEach((room) => {
+    const geo = roomGeometry(room)
+    const labels = [...layoutWallLabels(geo).values()]
+    for (let i = 0; i < labels.length; i += 1) {
+      for (let j = i + 1; j < labels.length; j += 1) {
+        const a = labels[i]
+        const b = labels[j]
+        const overlap = a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
+        assert.ok(!overlap, `برچسب ${a.text} و ${b.text} روی هم افتادند`)
+      }
+    }
+    // هر برچسب باید بیرون دیوار خودش (سمت بیرون اتاق) بنشیند
+    geo.walls.forEach((wall) => {
+      const label = layoutWallLabels(geo).get(wall.id)
+      if (!label) return
+      const side =
+        (label.cx - (wall.from.x + wall.to.x) / 2) * wall.inward.x +
+        (label.cy - (wall.from.y + wall.to.y) / 2) * wall.inward.y
+      assert.ok(side < 0, `برچسب دیوار ${wall.id} داخل اتاق افتاد`)
+    })
+  })
+})
+
+test('ابعاد مدل سه‌بعدی: برچسب‌های روی هم‌افتاده از هم جدا می‌شوند', () => {
+  // ۱۲ دیوار که در نمای ایزومتریک تقریباً روی یک نقطه می‌افتند
+  const stacked = Array.from({ length: 12 }, (_, i) => ({ key: `wall-${i}`, x: 200 + (i % 2), y: 150, w: 46, h: 20 }))
+  const placed = spreadLabels(stacked, { width: 800, height: 600 })
+  assert.equal(placed.length, 12)
+  for (let i = 0; i < placed.length; i += 1) {
+    for (let j = i + 1; j < placed.length; j += 1) {
+      const a = placed[i]
+      const b = placed[j]
+      const overlap = Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2
+      assert.ok(!overlap, `برچسب ${a.key} و ${b.key} روی هم افتادند`)
+    }
+  }
+  // از لنگرگاه خودش زیاد دور نشود و از کادر مدل بیرون نزند
+  placed.forEach((item) => {
+    assert.ok(Math.hypot(item.x - item.anchorX, item.y - item.anchorY) <= 140.5, `برچسب ${item.key} خیلی دور شد`)
+    assert.ok(item.x >= item.w / 2 && item.x <= 800 - item.w / 2, `برچسب ${item.key} از کادر بیرون زد`)
+    assert.ok(item.y >= item.h / 2 && item.y <= 600 - item.h / 2, `برچسب ${item.key} از کادر بیرون زد`)
+  })
+  // برچسب‌های دور از هم دست‌نخورده می‌مانند
+  const apart = spreadLabels(
+    [
+      { key: 'a', x: 100, y: 100, w: 40, h: 20 },
+      { key: 'b', x: 400, y: 300, w: 40, h: 20 },
+    ],
+    { width: 800, height: 600 },
+  )
+  assert.equal(apart[0].x, 100)
+  assert.equal(apart[0].y, 100)
+  assert.equal(apart[0].shift, 0)
+})
+
+test('دیوار مستقل روی ضلع مادر، طول و فاصله‌ی مستقل دارد', () => {
+  const room = defaultRoom(3000, 3000)
+  const withSegment = addIndependentWall(room, 'front', { startGap: 500, length: 1200 })
+  const stored = withSegment.walls.find((wall) => wall.hostWall === 'front')
+  assert.ok(stored)
+  assert.equal(stored.startGap, 500)
+  assert.equal(stored.segmentLength, 1200)
+  const geo = roomGeometry(withSegment)
+  const frame = geo.byId[stored.id]
+  assert.equal(Math.round(frame.length), 1200)
+  assert.equal(Math.round(frame.from.x), 500)
+  assert.equal(Math.round(frame.from.y), 3000)
+  assert.equal(Math.round(frame.to.x), 1700)
+  const changed = setIndependentWall(withSegment, stored.id, { startGap: 900, length: 1500 })
+  const changedFrame = roomGeometry(changed).byId[stored.id]
+  assert.equal(Math.round(changedFrame.length), 1500)
+  assert.equal(Math.round(changedFrame.from.x), 900)
+  assert.equal(Math.round(changedFrame.to.x), 2400)
+  assert.equal(roomGeometry(changed).byId.front.length, 3000)
+})
+
+test('ویرایش اتاق: طول و زاویه‌ی دیوار و بستن زنجیره', () => {
+  let room = defaultRoom(3000, 3000)
+  room = setWallLength(room, 'front', 3600)
+  assert.ok(Math.abs(roomGeometry(room).byId.front.length - 3600) < 2)
+  room = setWallAngle(room, 'front', 20)
+  const angled = roomGeometry(room).byId.front
+  assert.ok(Math.abs(angled.length - 3600) < 2)
+  assert.ok(Math.abs(angled.angle - 20) < 0.5)
+
+  // زنجیره‌ی باز و بسته
+  let chain = defaultRoom(3000, 3000)
+  chain = openRoom(chain)
+  assert.equal(chain.closed, false)
+  assert.equal(chain.walls.length, 3)
+  chain = appendPoint(chain, { x: 0, y: -1500 })
+  chain = appendPoint(chain, { x: -1800, y: -1500 })
+  chain = closeRoom(chain)
+  assert.equal(chain.closed, true)
+  assert.equal(chain.points.length, 6)
+  assert.equal(chain.walls.length, 6)
+  const poly = roomGeometry(chain)
+  assert.ok(poly.area > 0)
+  // همه‌ی دیوارها طول مثبت دارند و نرمال داخلی واحد است
+  poly.walls.forEach((w) => {
+    assert.ok(w.length > 100)
+    assert.ok(Math.abs(Math.hypot(w.inward.x, w.inward.y) - 1) < 1e-6)
+  })
+})
+
+test('برخورد دو ماژول در گوشه‌ی دو دیوار مختلف پیدا می‌شود', () => {
+  const layout = withSyncedWalls({ ...createDefaultLayout(), placements: [] })
+  const base = { moduleId: 'base-cabinet', name: 'B', height: 720, depth: 560, elevation: 0 }
+  const clash = {
+    ...layout,
+    placements: [
+      { ...base, id: 'a', wall: 'front', width: 600, offset: 0 },
+      { ...base, id: 'b', wall: 'left', width: 600, offset: 0 },
+    ],
+  }
+  assert.equal(crossWallClashes(clash).length, 1)
+  const apart = {
+    ...layout,
+    placements: [
+      { ...base, id: 'a', wall: 'front', width: 600, offset: 0 },
+      { ...base, id: 'b', wall: 'left', width: 600, offset: 1200 },
+    ],
+  }
+  assert.equal(crossWallClashes(apart).length, 0)
+})
