@@ -114,18 +114,18 @@ function nextDragState(current, point, ctx, event) {
 
   if (current.mode === 'move') {
     left = snapEdge(origin.left + dx, originWidth, horizontal, threshold, grid)
-    left = clamp(left, 0, Math.max(0, wallLength - originWidth))
+    left = Math.round(left)
     const ceiling = roomHeight - originHeight - (current.moduleId === 'wall-cabinet' ? crown || 0 : 0)
     const bottomRaw = snapEdge(origin.bottom + dy, originHeight, vertical, threshold, grid)
     const bottom = clamp(bottomRaw, lift, Math.max(lift, ceiling))
     elevation = Math.round(bottom - lift)
   } else if (current.mode === 'left') {
     const right = origin.left + originWidth
-    const next = clamp(snapPoint(point.x, horizontal, threshold, grid), 0, right - MIN_DRAG_WIDTH)
+    const next = Math.min(snapPoint(point.x, horizontal, threshold, grid), right - MIN_DRAG_WIDTH)
     left = Math.round(next)
     width = Math.round(right - left)
   } else {
-    const next = clamp(snapPoint(point.x, horizontal, threshold, grid), origin.left + MIN_DRAG_WIDTH, wallLength)
+    const next = Math.max(snapPoint(point.x, horizontal, threshold, grid), origin.left + MIN_DRAG_WIDTH)
     width = Math.round(next - origin.left)
     left = origin.left
   }
@@ -290,11 +290,11 @@ export default function LayoutPreview({
     if (event.altKey) {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
       width = clamp(target.width + (event.key === 'ArrowRight' ? step : -step), MIN_DRAG_WIDTH, wallLength)
-      nextLeft = clamp(left, 0, Math.max(0, wallLength - width))
+      nextLeft = left
     } else if (event.key === 'ArrowLeft') {
-      nextLeft = clamp(left - step, 0, Math.max(0, wallLength - width))
+      nextLeft = left - step
     } else if (event.key === 'ArrowRight') {
-      nextLeft = clamp(left + step, 0, Math.max(0, wallLength - width))
+      nextLeft = left + step
     } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       elevation = Math.max(0, elevation + (event.key === 'ArrowUp' ? step : -step))
     } else {

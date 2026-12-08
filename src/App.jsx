@@ -101,8 +101,32 @@ export default function App() {
   const [historyInfo, setHistoryInfo] = useState({ undo: 0, redo: 0 })
   const [saveStatus, setSaveStatus] = useState(() => getSaveStatus())
   const [toast, setToast] = useState(null)
+  const [updateStatus, setUpdateStatus] = useState(null)
 
   useEffect(() => onSaveStatus(setSaveStatus), [])
+
+  useEffect(() => {
+    const desktop = window.cabinetDesktop
+    if (!desktop || !desktop.onUpdate) return undefined
+    return desktop.onUpdate((status) => {
+      if (!status || status.type === 'checking' || status.type === 'none') return
+      setUpdateStatus((previous) => ({ ...(previous || {}), ...status }))
+    })
+  }, [])
+
+  async function startUpdateDownload() {
+    const desktop = window.cabinetDesktop
+    if (!desktop || !desktop.downloadUpdate) return
+    setUpdateStatus((previous) => ({ ...(previous || {}), type: 'downloading', percent: 0 }))
+    const result = await desktop.downloadUpdate()
+    if (result && !result.ok) setUpdateStatus((previous) => ({ ...(previous || {}), type: 'error', message: result.error }))
+  }
+
+  async function installUpdate() {
+    const desktop = window.cabinetDesktop
+    if (!desktop || !desktop.installUpdate) return
+    await desktop.installUpdate()
+  }
 
   // هر تغییر داده یک قدم تاریخچه است؛ اگر تغییر خودش از بازگردانی آمده باشد ثبت نمی‌شود
   useEffect(() => {
@@ -888,6 +912,34 @@ export default function App() {
           <Icon name={toast.kind === 'error' ? 'alert' : 'check'} size={15} />
           <span>{toast.text}</span>
         </div>
+      )}
+      {updateStatus && updateStatus.type !== 'error' && (
+        <div className="update-modal-backdrop no-print" role="dialog" aria-modal="true" aria-label="به‌روزرسانی برنامه">
+          <div className="update-modal" dir="rtl">
+            <div className={`update-icon is-${updateStatus.type}`}>
+              <Icon name={updateStatus.type === 'downloaded' ? 'check' : updateStatus.type === 'downloading' ? 'download' : 'refresh'} size={28} />
+            </div>
+            <div className="update-copy">
+              <span className="update-kicker">به‌روزرسانی چیدمان</span>
+              <h3>{updateStatus.type === 'available' ? 'نسخه‌ی تازه آماده است' : updateStatus.type === 'downloaded' ? 'آپدیت با موفقیت دانلود شد' : 'در حال دریافت نسخه‌ی جدید'}</h3>
+              <p>{updateStatus.type === 'available' ? `نسخه‌ی ${updateStatus.version} آماده‌ی دانلود است. اطلاعات و پروژه‌های شما حفظ می‌شوند.` : updateStatus.type === 'downloaded' ? `نسخه‌ی ${updateStatus.version} آماده‌ی نصب است.` : 'لطفاً تا پایان دانلود پنجره را نبندید.'}</p>
+            </div>
+            {updateStatus.type === 'downloading' && (
+              <div className="update-progress-wrap">
+                <div className="update-progress-label"><span>پیشرفت دانلود</span><b>{updateStatus.percent || 0}%</b></div>
+                <div className="update-progress"><span style={{ width: `${Math.max(0, Math.min(100, updateStatus.percent || 0))}%` }} /></div>
+              </div>
+            )}
+            <div className="update-actions">
+              {updateStatus.type === 'available' && <button type="button" className="primary update-primary" onClick={startUpdateDownload}><Icon name="download" size={17} /> دانلود و نصب</button>}
+              {updateStatus.type === 'downloaded' && <button type="button" className="primary update-primary" onClick={installUpdate}><Icon name="refresh" size={17} /> نصب و راه‌اندازی مجدد</button>}
+              {updateStatus.type === 'available' && <button type="button" className="update-later" onClick={() => setUpdateStatus(null)}>بعداً</button>}
+            </div>
+          </div>
+        </div>
+      )}
+      {updateStatus?.type === 'error' && (
+        <div className="toast no-print is-error" role="alert"><Icon name="alert" size={15} /><span>{updateStatus.message || 'دانلود آپدیت انجام نشد.'}</span><button type="button" onClick={() => setUpdateStatus(null)}>بستن</button></div>
       )}
     </div>
   )

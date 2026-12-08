@@ -598,12 +598,9 @@ export function blindInfo(p) {
 export function validatePlacement(placement, layout, ignoreId = null) {
   const wallLength = layout.walls[placement.wall]
   if (!(placement.width > 0) || !(placement.height > 0)) return 'عرض و ارتفاع باید بزرگ‌تر از صفر باشند.'
-  if (placement.offset < 0 || placement.elevation < 0) return 'موقعیت ماژول نمی‌تواند منفی باشد.'
+  if (placement.elevation < 0) return 'موقعیت عمودی ماژول نمی‌تواند منفی باشد.'
 
   const left = leftEdge(placement, wallLength)
-  if (left < 0 || left + placement.width > wallLength) {
-    return `ماژول از طول دیوار (${wallLength} mm) بیرون می‌زند.`
-  }
   const lift = plinthLift(placement.moduleId, layout.plinth)
   if (lift + placement.elevation + placement.height > layout.roomHeight) {
     return `ماژول از ارتفاع اتاق (${layout.roomHeight} mm) بیرون می‌زند.`

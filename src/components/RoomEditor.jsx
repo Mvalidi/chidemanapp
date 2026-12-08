@@ -12,6 +12,7 @@ import {
   setIndependentWall,
   flipRoomSide,
   DEFAULT_WALL_THICKNESS,
+  projectPointToWall,
 } from '../lib/room.js'
 import { num } from '../lib/format.js'
 import { LABEL_FONT, readableAngle, layoutWallLabels } from '../lib/roomLabels.js'
@@ -65,6 +66,7 @@ export default function RoomEditor({ room, onChange }) {
   const [drawing, setDrawing] = useState(false)
   const [drawStart, setDrawStart] = useState(null)
   const [dragIndex, setDragIndex] = useState(null)
+  const [drawPointer, setDrawPointer] = useState(null)
   const [selectedWall, setSelectedWall] = useState(null)
   const [message, setMessage] = useState('')
 
@@ -102,21 +104,26 @@ export default function RoomEditor({ room, onChange }) {
   }
 
   const pointOnWall = (target) => {
-    const wall = geo.walls.find((candidate) => {
-      const ax = candidate.from.x; const ay = candidate.from.y
-      const bx = candidate.to.x; const by = candidate.to.y
-      const dx = bx - ax; const dy = by - ay
-      const length2 = dx * dx + dy * dy || 1
-      const ratio = Math.max(0, Math.min(1, ((target.x - ax) * dx + (target.y - ay) * dy) / length2))
-      const px = ax + ratio * dx; const py = ay + ratio * dy
-      return Math.hypot(target.x - px, target.y - py) <= Math.max(90, candidate.thickness * 1.5)
+    let best = null
+    geo.walls.forEach((wall) => {
+      const projected = projectPointToWall(wall, target)
+      if (!projected) return
+      const distance = Math.hypot(target.x - projected.x, target.y - projected.y)
+      if (distance <= Math.max(90, wall.thickness * 1.5) && (!best || distance < best.distance)) best = { ...projected, distance }
     })
-    if (!wall) return null
-    const ax = wall.from.x; const ay = wall.from.y
-    const dx = wall.to.x - ax; const dy = wall.to.y - ay
-    const length2 = dx * dx + dy * dy || 1
-    const ratio = Math.max(0.04, Math.min(0.96, ((target.x - ax) * dx + (target.y - ay) * dy) / length2))
-    return { x: ax + ratio * dx, y: ay + ratio * dy }
+    return best
+  }
+
+  const previewPoint = (raw) => {
+    const wallPoint = pointOnWall(raw)
+    if (wallPoint) return wallPoint
+    return drawStart ? snappedFrom(drawStart, raw) : { x: Math.round(raw.x / 10) * 10, y: Math.round(raw.y / 10) * 10 }
+  }
+
+  function handleCanvasMove(event) {
+    if (!drawing) return
+    const raw = toPlan(event)
+    setDrawPointer(previewPoint(raw))
   }
 
   function handleCanvasClick(event) {
@@ -126,15 +133,17 @@ export default function RoomEditor({ room, onChange }) {
       setSelectedWall(null)
       return
     }
-    const target = pointOnWall(raw) || (drawStart ? snappedFrom(drawStart, raw) : { x: Math.round(raw.x / 10) * 10, y: Math.round(raw.y / 10) * 10 })
+    const target = previewPoint(raw)
     if (!drawStart) {
       setDrawStart(target)
+      setDrawPointer(target)
       setMessage('نقطه‌ی اول ثبت شد؛ برای پایان این دیوار روی نقطه‌ی دوم کلیک کن.')
       return
     }
     if (Math.hypot(target.x - drawStart.x, target.y - drawStart.y) < 20) return
     onChange(addFreeWall(room, drawStart, target))
     setDrawStart(null)
+    setDrawPointer(target)
     setMessage('دیوار ثبت شد؛ کلیک بعدی نقطه‌ی اول دیوار جدید است.')
   }
 
@@ -177,12 +186,14 @@ export default function RoomEditor({ room, onChange }) {
 
   function endDrag() {
     setDragIndex(null)
+    setDrawPointer(null)
     setFrozenView(null) // بعد از رها کردن، نقشه دوباره با ابعاد تازه جا می‌گیرد
   }
 
   const startDrawing = () => {
     setDrawing(true)
     setDrawStart(null)
+    setDrawPointer(null)
     setMessage('کلیک اول مبدأ و کلیک دوم پایان هر دیوار است؛ سپس جفت کلیک بعدی دیوار بعدی را می‌سازد.')
   }
 
@@ -201,7 +212,7 @@ export default function RoomEditor({ room, onChange }) {
           <Icon name="plan" size={15} />
           ترسیم آزاد دیوار
         </button>
-        <button type="button" onClick={() => { setDrawing(false); setDrawStart(null) }} disabled={!drawing}>
+        <button type="button" onClick={() => { setDrawing(false); setDrawStart(null); setDrawPointer(null) }} disabled={!drawing}>
           پایان ترسیم
         </button>
         <button type="button" onClick={() => onChange(flipRoomSide(room))} title="برای اتاق باز که سمت داخلش اشتباه افتاده">
@@ -270,7 +281,10 @@ export default function RoomEditor({ room, onChange }) {
         role="img"
         aria-label="نقشه‌ی اتاق"
         onClick={handleCanvasClick}
-        onPointerMove={moveDrag}
+        onPointerMove={(event) => {
+          handleCanvasMove(event)
+          moveDrag(event)
+        }}
         onPointerUp={endDrag}
         onPointerLeave={endDrag}
       >
@@ -368,6 +382,38 @@ export default function RoomEditor({ room, onChange }) {
             </g>
           )
         })}
+
+        {drawing && drawPointer && (
+          <g pointerEvents="none" className="draw-preview">
+            {drawStart && (
+              <>
+                <line
+                  x1={drawStart.x}
+                  y1={drawStart.y}
+                  x2={drawPointer.x}
+                  y2={drawPointer.y}
+                  stroke="#f97316"
+                  strokeWidth="22"
+                  strokeDasharray="48 28"
+                />
+                <circle cx={drawStart.x} cy={drawStart.y} r="48" fill="#fff7ed" stroke="#ea580c" strokeWidth="18" />
+                <text
+                  x={(drawStart.x + drawPointer.x) / 2}
+                  y={(drawStart.y + drawPointer.y) / 2 - 55}
+                  textAnchor="middle"
+                  fontSize={70}
+                  fill="#c2410c"
+                  fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
+                >
+                  {`طول ${Math.round(Math.hypot(drawPointer.x - drawStart.x, drawPointer.y - drawStart.y))} · زاویه ${Math.round((Math.atan2(drawPointer.y - drawStart.y, drawPointer.x - drawStart.x) * 180) / Math.PI)}°`}
+                </text>
+              </>
+            )}
+            <circle cx={drawPointer.x} cy={drawPointer.y} r="52" fill="#f97316" fillOpacity="0.22" stroke="#ea580c" strokeWidth="18" />
+            <line x1={drawPointer.x - 80} y1={drawPointer.y} x2={drawPointer.x + 80} y2={drawPointer.y} stroke="#ea580c" strokeWidth="10" />
+            <line x1={drawPointer.x} y1={drawPointer.y - 80} x2={drawPointer.x} y2={drawPointer.y + 80} stroke="#ea580c" strokeWidth="10" />
+          </g>
+        )}
 
         {geo.points.map((point, index) => (
           <circle

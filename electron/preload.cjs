@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('cabinetDesktop', {
   clear: () => ipcRenderer.invoke('license:clear'),
   sync: (record) => ipcRenderer.invoke('license:sync', record),
   checkUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
   // ذخیره‌سازی داده روی دیسک (فایل JSON در پوشه‌ی کاربر) + بکاپ/بازیابی/PDF
   store: {
     // خواندن همگام در شروع برنامه؛ داده کوچک است و فقط یک بار خوانده می‌شود

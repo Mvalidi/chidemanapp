@@ -17,7 +17,7 @@ import {
   DEFAULT_PROFILE,
 } from '../src/lib/storage.js'
 import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes } from '../src/lib/layout.js'
-import { roomGeometry, defaultRoom, movePoint, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel } from '../src/lib/room.js'
+import { roomGeometry, defaultRoom, movePoint, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall } from '../src/lib/room.js'
 import { generateParts, sumAreaByMaterial } from '../src/lib/parts.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
 import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage } from '../src/lib/nesting.js'
@@ -97,7 +97,47 @@ test('اعتبارسنجی جای ماژول، هم‌پوشانی و بیرون
   assert.match(validatePlacement(overlapping, layout), /هم‌پوشانی/)
   assert.equal(validatePlacement(layout.placements[0], layout, 'p1'), null)
   const outside = { ...layout.placements[2], id: 'y', offset: 2400, width: 900 }
-  assert.match(validatePlacement(outside, layout), /بیرون/)
+  assert.equal(validatePlacement(outside, layout), null)
+  assert.match(designChecklist({ ...layout, placements: [outside] })[0].text, /از طول دیوار بیرون زده/)
+})
+
+test('دیوار مستقل مدل ۴ سمت داخل درست دارد و کابینت را پشت‌ورو نمی‌کند', () => {
+  const layout = {
+    ...sampleLayout(),
+    room: {
+      points: [
+        { id: 'a', x: 0, y: 3000 }, { id: 'b', x: 3000, y: 3000 }, { id: 'c', x: 3000, y: 0 },
+        { id: 'd', x: 2159, y: 6 }, { id: 'e', x: 1310, y: 770 }, { id: 'f', x: 530, y: 770 },
+        { id: 'g', x: 20, y: 20 },
+      ],
+      walls: [
+        { id: 'front', name: 'جلو', from: 0, to: 1 },
+        { id: 'right', name: 'راست', from: 2, to: 1 },
+        { id: 'back', name: 'پشت', from: 2, to: 3 },
+        { id: 'independent', from: 5, to: 4 },
+        { id: 'left-free', from: 6, to: 0 },
+      ],
+      closed: false,
+      flip: false,
+    },
+    placements: [],
+  }
+  const geo = roomGeometry(layout.room)
+  const frame = geo.byId.independent
+  assert.ok(frame.inward.y > 0)
+  const space = wallSpace(layout, 'independent')
+  assert.equal(space.sw, -1)
+  const shape = buildScene({ ...layout, placements: [{ id: 'm4', moduleId: 'base-cabinet', name: 'زمینی', wall: 'independent', offset: 0, elevation: 0, width: 600, height: 720, depth: 560, floors: [createFloor(560)] }] }, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  assert.ok(shape.children.length > 1)
+})
+
+test('بیرون‌زدگی عمقی ماژول در نمای سه‌بعدی clamp نمی‌شود و هشدار می‌گیرد', () => {
+  const layout = sampleLayout()
+  const outside = { ...layout.placements[0], id: 'depth-outside', setback: 3000, depth: 560 }
+  assert.equal(validatePlacement(outside, layout, 'p1'), null)
+  assert.ok(designChecklist({ ...layout, placements: [outside] }).some((item) => item.key === 'depth-overflow-depth-outside'))
+  const content = buildScene({ ...layout, placements: [outside] }, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  assert.ok(content.children.length > 1)
 })
 
 test('همه‌ی الگوهای پیش‌فرض داخل دیوار، بدون هم‌پوشانی و زیر سقف‌اند', () => {
@@ -179,8 +219,12 @@ test('چک‌لیست طرح سالم خطا ندارد و مشکلات واقع
   assert.ok(hoodWarn.some((i) => i.key === 'hood-alone-h1' && i.level === 'warn'))
 
   const badLayout = sampleLayout()
-  badLayout.placements[0] = { ...badLayout.placements[0], offset: 2700 }
+  badLayout.placements[1] = { ...badLayout.placements[1], offset: 300 }
   assert.ok(designChecklist(badLayout, opts).some((i) => i.level === 'error'))
+
+  const wallOverflow = sampleLayout()
+  wallOverflow.placements[0] = { ...wallOverflow.placements[0], offset: 2700 }
+  assert.ok(designChecklist(wallOverflow, opts).some((i) => i.key === 'wall-overflow-p1' && i.level === 'warn'))
 })
 
 test('پاخور تنها یک نوار پیوسته برای کابینت‌های زمینی همان دیوار می‌سازد', () => {
@@ -635,6 +679,17 @@ test('دیوار مستقل روی ضلع مادر، طول و فاصله‌ی �
   assert.equal(Math.round(changedFrame.from.x), 900)
   assert.equal(Math.round(changedFrame.to.x), 2400)
   assert.equal(roomGeometry(changed).byId.front.length, 3000)
+})
+
+test('ترسیم آزاد نقطه را روی خط سطح داخلی دیوار snap می‌کند و طول/زاویه دقیق است', () => {
+  const frame = roomGeometry(defaultRoom(3000, 2000)).byId.front
+  const point = projectPointToWall(frame, { x: 1380, y: 1940 })
+  assert.equal(Math.round(point.x), 1380)
+  assert.equal(Math.round(point.y), 2000)
+  assert.equal(Math.round(point.offset), 1380)
+  const start = { x: 500, y: 2000 }
+  assert.equal(Math.round(Math.hypot(point.x - start.x, point.y - start.y)), 880)
+  assert.equal(Math.round(Math.atan2(point.y - start.y, point.x - start.x) * 180 / Math.PI), 0)
 })
 
 test('ویرایش اتاق: طول و زاویه‌ی دیوار و بستن زنجیره', () => {

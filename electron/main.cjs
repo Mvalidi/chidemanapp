@@ -33,6 +33,7 @@ const DAY = 86400000
 
 let mainWindow = null
 let updaterWired = false
+let activeUpdater = null
 
 // ---------------------------------------------------------------- لایسنس
 
@@ -302,6 +303,7 @@ async function setupUpdater() {
   } catch {
     return { available: false, reason: 'no-updater' }
   }
+  activeUpdater = autoUpdater
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
   // آدرس جایگزین برای تست آپدیت روی سرور محلی
@@ -313,35 +315,13 @@ async function setupUpdater() {
   }
 
   autoUpdater.on('checking-for-update', () => send({ type: 'checking' }))
-  autoUpdater.on('update-available', async (info) => {
+  autoUpdater.on('update-available', (info) => {
     send({ type: 'available', version: info.version })
-    if (!mainWindow) return
-    const { response } = await dialog.showMessageBox(mainWindow, {
-      type: 'info',
-      title: 'نسخه‌ی جدید',
-      message: `نسخه‌ی ${info.version} از برنامه آماده است.`,
-      detail: 'همین حالا دانلود شود؟ پس از نصب، برنامه دوباره باز می‌شود و اطلاعات شما حفظ می‌شود.',
-      buttons: ['دانلود و نصب', 'بعداً'],
-      defaultId: 0,
-      cancelId: 1,
-    })
-    if (response === 0) autoUpdater.downloadUpdate().catch(() => {})
   })
   autoUpdater.on('update-not-available', () => send({ type: 'none' }))
   autoUpdater.on('download-progress', (p) => send({ type: 'downloading', percent: Math.round(p.percent || 0) }))
-  autoUpdater.on('update-downloaded', async (info) => {
+  autoUpdater.on('update-downloaded', (info) => {
     send({ type: 'downloaded', version: info.version })
-    if (!mainWindow) return
-    const { response } = await dialog.showMessageBox(mainWindow, {
-      type: 'info',
-      title: 'آپدیت آماده است',
-      message: `نسخه‌ی ${info.version} دانلود شد.`,
-      detail: 'برای نصب، برنامه بسته و دوباره باز می‌شود.',
-      buttons: ['نصب و باز کردن دوباره', 'هنگام بستن برنامه'],
-      defaultId: 0,
-      cancelId: 1,
-    })
-    if (response === 0) autoUpdater.quitAndInstall()
   })
   autoUpdater.on('error', (err) => send({ type: 'error', message: String((err && err.message) || err) }))
 
@@ -685,6 +665,20 @@ function registerIpc() {
     if (!packaged) return { ok: false, error: 'در حالت توسعه آپدیت بررسی نمی‌شود.' }
     const info = await setupUpdater()
     if (!info.available) return { ok: false, error: 'آپدیت‌کننده در دسترس نیست.' }
+    return { ok: true }
+  })
+  ipcMain.handle('update:download', async () => {
+    if (!activeUpdater) return { ok: false, error: 'آپدیت‌کننده آماده نیست.' }
+    try {
+      await activeUpdater.downloadUpdate()
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: String(error && error.message ? error.message : error) }
+    }
+  })
+  ipcMain.handle('update:install', () => {
+    if (!activeUpdater) return { ok: false, error: 'آپدیت‌کننده آماده نیست.' }
+    activeUpdater.quitAndInstall()
     return { ok: true }
   })
 }

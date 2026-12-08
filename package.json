@@ -1,7 +1,7 @@
 {
   "name": "architect-cabinet-app",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "نرم‌افزار طراحی و تولید کابینت (نسخه دسکتاپ)",
   "author": "Zaribaf",
   "type": "module",

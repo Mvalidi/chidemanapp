@@ -266,9 +266,8 @@ function addBox(group, size, center, color, opts = {}) {
 function localBox(p, wallLength, space, [u0, u1], [v0, v1], [w0, w1]) {
   const left = leftEdge(p, wallLength)
   // عقب‌نشینی از دیوار (mm): برای جزیره و تی‌وی وال که وسط اتاق می‌نشینند.
-  const deepest = space && space.frame ? space.frame.maxDepth : 0
   const wanted = Math.max(0, Number(p.setback) || 0)
-  const setback = Math.min(wanted, Math.max(0, deepest - w1))
+  const setback = wanted
   const s0 = w0 + setback
   const s1 = w1 + setback
   const x = [left + u0, left + u1]

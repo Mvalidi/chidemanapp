@@ -22,6 +22,27 @@ export function designChecklist(layout, { bodyThickness = 18, countertop = null,
   }
 
   placements.forEach((p) => {
+    // بیرون‌زدگی از طول/عمق دیوار مجاز است، اما باید به‌صورت هشدار دیده شود.
+    const frame = roomGeometry(layout.room).byId[p.wall]
+    const left = frame ? leftEdge(p, frame.length) : 0
+    const horizontal = Math.max(0, -left, left + Number(p.width || 0) - (frame ? frame.length : 0))
+    if (horizontal > 0) {
+      out.push({
+        level: 'warn',
+        key: `wall-overflow-${p.id}`,
+        moduleId: p.id,
+        text: `${p.name} (دیوار ${wallLabel(p.wall)}): ${mm(horizontal)} mm از طول دیوار بیرون زده است.`,
+      })
+    }
+    const depth = Math.max(0, Number(p.setback) || 0) + Math.max(0, Number(p.depth) || 0)
+    if (frame && depth > frame.maxDepth + 1) {
+      out.push({
+        level: 'warn',
+        key: `depth-overflow-${p.id}`,
+        moduleId: p.id,
+        text: `${p.name} (دیوار ${wallLabel(p.wall)}): ${mm(depth - frame.maxDepth)} mm از عمق داخلی دیوار بیرون زده است.`,
+      })
+    }
     // خودِ ماژول از مقایسه‌ی هم‌پوشانی کنار گذاشته می‌شود
     const error = validatePlacement(p, layout, p.id)
     if (error) {

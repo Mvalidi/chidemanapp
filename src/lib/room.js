@@ -201,6 +201,16 @@ export function roomGeometry(room) {
   const walls = []
   const byId = {}
   const frames = new Map()
+  // اتاق باز ممکن است دیوارهای آزاد و نقاط کمکی نامرتب داشته باشد؛ برای تعیین
+  // سمت داخل آن‌ها، مرکز مرزهای اصلیِ نام‌گذاری‌شده را به‌عنوان نقطه‌ی مرجع می‌گیریم.
+  const namedPoints = safe.walls
+    .filter((wall) => wall.name && points[wall.from] && points[wall.to])
+    .flatMap((wall) => [points[wall.from], points[wall.to]])
+  const referencePoints = namedPoints.length >= 2 ? namedPoints : points
+  const interiorReference = referencePoints.reduce(
+    (acc, point) => ({ x: acc.x + point.x / referencePoints.length, y: acc.y + point.y / referencePoints.length }),
+    { x: 0, y: 0 },
+  )
   safe.walls.forEach((wall, index) => {
     let a = points[wall.from]
     let b = points[wall.to]
@@ -245,6 +255,10 @@ export function roomGeometry(room) {
       inward = { x: inward.x * flip, y: inward.y * flip }
     } else if (minusInside && !plusInside) {
       inward = { x: -inward.x * flip, y: -inward.y * flip }
+    } else if (!closed) {
+      const toReference = { x: interiorReference.x - mid.x, y: interiorReference.y - mid.y }
+      if (toReference.x * inward.x + toReference.y * inward.y < 0) inward = { x: -inward.x, y: -inward.y }
+      inward = { x: inward.x * flip, y: inward.y * flip }
     } else if (edge) {
       const c = points[edge.start]
       const d = points[(edge.start + 1) % points.length]
@@ -353,6 +367,24 @@ export function placementCorners(frame, left, width, depthFrom = 0, depthTo = 0)
     pointFromWall(frame, left + width, depthTo),
     pointFromWall(frame, left, depthTo),
   ]
+}
+
+// نزدیک‌ترین نقطه‌ی یک مختصات به سطح داخلی دیوار (خط مرجع دیوار).
+// این projection برای preview و ثبت دیوار آزاد مشترک است تا مختصات نمایش‌داده‌شده
+// دقیقاً همان مختصاتی باشد که با کلیک ذخیره می‌شود.
+export function projectPointToWall(frame, target, minRatio = 0.04, maxRatio = 0.96) {
+  if (!frame || !target) return null
+  const dx = frame.to.x - frame.from.x
+  const dy = frame.to.y - frame.from.y
+  const length2 = dx * dx + dy * dy || 1
+  const rawRatio = ((target.x - frame.from.x) * dx + (target.y - frame.from.y) * dy) / length2
+  const ratio = Math.max(minRatio, Math.min(maxRatio, rawRatio))
+  return {
+    x: frame.from.x + ratio * dx,
+    y: frame.from.y + ratio * dy,
+    wallId: frame.id,
+    offset: ratio * Math.sqrt(length2),
+  }
 }
 
 // ---------- ویرایش اتاق (همه خروجی تازه برمی‌گردانند، بدون دست‌زدن به ورودی) ----------
