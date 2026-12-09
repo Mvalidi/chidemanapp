@@ -450,6 +450,163 @@ export function openRoom(input) {
   return room
 }
 
+// جابه‌جایی موازی یک دیوار: هر دو رأس با یک بردار جابه‌جا می‌شوند؛
+// چون رأس‌ها مشترک‌اند، دیوارهای متصل طول و زاویه‌ی تازه را خودکار می‌گیرند.
+// گوشه‌ی ضخامت دیوار با تقاطع لبه‌های بیرونی ساخته می‌شود؛ خط مرجع هر دیوار
+// همان لبه‌ی داخلی است و ضخامت کامل به سمت بیرون اتاق می‌رود.
+function intersectLines(a, b, c, d) {
+  const abx = b.x - a.x
+  const aby = b.y - a.y
+  const cdx = d.x - c.x
+  const cdy = d.y - c.y
+  const cross = abx * cdy - aby * cdx
+  if (Math.abs(cross) < 1e-7) return null
+  const t = ((c.x - a.x) * cdy - (c.y - a.y) * cdx) / cross
+  return { x: a.x + abx * t, y: a.y + aby * t }
+}
+
+export function wallBandPoints(wall, walls = []) {
+  const thickness = Math.max(0, Number(wall.thickness) || 0)
+  if (!thickness) return null
+  const outward = { x: -wall.inward.x, y: -wall.inward.y }
+  const shifted = (point, frame) => ({
+    x: point.x - frame.inward.x * (Number(frame.thickness) || thickness),
+    y: point.y - frame.inward.y * (Number(frame.thickness) || thickness),
+  })
+  const corner = (point, endpoint) => {
+    const adjacent = walls.find((candidate) => candidate.id !== wall.id && (candidate.from.id === point.id || candidate.to.id === point.id))
+    if (!adjacent) return { x: point.x + outward.x * thickness, y: point.y + outward.y * thickness }
+    const currentA = endpoint === 'from' ? wall.from : wall.to
+    const currentB = endpoint === 'from' ? wall.to : wall.from
+    const currentLineA = shifted(currentA, wall)
+    const currentLineB = shifted(currentB, wall)
+    const adjacentA = adjacent.from
+    const adjacentB = adjacent.to
+    const adjacentLineA = shifted(adjacentA, adjacent)
+    const adjacentLineB = shifted(adjacentB, adjacent)
+    return intersectLines(currentLineA, currentLineB, adjacentLineA, adjacentLineB) || { x: point.x + outward.x * thickness, y: point.y + outward.y * thickness }
+  }
+  return [corner(wall.from, 'from'), corner(wall.to, 'to'), { ...wall.to }, { ...wall.from }]
+}
+
+function cross(a, b, c) {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+function onSegment(a, b, p, eps = 1e-7) {
+  return Math.abs(cross(a, b, p)) <= eps
+    && p.x >= Math.min(a.x, b.x) - eps && p.x <= Math.max(a.x, b.x) + eps
+    && p.y >= Math.min(a.y, b.y) - eps && p.y <= Math.max(a.y, b.y) + eps
+}
+
+function segmentsTouch(a, b, c, d) {
+  const ab1 = cross(a, b, c)
+  const ab2 = cross(a, b, d)
+  const cd1 = cross(c, d, a)
+  const cd2 = cross(c, d, b)
+  if (((ab1 > 1e-7 && ab2 < -1e-7) || (ab1 < -1e-7 && ab2 > 1e-7))
+    && ((cd1 > 1e-7 && cd2 < -1e-7) || (cd1 < -1e-7 && cd2 > 1e-7))) return true
+  return onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b)
+}
+
+function shareEndpoint(a, b) {
+  return a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to
+}
+
+function wallSide(wall, room, point) {
+  const from = room.points[wall.from]
+  const to = room.points[wall.to]
+  return cross(from, to, point)
+}
+
+function wallOrderIsValid(source, candidate, movedWallId) {
+  const movedSource = source.walls.find((wall) => wall.id === movedWallId)
+  const movedCandidate = candidate.walls.find((wall) => wall.id === movedWallId)
+  if (!movedSource || !movedCandidate) return false
+  const sourceMid = {
+    x: (source.points[movedSource.from].x + source.points[movedSource.to].x) / 2,
+    y: (source.points[movedSource.from].y + source.points[movedSource.to].y) / 2,
+  }
+  const candidateMid = {
+    x: (candidate.points[movedCandidate.from].x + candidate.points[movedCandidate.to].x) / 2,
+    y: (candidate.points[movedCandidate.from].y + candidate.points[movedCandidate.to].y) / 2,
+  }
+  return source.walls.every((other) => {
+    if (other.id === movedWallId || shareEndpoint(movedSource, other) || other.hostWall) return true
+    const before = wallSide(other, source, sourceMid)
+    const after = wallSide(other, candidate, candidateMid)
+    return Math.abs(before) < 1e-7 || Math.abs(after) < 1e-7 || Math.sign(before) === Math.sign(after)
+  })
+}
+
+function layoutIsValid(room) {
+  const realWalls = room.walls.filter((wall) => !wall.hostWall && room.points[wall.from] && room.points[wall.to])
+  for (let i = 0; i < realWalls.length; i += 1) {
+    const a = realWalls[i]
+    const a1 = room.points[a.from]
+    const a2 = room.points[a.to]
+    if (Math.hypot(a2.x - a1.x, a2.y - a1.y) < MIN_WALL_LENGTH) return false
+    for (let j = i + 1; j < realWalls.length; j += 1) {
+      const b = realWalls[j]
+      if (shareEndpoint(a, b)) continue
+      if (segmentsTouch(a1, a2, room.points[b.from], room.points[b.to])) return false
+    }
+  }
+  if (room.closed && room.points.length >= 3 && Math.abs(signedArea(room.points)) < 1) return false
+
+  // نوارهای ضخامت هم نباید با دیوار غیرمجاور هم‌پوشانی داشته باشند.
+  const geo = roomGeometry(room)
+  const bands = geo.walls.filter((wall) => !wall.independent).map((wall) => ({ wall, band: wallBandPoints(wall, geo.walls) }))
+  for (let i = 0; i < bands.length; i += 1) {
+    for (let j = i + 1; j < bands.length; j += 1) {
+      const left = bands[i].wall
+      const right = bands[j].wall
+      const storedLeft = room.walls.find((wall) => wall.id === left.id)
+      const storedRight = room.walls.find((wall) => wall.id === right.id)
+      if (storedLeft && storedRight && shareEndpoint(storedLeft, storedRight)) continue
+      if (bands[i].band && bands[j].band && polygonsOverlap(bands[i].band, bands[j].band, 0.5)) return false
+    }
+  }
+  return true
+}
+
+function isWallChangeValid(source, candidate, wallId) {
+  return layoutIsValid(candidate) && wallOrderIsValid(source, candidate, wallId)
+}
+
+function constrainWallChange(source, wallId, buildCandidate) {
+  const full = buildCandidate(1)
+  if (isWallChangeValid(source, full, wallId)) return full
+  let low = 0
+  let high = 1
+  for (let i = 0; i < 20; i += 1) {
+    const middle = (low + high) / 2
+    const candidate = buildCandidate(middle)
+    if (isWallChangeValid(source, candidate, wallId)) low = middle
+    else high = middle
+  }
+  return buildCandidate(low)
+}
+
+export function moveWallParallel(input, wallId, { dx = 0, dy = 0 } = {}) {
+  const source = toRoom(input)
+  const wall = source.walls.find((candidate) => candidate.id === wallId && !candidate.hostWall)
+  if (!wall) return source
+  const requestedX = Number(dx) || 0
+  const requestedY = Number(dy) || 0
+  if (!requestedX && !requestedY) return source
+  const moved = new Set([wall.from, wall.to])
+  const candidateAt = (ratio) => {
+    const room = toRoom(source)
+    moved.forEach((index) => {
+      const point = room.points[index]
+      room.points[index] = { ...point, x: round(point.x + requestedX * ratio), y: round(point.y + requestedY * ratio) }
+    })
+    return room
+  }
+  return constrainWallChange(source, wallId, candidateAt)
+}
+
 // جابه‌جایی یک نقطه (همه‌ی دیوارهای متصل با آن جابه‌جا می‌شوند)
 export function movePoint(input, index, { x, y }) {
   const room = toRoom(input)
@@ -516,38 +673,47 @@ export function insertPointOnWall(input, wallId, t = 0.5) {
 
 // تغییر طول یک دیوار: نقطه‌ی `to` روی همان راستا جابه‌جا می‌شود (دیوارهای همسایه هم تغییر می‌کنند)
 export function setWallLength(input, wallId, length) {
-  const room = toRoom(input)
-  const wall = room.walls.find((w) => w.id === wallId)
-  if (!wall) return room
-  if (wall.hostWall) return setIndependentWall(room, wallId, { length })
-  const a = room.points[wall.from]
-  const b = room.points[wall.to]
+  const source = toRoom(input)
+  const wall = source.walls.find((w) => w.id === wallId)
+  if (!wall) return source
+  if (wall.hostWall) return setIndependentWall(source, wallId, { length })
+  const a = source.points[wall.from]
+  const b = source.points[wall.to]
   const dx = b.x - a.x
   const dy = b.y - a.y
   const current = Math.hypot(dx, dy) || 1
   const target = Math.max(MIN_WALL_LENGTH, round(length))
-  room.points[wall.to] = { ...b, x: round(a.x + (dx / current) * target), y: round(a.y + (dy / current) * target) }
-  return room
+  return constrainWallChange(source, wallId, (ratio) => {
+    const room = toRoom(source)
+    const nextLength = current + (target - current) * ratio
+    room.points[wall.to] = { ...b, x: round(a.x + (dx / current) * nextLength), y: round(a.y + (dy / current) * nextLength) }
+    return room
+  })
 }
 
 // زاویه‌ی مطلق دیوار (نسبت به محور x صفحه، درجه؛ مثبت = چرخش ساعت‌گرد چون y به پایین است).
 // دیوار حول وسط خودش می‌چرخد تا جای دیوار تقریباً سر جایش بماند؛ دو دیوار همسایه خودشان را
 // با نقطه‌های مشترک تطبیق می‌دهند.
 export function setWallAngle(input, wallId, degrees) {
-  const room = toRoom(input)
-  const wall = room.walls.find((w) => w.id === wallId)
-  if (!wall) return room
-  const a = room.points[wall.from]
-  const b = room.points[wall.to]
+  const source = toRoom(input)
+  const wall = source.walls.find((w) => w.id === wallId)
+  if (!wall) return source
+  const a = source.points[wall.from]
+  const b = source.points[wall.to]
   const length = Math.hypot(b.x - a.x, b.y - a.y) || MIN_WALL_LENGTH
   const mx = (a.x + b.x) / 2
   const my = (a.y + b.y) / 2
-  const rad = (Number(degrees) || 0) * (Math.PI / 180)
-  const hx = (Math.cos(rad) * length) / 2
-  const hy = (Math.sin(rad) * length) / 2
-  room.points[wall.from] = { ...a, x: round(mx - hx), y: round(my - hy) }
-  room.points[wall.to] = { ...b, x: round(mx + hx), y: round(my + hy) }
-  return room
+  const currentAngle = Math.atan2(b.y - a.y, b.x - a.x)
+  const targetAngle = (Number(degrees) || 0) * (Math.PI / 180)
+  return constrainWallChange(source, wallId, (ratio) => {
+    const rad = currentAngle + (targetAngle - currentAngle) * ratio
+    const hx = (Math.cos(rad) * length) / 2
+    const hy = (Math.sin(rad) * length) / 2
+    const room = toRoom(source)
+    room.points[wall.from] = { ...a, x: round(mx - hx), y: round(my - hy) }
+    room.points[wall.to] = { ...b, x: round(mx + hx), y: round(my + hy) }
+    return room
+  })
 }
 
 // چرخاندن دیوار به اندازه‌ی delta درجه حول نقطه‌ی شروع آن

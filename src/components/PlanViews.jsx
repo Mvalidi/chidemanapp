@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { leftEdge, plinthLift, crownBands, boxPanels, boxInsertShape, isBuiltModule, wallLabel, roomGeometry, placementCorners } from '../lib/layout.js'
+import { wallBandPoints } from '../lib/room.js'
 import { isApplianceModule } from '../lib/modules.js'
 import { fitLabel } from '../lib/format.js'
 
@@ -252,18 +253,8 @@ function fitLabelAlong(text, width, depth, base, angle) {
 const PLAN_PAD = 700
 const fmt = (v) => Math.round(v)
 
-function wallBand(wall) {
-  // نوار ضخامت دیوار روی نقشه: از خط دیوار به سمت بیرون اتاق
-  const t = Math.max(0, wall.thickness)
-  if (!t) return null
-  const ox = -wall.inward.x * t
-  const oy = -wall.inward.y * t
-  return [
-    { x: wall.from.x, y: wall.from.y },
-    { x: wall.to.x, y: wall.to.y },
-    { x: wall.to.x + ox, y: wall.to.y + oy },
-    { x: wall.from.x + ox, y: wall.from.y + oy },
-  ]
+function wallBand(wall, walls) {
+  return wallBandPoints(wall, walls)
 }
 
 const polyPoints = (list) => list.map((p) => `${p.x},${p.y}`).join(' ')
@@ -329,7 +320,7 @@ export function FloorPlan({ layout }) {
       )}
 
       {geo.walls.map((wall) => {
-        const band = wallBand(wall)
+        const band = wallBand(wall, geo.walls)
         return (
           <g key={`wall-${wall.id}`}>
             {band && <polygon points={polyPoints(band)} fill="#e2e8f0" stroke="#94a3b8" strokeWidth={6} />}

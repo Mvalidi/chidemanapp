@@ -17,7 +17,7 @@ import {
   DEFAULT_PROFILE,
 } from '../src/lib/storage.js'
 import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes } from '../src/lib/layout.js'
-import { roomGeometry, defaultRoom, movePoint, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall } from '../src/lib/room.js'
+import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall } from '../src/lib/room.js'
 import { generateParts, sumAreaByMaterial } from '../src/lib/parts.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
 import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage } from '../src/lib/nesting.js'
@@ -49,6 +49,15 @@ function sampleLayout() {
 
 function partsOf(layout) {
   return generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES)
+}
+
+function segmentsCrossForTest(a, b) {
+  const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+  const ab1 = cross(a.from, a.to, b.from)
+  const ab2 = cross(a.from, a.to, b.to)
+  const ba1 = cross(b.from, b.to, a.from)
+  const ba2 = cross(b.from, b.to, a.to)
+  return ((ab1 > 0 && ab2 < 0) || (ab1 < 0 && ab2 > 0)) && ((ba1 > 0 && ba2 < 0) || (ba1 < 0 && ba2 > 0))
 }
 
 test('داده‌ی پیش‌فرض شامل پروفایل کارگاه، کتابخانه و کلیدهای تازه است', () => {
@@ -690,6 +699,61 @@ test('ترسیم آزاد نقطه را روی خط سطح داخلی دیوار
   const start = { x: 500, y: 2000 }
   assert.equal(Math.round(Math.hypot(point.x - start.x, point.y - start.y)), 880)
   assert.equal(Math.round(Math.atan2(point.y - start.y, point.x - start.x) * 180 / Math.PI), 0)
+})
+
+test('لبه‌ی بیرونی ضخامت دیوارها در گوشه با تقاطع واقعی به هم می‌رسد', () => {
+  const geo = roomGeometry(defaultRoom(3000, 3000))
+  const band = wallBandPoints(geo.byId.front, geo.walls)
+  assert.equal(Math.round(band[0].x), -100)
+  assert.equal(Math.round(band[0].y), 3100)
+  assert.equal(Math.round(band[1].x), 3100)
+  assert.equal(Math.round(band[1].y), 3100)
+})
+
+test('جابجایی آزاد موازی دیوار، هر دو سر و دیوارهای متصل را هماهنگ می‌کند', () => {
+  const room = moveWallParallel(defaultRoom(3000, 3000), 'front', { dx: 120, dy: -200 })
+  const geo = roomGeometry(room)
+  assert.equal(geo.byId.front.from.x, 120)
+  assert.equal(geo.byId.front.to.x, 3120)
+  assert.equal(geo.byId.front.from.y, 2800)
+  assert.equal(geo.byId.front.to.y, 2800)
+  assert.equal(Math.round(geo.byId.front.length), 3000)
+  assert.equal(Math.round(geo.byId.left.length), Math.round(Math.hypot(120, 2800)))
+  assert.equal(Math.round(geo.byId.right.length), Math.round(Math.hypot(120, 2800)))
+  assert.equal(geo.byId.back.from.y, 0)
+  assert.equal(geo.byId.back.to.y, 0)
+})
+
+test('دیوار هنگام نزدیک‌شدن به دیوار مقابل از آن عبور نمی‌کند', () => {
+  const moved = moveWallParallel(defaultRoom(3000, 3000), 'front', { dx: 0, dy: -4000 })
+  const geo = roomGeometry(moved)
+  assert.ok(geo.byId.front.from.y > 0)
+  assert.ok(geo.byId.front.to.y > 0)
+  assert.ok(geo.byId.front.from.y < 3000)
+  assert.equal(Math.round(geo.byId.front.length), 3000)
+})
+
+test('جابه‌جایی مرحله‌ای نزدیک مرز برخورد نوسان نمی‌کند و امکان برگشت دارد', () => {
+  const blocked = moveWallParallel(defaultRoom(3000, 3000), 'front', { dx: 0, dy: -4000 })
+  const blockedY = roomGeometry(blocked).byId.front.from.y
+  const backedOff = moveWallParallel(blocked, 'front', { dx: 0, dy: 100 })
+  assert.ok(roomGeometry(backedOff).byId.front.from.y > blockedY)
+  const stable = moveWallParallel(blocked, 'front', { dx: 0, dy: 0 })
+  assert.equal(roomGeometry(stable).byId.front.from.y, blockedY)
+})
+
+test('دیوار آزاد پس از چند تغییر اندازه و زاویه از دیوار بسته عبور نمی‌کند', () => {
+  let room = addFreeWall(defaultRoom(3000, 3000), { x: 500, y: 1500 }, { x: 2500, y: 1500 })
+  const freeId = room.walls[room.walls.length - 1].id
+  room = setWallLength(room, freeId, 2600)
+  room = setWallAngle(room, freeId, 90)
+  room = setWallLength(room, freeId, 4000)
+  room = setWallAngle(room, freeId, 0)
+  const frame = roomGeometry(room).byId[freeId]
+  assert.ok(frame.from.y >= 0 && frame.to.y <= 3000)
+  assert.ok(frame.length < 4000)
+  const front = roomGeometry(room).byId.front
+  assert.ok(!segmentsCrossForTest(frame, front))
 })
 
 test('ویرایش اتاق: طول و زاویه‌ی دیوار و بستن زنجیره', () => {

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import {
   roomGeometry,
   movePoint,
+  moveWallParallel,
   removePoint,
   insertPointOnWall,
   addFreeWall,
@@ -63,6 +64,7 @@ function snapView(view) {
 export default function RoomEditor({ room, onChange }) {
   const geo = useMemo(() => roomGeometry(room), [room])
   const svgRef = useRef(null)
+  const wallDragRef = useRef(null)
   const [drawing, setDrawing] = useState(false)
   const [drawStart, setDrawStart] = useState(null)
   const [dragIndex, setDragIndex] = useState(null)
@@ -186,8 +188,32 @@ export default function RoomEditor({ room, onChange }) {
 
   function endDrag() {
     setDragIndex(null)
+    wallDragRef.current = null
     setDrawPointer(null)
     setFrozenView(null) // بعد از رها کردن، نقشه دوباره با ابعاد تازه جا می‌گیرد
+  }
+
+  function startWallDrag(event, wall) {
+    if (drawing || wall.independent) return
+    event.stopPropagation()
+    const start = toPlan(event)
+    wallDragRef.current = { wallId: wall.id, lastPointer: start, currentRoom: room }
+    setSelectedWall(wall.id)
+    setFrozenView(view)
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function moveWallDrag(event) {
+    const drag = wallDragRef.current
+    if (!drag) return
+    const current = toPlan(event)
+    const next = moveWallParallel(drag.currentRoom, drag.wallId, {
+      dx: current.x - drag.lastPointer.x,
+      dy: current.y - drag.lastPointer.y,
+    })
+    drag.lastPointer = current
+    drag.currentRoom = next
+    onChange(next)
   }
 
   const startDrawing = () => {
@@ -284,6 +310,7 @@ export default function RoomEditor({ room, onChange }) {
         onPointerMove={(event) => {
           handleCanvasMove(event)
           moveDrag(event)
+          moveWallDrag(event)
         }}
         onPointerUp={endDrag}
         onPointerLeave={endDrag}
@@ -324,7 +351,8 @@ export default function RoomEditor({ room, onChange }) {
                 strokeWidth={wall.thickness > 0 ? wall.thickness : 24}
                 strokeLinecap="butt"
                 opacity={selectedWall === wall.id ? '1' : '0.85'}
-                style={{ cursor: drawing ? 'crosshair' : 'pointer' }}
+                style={{ cursor: drawing ? 'crosshair' : wall.independent ? 'pointer' : 'grab' }}
+                onPointerDown={(event) => startWallDrag(event, wall)}
                 onClick={(event) => {
                   if (!drawing) {
                     event.stopPropagation()
