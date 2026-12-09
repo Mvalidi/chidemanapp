@@ -18,6 +18,7 @@ import {
 } from '../src/lib/storage.js'
 import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall } from '../src/lib/room.js'
+import { jalaliOf, isoOfJalali, jalaliMonthGrid } from '../src/lib/jalali.js'
 import { generateParts, sumAreaByMaterial } from '../src/lib/parts.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
 import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage } from '../src/lib/nesting.js'
@@ -59,6 +60,20 @@ function segmentsCrossForTest(a, b) {
   const ba2 = cross(b.from, b.to, a.to)
   return ((ab1 > 0 && ab2 < 0) || (ab1 < 0 && ab2 > 0)) && ((ba1 > 0 && ba2 < 0) || (ba1 < 0 && ba2 > 0))
 }
+
+test('داشبورد تاریخ میلادی را درست به شمسی تبدیل می‌کند و تقویم ماهانه می‌سازد', () => {
+  assert.deepEqual(jalaliOf('2026-12-09T12:00:00'), { jy: 1405, jm: 9, jd: 18 })
+  assert.equal(isoOfJalali(1405, 9, 18), '2026-12-09')
+  const grid = jalaliMonthGrid(1405, 9)
+  assert.ok(grid.length >= 4 && grid.length <= 6)
+  assert.equal(grid.flat().filter(Boolean).length, 30)
+})
+
+test('یادآورها در داده‌ی قدیمی هم حفظ و نرمال می‌شوند', () => {
+  const data = normalizeData({ customers: [], projects: [], reminders: [{ id: 'r1', title: 'تماس', date: '2026-12-10', time: '10:00' }] })
+  assert.equal(data.reminders[0].title, 'تماس')
+  assert.equal(data.reminders[0].date, '2026-12-10')
+})
 
 test('داده‌ی پیش‌فرض شامل پروفایل کارگاه، کتابخانه و کلیدهای تازه است', () => {
   const data = createDefaultData()

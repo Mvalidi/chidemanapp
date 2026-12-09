@@ -17,6 +17,7 @@ import Labels from './components/Labels.jsx'
 import DesignPack from './components/DesignPack.jsx'
 import WorkshopProfile from './components/WorkshopProfile.jsx'
 import Backup from './components/Backup.jsx'
+import Dashboard from './components/Dashboard.jsx'
 import { loadData, saveData, createId, getSaveStatus, onSaveStatus, flushSave } from './lib/storage.js'
 import { licenseState, fetchLicenseStatus, verifyToken } from './lib/license.js'
 import { desktopStartup, syncDesktopLicense } from './lib/desktop.js'
@@ -33,6 +34,7 @@ import packageInfo from '../package.json'
 // بخش‌های پنل کارفرما. بخش‌های لوازم اداری (خرید، برچسب، سند، پروفایل، پشتیبان) زیر
 // بخش‌های شماره‌دار قبلی می‌آیند تا شماره‌گذاری اصلی دست‌نخورده بماند.
 const SECTIONS = [
+  { id: 'dashboard', label: 'داشبورد', icon: 'screens', group: 'شروع', ready: true },
   { id: 'customers', label: '۱. مشتریان', icon: 'users', group: 'فروش و انبار', ready: true },
   { id: 'inventory', label: '۲. موجودی انبار', icon: 'boxes', group: 'فروش و انبار', ready: true },
   { id: 'layout', label: '۳. طراحی چیدمان', icon: 'plan', group: 'طراحی', ready: true },
@@ -50,7 +52,7 @@ const SECTIONS = [
 ]
 
 // ناوبری نوار کنار به ترتیب گروه‌ها (متن و ترتیب آیتم‌ها همان قبلی است)
-const NAV_GROUPS = ['فروش و انبار', 'طراحی', 'تولید و چاپ', 'تنظیمات'].map((title) => ({
+const NAV_GROUPS = ['شروع', 'فروش و انبار', 'طراحی', 'تولید و چاپ', 'تنظیمات'].map((title) => ({
   title,
   items: SECTIONS.filter((s) => s.group === title),
 }))
@@ -83,7 +85,7 @@ export default function App() {
     const record = desktopBoot && !desktopBoot.locked ? desktopBoot.record : null
     return record && record.key ? { ...initial, license: { ...initial.license, ...record } } : initial
   })
-  const [activeId, setActiveId] = useState('customers')
+  const [activeId, setActiveId] = useState('dashboard')
   const [selectedCustomerId, setSelectedCustomerId] = useState(null)
   const [selectedProjectId, setSelectedProjectId] = useState(null)
   const [focusRequest, setFocusRequest] = useState(null)
@@ -540,6 +542,23 @@ export default function App() {
   }
 
   function renderSection() {
+    if (activeId === 'dashboard') {
+      return (
+        <Dashboard
+          customers={data.customers}
+          projects={data.projects}
+          reminders={data.reminders}
+          license={license}
+          profile={data.profile}
+          selectedCustomerId={selectedCustomerId}
+          onSelectCustomer={(id) => setSelectedCustomerId(id)}
+          onChangeReminders={(reminders) => update('reminders', reminders)}
+          onOpenProject={openProject}
+          onGoTo={(section) => setActiveId(section)}
+          onToast={setToast}
+        />
+      )
+    }
     if (activeId === 'customers') {
       return (
         <Customers

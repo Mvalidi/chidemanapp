@@ -101,6 +101,7 @@ export function createDefaultData() {
   return {
     customers: [],
     projects: [],
+    reminders: [],
     inventory: [],
     cutRules: { ...DEFAULT_CUT_RULES },
     countertop: { ...DEFAULT_COUNTERTOP },
@@ -140,6 +141,7 @@ export function normalizeData(parsed) {
     ...src,
     customers: Array.isArray(src.customers) ? src.customers : defaults.customers,
     projects: Array.isArray(src.projects) ? src.projects : defaults.projects,
+    reminders: Array.isArray(src.reminders) ? src.reminders : defaults.reminders,
     inventory: Array.isArray(src.inventory) ? src.inventory : defaults.inventory,
     cutRules: { ...defaults.cutRules, ...(src.cutRules || {}) },
     countertop: { ...defaults.countertop, ...(src.countertop || {}) },
