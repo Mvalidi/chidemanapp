@@ -78,11 +78,26 @@ export function createFloor(depth, shelfCount = 0) {
   }
 }
 
+// طبقات یک ماژول کابینتی. داده‌های قدیمی یا ناقص ممکن است طبقه‌ی خالی/undefined داشته باشند؛
+// همه‌ی مسیرهای محاسبه و نمایش باید یک شکل معتبر و کامل دریافت کنند.
+export function normalizeFloor(floor, depth, fallbackId = 'normalized-floor') {
+  const base = createFloor(depth)
+  if (!floor || typeof floor !== 'object') return { ...base, id: fallbackId }
+  return {
+    ...base,
+    ...floor,
+    id: floor.id || fallbackId,
+    mode: FLOOR_MODES.some((item) => item.id === floor.mode) ? floor.mode : base.mode,
+  }
+}
+
 // طبقات یک ماژول کابینتی. اگر ذخیره نشده باشد، یک طبقه‌ی درب‌دار بدون قفسه فرض می‌شود.
 // شناسه‌ی این طبقه‌ی ضمنی ثابت است تا در هر رندر دوباره ساخته نشود (ورودی‌ها فوکوس خود را از دست ندهند).
 export function floorsOf(p) {
   if (!isCabinetModule(p.moduleId)) return []
-  if (Array.isArray(p.floors) && p.floors.length > 0) return p.floors
+  if (Array.isArray(p.floors) && p.floors.length > 0) {
+    return p.floors.map((floor, index) => normalizeFloor(floor, p.depth, floor?.id || `normalized-floor-${index}`))
+  }
   return [{ ...createFloor(p.depth), id: 'implicit-floor' }]
 }
 
@@ -121,7 +136,7 @@ export function floorStats(placement) {
 
 // آیا طبقه‌ی آب‌چکان است؟ (آب‌چکان کف ندارد تا آب به پایین بچکد)
 export function isDrainer(f) {
-  return f.mode === 'drainer'
+  return Boolean(f && f.mode === 'drainer')
 }
 
 // ---------- ارتفاع کشو ----------

@@ -25,7 +25,7 @@ import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage
 import { designChecklist } from '../src/lib/checklist.js'
 import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
 import { buildScene, cameraFor, roomSize, wallSpace } from '../src/lib/scene3d.js'
-import { cabinetPieces, createFloor, drawerFrontHeights, floorBands } from '../src/lib/cabinet.js'
+import { cabinetPieces, createFloor, drawerFrontHeights, floorBands, floorsOf, normalizeFloor } from '../src/lib/cabinet.js'
 import { fitLabel } from '../src/lib/format.js'
 import { layoutWallLabels } from '../src/lib/roomLabels.js'
 import { spreadLabels } from '../src/lib/dimLabels.js'
@@ -400,6 +400,7 @@ test('کف پروژه‌ی مدل ۷ با دیوارهای مستقل، مثلث
     ...sampleLayout(),
     room: {
       points: [
+
         { id: 'pt-1', x: 0, y: 3000 }, { id: 'pt-2', x: 3000, y: 3000 },
         { id: 'pt-3', x: 3000, y: 0 }, { id: 'p4', x: 2465, y: 0 },
         { id: 'p5', x: 2459, y: 900 }, { id: 'p6', x: 1491, y: 0 },
@@ -472,6 +473,21 @@ test('دوربین نمای روبه‌رو با مبدأ واقعی اتاق ه
   assert.equal(room.minX, 1200)
   assert.equal(room.minY, -800)
 })
+
+test('ماژول‌های کابینتی و طبقه‌های ناقص خطای mode نمی‌دهند', () => {
+  const wardrobe = { moduleId: 'wardrobe-wall', depth: 600, height: 2400, floors: undefined }
+  assert.deepEqual(floorsOf(wardrobe), [])
+  assert.doesNotThrow(() => floorBands(wardrobe, 18))
+
+  const incomplete = { moduleId: 'wall-cabinet', depth: 320, height: 720, floors: [undefined, { id: 'f2' }] }
+  const floors = floorsOf(incomplete)
+  assert.equal(floors.length, 2)
+  assert.ok(floors.every((floor) => floor && typeof floor.mode === 'string'))
+  assert.equal(normalizeFloor(null, 320).mode, 'door')
+  assert.doesNotThrow(() => floorBands(incomplete, 18))
+  assert.doesNotThrow(() => cabinetPieces(incomplete, 18))
+})
+
 
 test('نمای روبه‌رو با پیش‌آمدگی کابینت‌ها دورتر می‌رود تا لبه‌ها در کادر بمانند', () => {
   const room = { W: 3600, D: 3000, H: 2700 }
