@@ -499,14 +499,39 @@ function onSegment(a, b, p, eps = 1e-7) {
     && p.y >= Math.min(a.y, b.y) - eps && p.y <= Math.max(a.y, b.y) + eps
 }
 
+function isEndpointConnection(a, b, c, d, tolerance = 120) {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const length = Math.hypot(dx, dy) || 1
+  const ex = c.x - a.x
+  const ey = c.y - a.y
+  const fx = d.x - a.x
+  const fy = d.y - a.y
+  const parallel = Math.abs(dx * (d.y - c.y) - dy * (d.x - c.x)) <= length * 1e-7
+  if (parallel) {
+    const cAlong = (ex * dx + ey * dy) / length
+    const dAlong = (fx * dx + fy * dy) / length
+    const overlap = Math.min(length, Math.max(cAlong, dAlong)) - Math.max(0, Math.min(cAlong, dAlong))
+    if (overlap > tolerance) return false
+  }
+  return Math.min(
+    Math.hypot(a.x - c.x, a.y - c.y),
+    Math.hypot(a.x - d.x, a.y - d.y),
+    Math.hypot(b.x - c.x, b.y - c.y),
+    Math.hypot(b.x - d.x, b.y - d.y),
+  ) <= tolerance
+}
+
 function segmentsTouch(a, b, c, d) {
   const ab1 = cross(a, b, c)
   const ab2 = cross(a, b, d)
   const cd1 = cross(c, d, a)
   const cd2 = cross(c, d, b)
-  if (((ab1 > 1e-7 && ab2 < -1e-7) || (ab1 < -1e-7 && ab2 > 1e-7))
-    && ((cd1 > 1e-7 && cd2 < -1e-7) || (cd1 < -1e-7 && cd2 > 1e-7))) return true
-  return onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b)
+  const properCross = ((ab1 > 1e-7 && ab2 < -1e-7) || (ab1 < -1e-7 && ab2 > 1e-7))
+    && ((cd1 > 1e-7 && cd2 < -1e-7) || (cd1 < -1e-7 && cd2 > 1e-7))
+  if (properCross) return !isEndpointConnection(a, b, c, d)
+  return (onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b))
+    && !isEndpointConnection(a, b, c, d)
 }
 
 function shareEndpoint(a, b) {
@@ -539,39 +564,37 @@ function wallOrderIsValid(source, candidate, movedWallId) {
   })
 }
 
-function layoutIsValid(room) {
-  const realWalls = room.walls.filter((wall) => !wall.hostWall && room.points[wall.from] && room.points[wall.to])
-  for (let i = 0; i < realWalls.length; i += 1) {
-    const a = realWalls[i]
-    const a1 = room.points[a.from]
-    const a2 = room.points[a.to]
-    if (Math.hypot(a2.x - a1.x, a2.y - a1.y) < MIN_WALL_LENGTH) return false
-    for (let j = i + 1; j < realWalls.length; j += 1) {
-      const b = realWalls[j]
-      if (shareEndpoint(a, b)) continue
-      if (segmentsTouch(a1, a2, room.points[b.from], room.points[b.to])) return false
-    }
-  }
-  if (room.closed && room.points.length >= 3 && Math.abs(signedArea(room.points)) < 1) return false
-
-  // نوارهای ضخامت هم نباید با دیوار غیرمجاور هم‌پوشانی داشته باشند.
-  const geo = roomGeometry(room)
-  const bands = geo.walls.filter((wall) => !wall.independent).map((wall) => ({ wall, band: wallBandPoints(wall, geo.walls) }))
-  for (let i = 0; i < bands.length; i += 1) {
-    for (let j = i + 1; j < bands.length; j += 1) {
-      const left = bands[i].wall
-      const right = bands[j].wall
-      const storedLeft = room.walls.find((wall) => wall.id === left.id)
-      const storedRight = room.walls.find((wall) => wall.id === right.id)
-      if (storedLeft && storedRight && shareEndpoint(storedLeft, storedRight)) continue
-      if (bands[i].band && bands[j].band && polygonsOverlap(bands[i].band, bands[j].band, 0.5)) return false
-    }
-  }
-  return true
-}
-
 function isWallChangeValid(source, candidate, wallId) {
-  return layoutIsValid(candidate) && wallOrderIsValid(source, candidate, wallId)
+  const moved = candidate.walls.find((wall) => wall.id === wallId && !wall.hostWall)
+  if (!moved || !candidate.points[moved.from] || !candidate.points[moved.to]) return false
+  const movedA = candidate.points[moved.from]
+  const movedB = candidate.points[moved.to]
+  if (Math.hypot(movedB.x - movedA.x, movedB.y - movedA.y) < MIN_WALL_LENGTH) return false
+
+  // فقط برخوردهای مربوط به دیوار در حال ویرایش مهم‌اند؛ اتاق‌های باز ممکن است
+  // از قبل چند دیوار مستقل داشته باشند که با هم تداخل قدیمی دارند.
+  const others = candidate.walls.filter((wall) => wall.id !== wallId && !wall.hostWall && candidate.points[wall.from] && candidate.points[wall.to])
+  for (const other of others) {
+    if (shareEndpoint(moved, other)) continue
+    const otherA = candidate.points[other.from]
+    const otherB = candidate.points[other.to]
+    if (segmentsTouch(movedA, movedB, otherA, otherB)) return false
+  }
+
+  const geo = roomGeometry(candidate)
+  const movedFrame = geo.byId[wallId]
+  if (!movedFrame) return false
+  const movedBand = wallBandPoints(movedFrame, geo.walls)
+  if (movedBand) {
+    for (const other of geo.walls) {
+      if (other.id === wallId || other.independent) continue
+      const stored = candidate.walls.find((wall) => wall.id === other.id)
+      if (stored && (shareEndpoint(moved, stored) || isEndpointConnection(movedA, movedB, candidate.points[stored.from], candidate.points[stored.to], 120))) continue
+      const otherBand = wallBandPoints(other, geo.walls)
+      if (otherBand && polygonsOverlap(movedBand, otherBand, 0.5)) return false
+    }
+  }
+  return !source.closed || wallOrderIsValid(source, candidate, wallId)
 }
 
 function constrainWallChange(source, wallId, buildCandidate) {
