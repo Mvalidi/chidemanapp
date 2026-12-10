@@ -418,13 +418,24 @@ export function appendPoint(input, { x, y }) {
   return room
 }
 
-// افزودن یک دیوار مستقل با دو نقطه؛ هر جفت کلیک یک دیوار جداست و به زنجیره‌ی قبلی وصل نمی‌شود.
+// افزودن یک دیوار آزاد با دو نقطه؛ اگر نقطه‌ی کلیک‌شده از قبل وجود داشته باشد،
+// همان نقطه دوباره استفاده می‌شود تا اتصال هندسی واقعی بماند، نه دو نقطه‌ی هم‌مختصات.
 export function addFreeWall(input, start, end) {
   const room = toRoom(input)
-  const from = room.points.length
-  room.points.push({ id: uid('pt'), x: round(start.x), y: round(start.y) })
-  const to = room.points.length
-  room.points.push({ id: uid('pt'), x: round(end.x), y: round(end.y) })
+  const pointIndex = (point) => {
+    const index = Number.isInteger(point && point.pointIndex) ? point.pointIndex : -1
+    return index >= 0 && index < room.points.length ? index : null
+  }
+  const addPoint = (point) => {
+    const existing = pointIndex(point)
+    if (existing !== null) return existing
+    const index = room.points.length
+    room.points.push({ id: uid('pt'), x: round(point.x), y: round(point.y) })
+    return index
+  }
+  const from = addPoint(start)
+  const to = addPoint(end)
+  if (from === to) return room
   room.walls.push({ id: uid('w'), name: '', from, to, thickness: DEFAULT_WALL_THICKNESS })
   room.closed = false
   return room

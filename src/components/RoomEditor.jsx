@@ -69,13 +69,15 @@ export default function RoomEditor({ room, onChange }) {
   const [drawStart, setDrawStart] = useState(null)
   const [dragIndex, setDragIndex] = useState(null)
   const [drawPointer, setDrawPointer] = useState(null)
-  const [selectedWall, setSelectedWall] = useState(null)
+  const [selectedWall, setSelectedWall] = useState(() => geo.walls[0]?.id || null)
   const [message, setMessage] = useState('')
 
   const labels = useMemo(() => layoutWallLabels(geo), [geo])
 
+  // باکس دیوار همیشه دیوار فعال را نشان می‌دهد؛ اگر انتخاب قبلی حذف شده باشد، اولین دیوار فعال می‌شود.
+  const activeWallId = geo.walls.some((wall) => wall.id === selectedWall) ? selectedWall : geo.walls[0]?.id || null
   // دیوار انتخاب‌شده: هم فریم هندسی و هم رکورد ذخیره‌شده (برای دیوار مستقل)
-  const selectedFrame = selectedWall ? geo.walls.find((wall) => wall.id === selectedWall) || null : null
+  const selectedFrame = activeWallId ? geo.walls.find((wall) => wall.id === activeWallId) || null : null
   const selectedStored = selectedFrame ? room.walls.find((wall) => wall.id === selectedFrame.id) : null
   const hostFrame = selectedStored && selectedStored.hostWall ? geo.byId[selectedStored.hostWall] : null
 
@@ -105,6 +107,15 @@ export default function RoomEditor({ room, onChange }) {
     return { x: local.x, y: local.y }
   }
 
+  const pointOnVertex = (target) => {
+    let best = null
+    geo.points.forEach((point, pointIndex) => {
+      const distance = Math.hypot(target.x - point.x, target.y - point.y)
+      if (distance <= 130 && (!best || distance < best.distance)) best = { x: point.x, y: point.y, pointIndex, distance }
+    })
+    return best
+  }
+
   const pointOnWall = (target) => {
     let best = null
     geo.walls.forEach((wall) => {
@@ -117,10 +128,14 @@ export default function RoomEditor({ room, onChange }) {
   }
 
   const previewPoint = (raw) => {
+    const vertex = pointOnVertex(raw)
+    if (vertex) return vertex
     const wallPoint = pointOnWall(raw)
     if (wallPoint) return wallPoint
     return drawStart ? snappedFrom(drawStart, raw) : { x: Math.round(raw.x / 10) * 10, y: Math.round(raw.y / 10) * 10 }
   }
+
+  const snapHint = (point) => (point && point.pointIndex !== undefined ? 'نقطه‌ی مشترک' : '')
 
   function handleCanvasMove(event) {
     if (!drawing) return
@@ -128,25 +143,28 @@ export default function RoomEditor({ room, onChange }) {
     setDrawPointer(previewPoint(raw))
   }
 
-  function handleCanvasClick(event) {
-    if (event.target.dataset.vertex) return
-    const raw = toPlan(event)
-    if (!drawing) {
-      setSelectedWall(null)
-      return
-    }
-    const target = previewPoint(raw)
+  function handleDrawingPoint(target) {
     if (!drawStart) {
       setDrawStart(target)
       setDrawPointer(target)
       setMessage('نقطه‌ی اول ثبت شد؛ برای پایان این دیوار روی نقطه‌ی دوم کلیک کن.')
       return
     }
-    if (Math.hypot(target.x - drawStart.x, target.y - drawStart.y) < 20) return
+    if (Math.hypot(target.x - drawStart.x, target.y - drawStart.y) < 20) {
+      setMessage('نقطه‌ی پایان نمی‌تواند همان نقطه‌ی شروع باشد.')
+      return
+    }
     onChange(addFreeWall(room, drawStart, target))
     setDrawStart(null)
     setDrawPointer(target)
     setMessage('دیوار ثبت شد؛ کلیک بعدی نقطه‌ی اول دیوار جدید است.')
+  }
+
+  function handleCanvasClick(event) {
+    if (event.target.dataset.vertex) return
+    const raw = toPlan(event)
+    if (!drawing) return
+    handleDrawingPoint(previewPoint(raw))
   }
 
   function snappedFrom(start, target) {
@@ -252,9 +270,6 @@ export default function RoomEditor({ room, onChange }) {
           <div className="room-wall-panel" onClick={(event) => event.stopPropagation()}>
             <div className="room-wall-panel-head">
               <strong>{selectedFrame.label}</strong>
-              <button type="button" className="room-wall-panel-close" onClick={() => setSelectedWall(null)} aria-label="بستن">
-                ✕
-              </button>
             </div>
             {selectedStored && selectedStored.hostWall ? (
               <>
@@ -347,10 +362,10 @@ export default function RoomEditor({ room, onChange }) {
                 y1={wall.from.y}
                 x2={wall.to.x}
                 y2={wall.to.y}
-                stroke={selectedWall === wall.id ? '#ea580c' : wall.independent ? '#7c3aed' : '#1e3a8a'}
+                stroke={activeWallId === wall.id ? '#ea580c' : wall.independent ? '#7c3aed' : '#1e3a8a'}
                 strokeWidth={wall.thickness > 0 ? wall.thickness : 24}
                 strokeLinecap="butt"
-                opacity={selectedWall === wall.id ? '1' : '0.85'}
+                opacity={activeWallId === wall.id ? '1' : '0.85'}
                 style={{ cursor: drawing ? 'crosshair' : wall.independent ? 'pointer' : 'grab' }}
                 onPointerDown={(event) => startWallDrag(event, wall)}
                 onClick={(event) => {
@@ -360,7 +375,7 @@ export default function RoomEditor({ room, onChange }) {
                   }
                 }}
               />
-              {selectedWall === wall.id && (
+              {activeWallId === wall.id && (
                 <line
                   x1={wall.from.x}
                   y1={wall.from.y}
@@ -437,7 +452,10 @@ export default function RoomEditor({ room, onChange }) {
                 </text>
               </>
             )}
-            <circle cx={drawPointer.x} cy={drawPointer.y} r="52" fill="#f97316" fillOpacity="0.22" stroke="#ea580c" strokeWidth="18" />
+            <circle cx={drawPointer.x} cy={drawPointer.y} r="52" fill={snapHint(drawPointer) ? '#14b8a6' : '#f97316'} fillOpacity="0.28" stroke={snapHint(drawPointer) ? '#0f766e' : '#ea580c'} strokeWidth="18" />
+            {snapHint(drawPointer) && (
+              <text x={drawPointer.x} y={drawPointer.y - 90} textAnchor="middle" fontSize="62" fill="#0f766e" fontFamily="Vazirmatn Variable, Tahoma, sans-serif">{snapHint(drawPointer)}</text>
+            )}
             <line x1={drawPointer.x - 80} y1={drawPointer.y} x2={drawPointer.x + 80} y2={drawPointer.y} stroke="#ea580c" strokeWidth="10" />
             <line x1={drawPointer.x} y1={drawPointer.y - 80} x2={drawPointer.x} y2={drawPointer.y + 80} stroke="#ea580c" strokeWidth="10" />
           </g>
@@ -454,7 +472,14 @@ export default function RoomEditor({ room, onChange }) {
             stroke="#1e40af"
             strokeWidth="20"
             style={{ cursor: 'grab' }}
-            onPointerDown={(e) => startDrag(e, index)}
+            onPointerDown={(event) => {
+              if (drawing) {
+                event.stopPropagation()
+                handleDrawingPoint(previewPoint(toPlan(event)))
+                return
+              }
+              startDrag(event, index)
+            }}
           />
         ))}
         </svg>
@@ -464,7 +489,7 @@ export default function RoomEditor({ room, onChange }) {
         {geo.walls.map((wall) => {
           const stored = room.walls.find((w) => w.id === wall.id)
           return (
-            <div className={`room-wall-row${selectedWall === wall.id ? ' is-selected' : ''}`} key={wall.id}>
+            <div className={`room-wall-row${activeWallId === wall.id ? ' is-selected' : ''}`} key={wall.id}>
               <input
                 type="text"
                 value={wall.name || ''}

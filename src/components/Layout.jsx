@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { DEFAULT_BODY_THICKNESS } from '../lib/parts.js'
 import { MODULES, MODULE_GROUPS, boxInsertOptions } from '../lib/modules.js'
 import { createId } from '../lib/storage.js'
-import { wallsOf, getModuleDefaults, validatePlacement, suggestPlacement, getDefaultElevation, findFreeSpot, isFromRight, crownBands, stackedCandidate, isBuiltModule, adjacentSpans, fitBoxToInsert } from '../lib/layout.js'
+import { wallsOf, getModuleDefaults, validatePlacement, suggestPlacement, getDefaultElevation, findFreeSpot, isFromRight, crownBands, stackedCandidate, isBuiltModule, adjacentSpans, fitBoxToInsert, wallBlockedSpans } from '../lib/layout.js'
 import LayoutPreview from './LayoutPreview.jsx'
 import ModuleTable from './ModuleTable.jsx'
 import CabinetFloors from './CabinetFloors.jsx'
@@ -115,6 +115,7 @@ export default function Layout({
   // پیش‌فرض پرکاربردترین ماژول؛ دسته‌ی انتخاب ماژول هم از همان گرفته می‌شود
   const [moduleId, setModuleId] = useState('base-cabinet')
   const [moduleGroup, setModuleGroup] = useState(() => getModuleDefaults('base-cabinet').group)
+  const blockedSpans = useMemo(() => wallBlockedSpans(layout, wall), [layout, wall])
   const [form, setForm] = useState(() => formFor(layout, layout.placements, 'front', getModuleDefaults('base-cabinet')).values)
   // لوازم داخل باکس (یخچال/فر/ظرفشویی)؛ خالی یعنی باکس خالی است
   const [insert, setInsert] = useState('')
@@ -200,7 +201,7 @@ export default function Layout({
       setError('روی این دیوار جای خالی برای این ماژول نیست؛ فاصله یا ابعاد را دستی تنظیم کنید.')
       return
     }
-    const problem = validatePlacement(placement, layout)
+    const problem = validatePlacement(placement, layout, null, { blockedSpans })
     if (problem) {
       setError(problem)
       return
@@ -267,7 +268,7 @@ export default function Layout({
     if (Object.values(candidate).some((v) => typeof v === 'number' && !Number.isFinite(v))) {
       return setError('همه‌ی مقادیر باید عدد باشند.')
     }
-    const problem = validatePlacement(candidate, layout, editingId)
+    const problem = validatePlacement(candidate, layout, editingId, { blockedSpans })
     if (problem) return setError(problem)
 
     const placements = editingId
@@ -283,7 +284,7 @@ export default function Layout({
     const target = layout.placements.find((p) => p.id === id)
     if (!target) return
     const candidate = { ...target, ...patch }
-    if (validatePlacement(candidate, layout, id)) return
+    if (validatePlacement(candidate, layout, id, { blockedSpans })) return
     setSelectedId(id)
     // اگر فرم ویرایش همین ماژول باز است، اعداد فرم هم با درگ هم‌گام شوند
     if (editingId === id) {
@@ -373,7 +374,7 @@ export default function Layout({
       // ماژول کابینتی تازه: یک طبقه‌ی درب‌دار بدون قفسه (تعداد فضا = تعداد طبقات)
       floors: isCabinetModule(next.id) ? [createFloor(next.depth)] : undefined,
     }
-    const problem = validatePlacement(candidate, layout)
+    const problem = validatePlacement(candidate, layout, null, { blockedSpans })
     if (problem) {
       setStackError(problem)
       setStackNote('')
@@ -486,6 +487,7 @@ export default function Layout({
         crownBands={crownBands(layout).filter((b) => b.wall === wall)}
         adjacent={adjacentSpans(layout, wall)}
         bodyThickness={bodyThickness}
+        blockedSpans={blockedSpans}
         placements={wallPlacements}
         markers={showHardware ? hardwareMarks.filter((m) => m.wall === wall) : []}
         selectedId={selectedId}

@@ -10,6 +10,7 @@ import {
   placementCorners,
   polygonsOverlap,
   polygonArea,
+  pointInPolygon,
   DEFAULT_WALL_THICKNESS,
 } from './room.js'
 
@@ -503,6 +504,90 @@ export function adjacentSpans(layout, wall) {
   return spans
 }
 
+// آستانه‌ی ناچیز برای اینکه برجستگیِ کمتر از این مقدار اشغال حساب نشود (mm)
+export const WALL_BLOCK_TOLERANCE = 5
+
+// بخش‌هایی از یک دیوار که جسم دیوار دیگری تا داخل اتاق پیش آمده و دیگر جای ماژول نیست.
+// فرورفتگی (جسم دیوار پشت سطح این دیوار) اشغال حساب نمی‌شود و آن بازه آزاد می‌ماند؛
+// فقط برجستگی به سمت داخل اتاق بسته می‌شود.
+// خروجی: [{ id, label, labels, walls, from, to, clearance, occupiedTo }]؛ from/to روی طول این دیوار.
+export function wallBlockedSpans(layout, wall) {
+  const room = normalizeRoom(layout)
+  const geo = roomGeometry(room)
+  const base = geo.walls.find((frame) => frame.id === wall)
+  if (!base) return []
+  const spans = []
+  geo.walls.forEach((other) => {
+    if (other.id === base.id) return
+    if (!(Number(other.thickness) > 0)) return
+    // جسم دیوار دیگر: از سطح داخلی خودش به سمت بیرون (همان چیزی که رسم می‌شود)
+    const band = placementCorners(other, 0, other.length, 0, -other.thickness)
+    const center = band.reduce((acc, c) => ({ x: acc.x + c.x / band.length, y: acc.y + c.y / band.length }), { x: 0, y: 0 })
+    // فقط دیواری مانع است که جسمش داخل اتاق باشد (پارتیشن یا برجستگی)؛ دیوارهای مرز اتاق نه
+    const insideRoom = geo.closed && geo.points.length >= 3 ? pointInPolygon(geo.points, center) : true
+    if (!insideRoom) return
+    // در اتاق باز که چندضلعی ندارد، دیوار روبه‌رو (نرمال مخالف) مرز حساب می‌شود
+    if (!(geo.closed && geo.points.length >= 3) && other.inward.x * base.inward.x + other.inward.y * base.inward.y < -0.5) return
+    const local = band.map((corner) => ({
+      u: (corner.x - base.from.x) * base.dir.x + (corner.y - base.from.y) * base.dir.y,
+      w: (corner.x - base.from.x) * base.inward.x + (corner.y - base.from.y) * base.inward.y,
+    }))
+    const from = Math.max(0, Math.min(...local.map((c) => c.u)))
+    const to = Math.min(base.length, Math.max(...local.map((c) => c.u)))
+    if (!(to - from > 1)) return
+    // دورترین فاصله‌ی جسم دیوار از سطح این دیوار؛ مثبت یعنی پیش‌آمدگی به داخل اتاق
+    const occupiedTo = Math.max(...local.map((c) => c.w))
+    if (!(occupiedTo > WALL_BLOCK_TOLERANCE)) return
+    spans.push({
+      id: `${base.id}-${other.id}`,
+      label: other.label || other.name || 'دیوار',
+      wallId: other.id,
+      from,
+      to,
+      clearance: Math.max(0, Math.min(...local.map((c) => c.w))),
+      occupiedTo,
+    })
+  })
+  // بازه‌های روی‌هم‌افتاده یکی می‌شوند تا هاشور و پیام تکراری نشود
+  return spans
+    .sort((a, b) => a.from - b.from)
+    .reduce((acc, span) => {
+      const last = acc[acc.length - 1]
+      if (last && span.from <= last.to + 1) {
+        last.to = Math.max(last.to, span.to)
+        last.occupiedTo = Math.max(last.occupiedTo, span.occupiedTo)
+        last.clearance = Math.min(last.clearance, span.clearance)
+        last.walls.push({ id: span.wallId, label: span.label })
+        last.labels = [...new Set(last.walls.map((w) => w.label))]
+        last.label = last.labels.join('، ')
+        return acc
+      }
+      acc.push({ ...span, walls: [{ id: span.wallId, label: span.label }], labels: [span.label] })
+      return acc
+    }, [])
+}
+
+// بازه‌ی اشغال‌شده‌ای که این ماژول با عرض و عمقش در آن می‌افتد (یا null)
+export function blockedSpanFor(layout, placement, spans = null) {
+  const list = spans || wallBlockedSpans(layout, placement.wall)
+  if (!list.length) return null
+  const frame = wallFrame(layout, placement.wall)
+  if (!frame) return null
+  const blind = blindInfo(placement)
+  const left = leftEdge(placement, frame.length)
+  const from = left + blind.open[0]
+  const to = left + blind.open[1]
+  const setback = Math.max(0, Number(placement.setback) || 0)
+  const depth = Math.max(0, Number(placement.depth) || 0)
+  const reach = setback + depth
+  return (
+    list.find(
+      (span) =>
+        span.from < to - 1 && from < span.to - 1 && span.clearance < reach - 1 && setback < span.occupiedTo - 1,
+    ) || null
+  )
+}
+
 // جای پای دوبعدی یک ماژول روی نقشه (چهار گوشه در میلی‌متر) — با هر زاویه‌ی دیوار کار می‌کند
 export function footprintOf(layout, placement) {
   const frame = wallFrame(layout, placement.wall)
@@ -595,7 +680,7 @@ export function blindInfo(p) {
 }
 
 // خروجی: پیام خطا یا null اگر موقعیت معتبر باشد.
-export function validatePlacement(placement, layout, ignoreId = null) {
+export function validatePlacement(placement, layout, ignoreId = null, options = {}) {
   const wallLength = layout.walls[placement.wall]
   if (!(placement.width > 0) || !(placement.height > 0)) return 'عرض و ارتفاع باید بزرگ‌تر از صفر باشند.'
   if (placement.elevation < 0) return 'موقعیت عمودی ماژول نمی‌تواند منفی باشد.'
@@ -630,6 +715,12 @@ export function validatePlacement(placement, layout, ignoreId = null) {
     )
   })
   if (overlaps) return 'این ماژول با ماژول دیگری روی همین دیوار هم‌پوشانی دارد.'
+
+  // بخشی از دیوار که دیوار دیگری تا داخل اتاق پیش آمده، جای ماژول نیست
+  const blocked = blockedSpanFor(layout, placement, options.blockedSpans ?? null)
+  if (blocked) {
+    return `این محدوده توسط «${blocked.label}» اشغال شده است؛ فاصله یا عرض ماژول را تغییر دهید.`
+  }
   return null
 }
 

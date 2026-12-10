@@ -16,7 +16,7 @@ import {
   DEFAULT_TIES,
   DEFAULT_PROFILE,
 } from '../src/lib/storage.js'
-import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes } from '../src/lib/layout.js'
+import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall } from '../src/lib/room.js'
 import { jalaliOf, isoOfJalali, jalaliMonthGrid } from '../src/lib/jalali.js'
 import { generateParts, sumAreaByMaterial } from '../src/lib/parts.js'
@@ -217,6 +217,26 @@ test('چیدن قطعات با دو جهت‌گیری، برش معتبر و ک�
   const nest = nestParts(parts, SHEET_MAP)
   const codes = new Set()
   nest.materials.forEach((m) => {
+
+test('دیوار کشیده‌شده داخل اتاق بازه‌ی دیوار میزبان را مسدود می‌کند و دیوار مرز روبه‌رو نه', () => {
+  const base = createDefaultLayout()
+  const room = addFreeWall(base.room, { x: 1000, y: 2700 }, { x: 2000, y: 2700 })
+  const layout = withSyncedWalls({ ...base, room, placements: [] })
+  const spans = wallBlockedSpans(layout, 'front')
+  assert.equal(spans.length, 1)
+  assert.ok(spans[0].from <= 1000 && spans[0].to >= 2000)
+
+  const blocked = { id: 'blocked', moduleId: 'base-cabinet', wall: 'front', offset: 1000, elevation: 0, width: 500, height: 720, depth: 560 }
+  assert.match(validatePlacement(blocked, layout, null, { blockedSpans: spans }), /اشغال شده/)
+
+  // ماژول کم‌عمق که به جسم دیوار نمی‌رسد، مجاز است
+  const shallow = { ...blocked, id: 'shallow', setback: 0, depth: 150, elevation: 0, height: 300 }
+  assert.equal(validatePlacement(shallow, layout, null, { blockedSpans: spans }), null)
+
+  // دیوار روبه‌روی اتاق (مرز) بازه‌ی اشغال‌شده نمی‌سازد
+  assert.deepEqual(wallBlockedSpans({ ...layout, room: base.room }, 'front'), [])
+})
+
     const frame = SHEET_MAP.byMaterial[m.material]
     m.sheets.forEach((sheet) =>
       sheet.placements.forEach((p) => {
@@ -730,6 +750,20 @@ test('ترسیم آزاد نقطه را روی خط سطح داخلی دیوار
   const start = { x: 500, y: 2000 }
   assert.equal(Math.round(Math.hypot(point.x - start.x, point.y - start.y)), 880)
   assert.equal(Math.round(Math.atan2(point.y - start.y, point.x - start.x) * 180 / Math.PI), 0)
+})
+
+test('ترسیم آزاد با شناسه‌ی نقطه، رأس موجود را دوباره استفاده می‌کند و اتصال حفظ می‌شود', () => {
+  const base = defaultRoom(3000, 2000)
+  const next = addFreeWall(base, { x: 0, y: 2000, pointIndex: 0 }, { x: 1500, y: 1200 })
+  const wall = next.walls.at(-1)
+  assert.equal(wall.from, 0)
+  assert.equal(next.points.length, base.points.length + 1)
+
+  const joined = addFreeWall(next, { x: 1500, y: 1200, pointIndex: wall.to }, { x: 2600, y: 900, pointIndex: 2 })
+  const second = joined.walls.at(-1)
+  assert.equal(second.from, wall.to)
+  assert.equal(second.to, 2)
+  assert.equal(joined.points.length, next.points.length)
 })
 
 test('لبه‌ی بیرونی ضخامت دیوارها در گوشه با تقاطع واقعی به هم می‌رسد', () => {

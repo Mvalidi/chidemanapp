@@ -136,6 +136,7 @@ function nextDragState(current, point, ctx, event) {
     candidate,
     { walls: { [wall]: wallLength }, roomHeight, plinth, crown, placements },
     current.id,
+    { blockedSpans: ctx.blockedSpans },
   )
 
   return {
@@ -162,6 +163,7 @@ export default function LayoutPreview({
   adjacent = [],
   placements = [],
   markers = [],
+  blockedSpans = [],
   selectedId,
   onSelect = () => {},
   onPlacementChange = null,
@@ -182,7 +184,7 @@ export default function LayoutPreview({
   // listener در هر حرکت ماوس دوباره ثبت نشود
   const ctxRef = useRef({})
   useEffect(() => {
-    ctxRef.current = { wall, wallLength, roomHeight, plinth, crown, placements, onSelect, onPlacementChange }
+    ctxRef.current = { wall, wallLength, roomHeight, plinth, crown, placements, blockedSpans, onSelect, onPlacementChange }
   })
 
   useEffect(() => {
@@ -306,6 +308,7 @@ export default function LayoutPreview({
       { ...target, ...patch },
       { walls: { [wall]: wallLength }, roomHeight, plinth, crown, placements },
       target.id,
+      { blockedSpans },
     )
     if (reason) return
     onPlacementChange(target.id, patch)
@@ -328,6 +331,10 @@ export default function LayoutPreview({
             <rect x={0} y={0} width={24} height={24} fill="#7c2d12" />
             <line x1={0} y1={0} x2={0} y2={24} stroke="#b45309" strokeWidth={8} />
           </pattern>
+          <pattern id="blocked-hatch" patternUnits="userSpaceOnUse" width="26" height="26" patternTransform="rotate(45)">
+            <rect x="0" y="0" width="26" height="26" fill="#450a0a" />
+            <line x1={0} y1={0} x2={0} y2={26} stroke="#b91c1c" strokeWidth={9} />
+          </pattern>
         </defs>
         <rect x={0} y={0} width={viewWidth} height={viewHeight} fill="#0f172a" />
         <g ref={wallGroupRef} transform={`translate(${padding}, ${padding + roomHeight + dimSpace}) scale(1, -1)`}>
@@ -343,6 +350,35 @@ export default function LayoutPreview({
             </rect>
           ))}
           <line x1={-padding} y1={0} x2={wallLength + padding} y2={0} stroke="#64748b" strokeWidth={8} />
+          {/* بازه‌هایی که دیوار دیگری تا داخل اتاق پیش آمده؛ جای ماژول نیست */}
+          {blockedSpans.map((span) => (
+            <g key={`blocked-${span.id}`} style={{ pointerEvents: 'none' }}>
+              <rect
+                x={span.from}
+                y={0}
+                width={Math.max(1, span.to - span.from)}
+                height={roomHeight}
+                fill="url(#blocked-hatch)"
+                stroke="#ef4444"
+                strokeWidth={8}
+                strokeDasharray="28 16"
+              >
+                <title>{`اشغال شده توسط ${span.label}`}</title>
+              </rect>
+              <text
+                x={0}
+                y={0}
+                transform={`translate(${(span.from + span.to) / 2}, ${roomHeight / 2}) scale(1, -1)`}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fontSize={Math.max(30, Math.min(52, (span.to - span.from) / 12, roomHeight / 16))}
+                fill="#fecaca"
+                fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
+              >
+                {`اشغال: ${span.label}`}
+              </text>
+            </g>
+          ))}
           {placements.map((p) => {
             const selected = p.id === selectedId
             const dragging = Boolean(drag && drag.id === p.id)
@@ -702,6 +738,12 @@ export default function LayoutPreview({
       )}
       {adjacent.length > 0 && (
         <p className="hint">خط‌چین نارنجی: بخشی از این دیوار که ماژول دیوار مجاور (در گوشه) با عمقش روی آن تداخل دارد.</p>
+      )}
+      {blockedSpans.length > 0 && (
+        <p className="hint">
+          هاشور قرمز: بخشی از این دیوار که دیوار دیگری ({blockedSpans.map((span) => span.label).join('، ')}) تا داخل اتاق پیش
+          آمده است؛ در این بازه ماژول اضافه نمی‌شود. فرورفتگی پشت سطح دیوار آزاد می‌ماند.
+        </p>
       )}
       <HardwareLegend markers={markers} />
     </div>

@@ -1,7 +1,7 @@
 // چک‌لیست طراحی: هشدارهایی که یک طراح باتجربه پیش از تحویل نقشه نگاه می‌کند.
 // خطا = چیزی که باید درست شود (مثل بیرون‌زدگی از دیوار)؛ هشدار = چیزی که ممکن است اشتباه باشد.
 // این تابع فقط می‌خواند و هیچ‌چیز را تغییر نمی‌دهد.
-import { wallsOf, wallLabel as labelOfWall, crossWallClashes, roomGeometry, leftEdge, actualBottom, validatePlacement, isBuiltModule, boxPanels } from './layout.js'
+import { wallsOf, wallLabel as labelOfWall, crossWallClashes, roomGeometry, leftEdge, actualBottom, validatePlacement, isBuiltModule, boxPanels, wallBlockedSpans } from './layout.js'
 import { boxInsertDef } from './modules.js'
 import { cabinetPieces } from './cabinet.js'
 
@@ -44,7 +44,7 @@ export function designChecklist(layout, { bodyThickness = 18, countertop = null,
       })
     }
     // خودِ ماژول از مقایسه‌ی هم‌پوشانی کنار گذاشته می‌شود
-    const error = validatePlacement(p, layout, p.id)
+    const error = validatePlacement(p, layout, p.id, { blockedSpans: wallBlockedSpans(layout, p.wall) })
     if (error) {
       out.push({
         level: 'error',
