@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { leftEdge, plinthLift, offsetForLeft, actualBottom, validatePlacement, boxInsertShape, boxPanels } from '../lib/layout.js'
 import { isCabinetModule, cabinetPieces, blindInfo, BLIND_SIDES } from '../lib/cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece } from '../lib/curve.js'
@@ -6,7 +6,9 @@ import { MARKER_STYLE, markerHex } from '../lib/hardware.js'
 import { num } from '../lib/format.js'
 import { DEFAULT_GAPS } from '../lib/storage.js'
 import { isApplianceModule } from '../lib/modules.js'
+import { zoomAt, zoomBy, panBy, isFitted, zoomLevel, viewBoxOf, ZOOM_STEP } from '../lib/zoom.js'
 import HardwareLegend from './HardwareLegend.jsx'
+import MapControls from './MapControls.jsx'
 
 const SHELF_COLOR = '#94a3b8'
 const FRONT_COLOR = '#e2e8f0'
@@ -76,6 +78,17 @@ function toWallPoint(svg, group, event) {
   return { x: local.x, y: local.y }
 }
 
+// نقطه‌ی موس/لمس در مختصات viewBox فعلی نقشه (برای زوم روی همان نقطه‌ی زیر نشانگر)
+function viewPoint(svg, event) {
+  if (!svg) return null
+  const matrix = svg.getScreenCTM()
+  if (!matrix) return null
+  const point = svg.createSVGPoint()
+  point.x = event.clientX
+  point.y = event.clientY
+  return point.matrixTransform(matrix.inverse())
+}
+
 // میلی‌متر بر پیکسل صفحه (برای آستانه‌ی چسبیدن و تشخیص کلیک)
 function mmPerPxOf(group) {
   const matrix = group && group.getScreenCTM()
@@ -136,7 +149,7 @@ function nextDragState(current, point, ctx, event) {
     candidate,
     { walls: { [wall]: wallLength }, roomHeight, plinth, crown, placements },
     current.id,
-    { blockedSpans: ctx.blockedSpans },
+    { blockedSpans: ctx.blockedSpans, adjacentSpans: ctx.adjacentSpans },
   )
 
   return {
@@ -160,7 +173,7 @@ export default function LayoutPreview({
   plinth = 0,
   crown = 0,
   crownBands = [],
-  adjacent = [],
+  adjacentSpans = [],
   placements = [],
   markers = [],
   blockedSpans = [],
@@ -180,12 +193,38 @@ export default function LayoutPreview({
   const wallGroupRef = useRef(null)
   const dragRef = useRef(null)
   const [drag, setDrag] = useState(null)
+  // کادر دید پایه (کل نقشه) و کادر زوم/پیمایش کاربر؛ null یعنی نقشه‌ی کامل
+  const baseView = useMemo(() => ({ x: 0, y: 0, w: viewWidth, h: viewHeight }), [viewWidth, viewHeight])
+  const [view, setView] = useState(null)
+  const [panMode, setPanMode] = useState(false)
+  const shownView = view || baseView
+  const baseRef = useRef(baseView)
+  const panRef = useRef(null)
+
   // آخرین مقادیر لازم برای شنونده‌های window؛ در هر رندر تازه می‌شود تا
   // listener در هر حرکت ماوس دوباره ثبت نشود
   const ctxRef = useRef({})
   useEffect(() => {
-    ctxRef.current = { wall, wallLength, roomHeight, plinth, crown, placements, blockedSpans, onSelect, onPlacementChange }
+    ctxRef.current = { wall, wallLength, roomHeight, plinth, crown, placements, blockedSpans, adjacentSpans, onSelect, onPlacementChange }
+    baseRef.current = baseView
   })
+
+  // چرخ ماوس روی نقشه = بزرگ‌نمایی/کوچک‌نمایی همان نقطه‌ی زیر نشانگر (listener غیر passive
+  // تا preventDefault کار کند و صفحه اسکرول نشود)
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return undefined
+    const handleWheel = (event) => {
+      const point = viewPoint(svg, event)
+      if (!point) return
+      event.preventDefault()
+      const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP
+      setView((current) => zoomAt(current || baseRef.current, baseRef.current, factor, point))
+    }
+    svg.addEventListener('wheel', handleWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', handleWheel)
+  }, [])
+
 
   useEffect(() => {
     function handleMove(event) {
@@ -244,6 +283,8 @@ export default function LayoutPreview({
 
   function startDrag(event, placement, mode, left, base) {
     if (!onPlacementChange) return
+    // در حالت پیمایش، درگ روی نقشه جابه‌جا می‌کند نه ماژول
+    if (panMode) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     const point = toWallPoint(svgRef.current, wallGroupRef.current, event)
     if (!point) return
@@ -308,22 +349,68 @@ export default function LayoutPreview({
       { ...target, ...patch },
       { walls: { [wall]: wallLength }, roomHeight, plinth, crown, placements },
       target.id,
-      { blockedSpans },
+      { blockedSpans, adjacentSpans },
     )
     if (reason) return
     onPlacementChange(target.id, patch)
   }
 
+  // ---------- زوم و پیمایش ----------
+  const zoomIn = () => setView((current) => zoomBy(current || baseRef.current, baseRef.current, 1))
+  const zoomOut = () => setView((current) => zoomBy(current || baseRef.current, baseRef.current, -1))
+  const resetView = () => setView(null)
+
+  function panStart(event) {
+    if (!panMode) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    const point = viewPoint(svgRef.current, event)
+    if (!point) return
+    if (event.cancelable) event.preventDefault()
+    if (event.currentTarget.setPointerCapture) event.currentTarget.setPointerCapture(event.pointerId)
+    panRef.current = { point, box: shownView }
+  }
+
+  function panMove(event) {
+    const pan = panRef.current
+    if (!pan) return
+    const point = viewPoint(svgRef.current, event)
+    if (!point) return
+    setView(panBy(pan.box, baseRef.current, pan.point.x - point.x, pan.point.y - point.y))
+  }
+
+  function panEnd(event) {
+    if (!panRef.current) return
+    panRef.current = null
+    const target = event && event.currentTarget
+    if (target && target.hasPointerCapture && target.hasPointerCapture(event.pointerId)) {
+      target.releasePointerCapture(event.pointerId)
+    }
+  }
+
 
   return (
-    <div className="card preview">
+    <div className={`card preview${panMode ? ' is-panning' : ''}`}>
+      <MapControls
+        label="نمای دیوار"
+        onZoomIn={zoomIn}
+        onZoomOut={zoomOut}
+        onTogglePan={() => setPanMode((on) => !on)}
+        onReset={resetView}
+        panning={panMode}
+        level={zoomLevel(shownView, baseView)}
+        fitted={isFitted(view, baseView)}
+      />
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${viewWidth} ${viewHeight}`}
+        viewBox={viewBoxOf(shownView)}
         role="img"
         aria-label="نمای دوبعدی دیوار"
         tabIndex={0}
         onKeyDown={handleKeyDown}
+        onPointerDown={panStart}
+        onPointerMove={panMove}
+        onPointerUp={panEnd}
+        onPointerLeave={panEnd}
         style={{ touchAction: 'none' }}
       >
         <defs>
@@ -335,8 +422,12 @@ export default function LayoutPreview({
             <rect x="0" y="0" width="26" height="26" fill="#450a0a" />
             <line x1={0} y1={0} x2={0} y2={26} stroke="#b91c1c" strokeWidth={9} />
           </pattern>
+          <pattern id="adjacent-hatch" patternUnits="userSpaceOnUse" width="26" height="26" patternTransform="rotate(45)">
+            <rect x="0" y="0" width="26" height="26" fill="#713f12" />
+            <line x1={0} y1={0} x2={0} y2={26} stroke="#eab308" strokeWidth={9} />
+          </pattern>
         </defs>
-        <rect x={0} y={0} width={viewWidth} height={viewHeight} fill="#0f172a" />
+        <rect x={-viewWidth} y={-viewHeight} width={viewWidth * 3} height={viewHeight * 3} fill="#0f172a" />
         <g ref={wallGroupRef} transform={`translate(${padding}, ${padding + roomHeight + dimSpace}) scale(1, -1)`}>
           <rect x={0} y={0} width={wallLength} height={roomHeight} fill="#1e293b" stroke="#94a3b8" strokeWidth={12} />
           {plinth > 0 && (
@@ -350,7 +441,7 @@ export default function LayoutPreview({
             </rect>
           ))}
           <line x1={-padding} y1={0} x2={wallLength + padding} y2={0} stroke="#64748b" strokeWidth={8} />
-          {/* بازه‌هایی که دیوار دیگری تا داخل اتاق پیش آمده؛ جای ماژول نیست */}
+          {/* قرمز: جسم خود دیوار/مانع ثابت؛ این محدوده کاملاً ممنوع است */}
           {blockedSpans.map((span) => (
             <g key={`blocked-${span.id}`} style={{ pointerEvents: 'none' }}>
               <rect
@@ -376,6 +467,35 @@ export default function LayoutPreview({
                 fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
               >
                 {`اشغال: ${span.label}`}
+              </text>
+            </g>
+          ))}
+          {/* زرد: محدوده‌ی ارتفاعی تداخل احتمالی با یونیت دیوار مجاور */}
+          {adjacentSpans.map((span) => (
+            <g key={`adjacent-${span.id}`} style={{ pointerEvents: 'none' }}>
+              <rect
+                x={span.x}
+                y={span.base}
+                width={Math.max(1, span.width)}
+                height={Math.max(1, span.height)}
+                fill="url(#adjacent-hatch)"
+                stroke="#facc15"
+                strokeWidth={8}
+                strokeDasharray="24 14"
+              >
+                <title>{`تداخل عمقی با ${span.label}`}</title>
+              </rect>
+              <text
+                x={span.x + span.width / 2}
+                y={span.base + span.height / 2}
+                transform={`translate(${span.x + span.width / 2}, ${span.base + span.height / 2}) scale(1, -1)`}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fontSize={Math.max(28, Math.min(46, span.width / 12, span.height / 8))}
+                fill="#fef08a"
+                fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
+              >
+                تداخل دیوار مجاور
               </text>
             </g>
           ))}
@@ -628,7 +748,7 @@ export default function LayoutPreview({
               )}
             </g>
           )}
-          {adjacent.map((s) => (
+          {adjacentSpans.map((s) => (
             <g key={`adj-${s.id}-${s.corner}`} style={{ pointerEvents: 'none' }}>
               <rect
                 x={s.x}
@@ -736,8 +856,8 @@ export default function LayoutPreview({
           آن را ۱mm (Shift: ۱۰mm) جابه‌جا و Alt+چپ/راست عرضش را عوض می‌کند. جای نامعتبر قرمز می‌شود و رها نمی‌شود.
         </p>
       )}
-      {adjacent.length > 0 && (
-        <p className="hint">خط‌چین نارنجی: بخشی از این دیوار که ماژول دیوار مجاور (در گوشه) با عمقش روی آن تداخل دارد.</p>
+      {adjacentSpans.length > 0 && (
+        <p className="hint">هاشور زرد: محدوده‌ای که عمق یونیت دیوار مجاور ممکن است با ماژول این دیوار تداخل داشته باشد.</p>
       )}
       {blockedSpans.length > 0 && (
         <p className="hint">
@@ -745,6 +865,10 @@ export default function LayoutPreview({
           آمده است؛ در این بازه ماژول اضافه نمی‌شود. فرورفتگی پشت سطح دیوار آزاد می‌ماند.
         </p>
       )}
+      <p className="hint">
+        بزرگ‌نمایی و پیمایش: چرخ ماوس روی نقشه یا دکمه‌های گوشه‌ی بالا-راست (بزرگ‌نمایی، کوچک‌نمایی، پیمایش، بازنشانی)؛ در
+        حالت پیمایش نقشه را با درگ جابه‌جا کنید.
+      </p>
       <HardwareLegend markers={markers} />
     </div>
   )

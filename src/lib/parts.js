@@ -1,4 +1,4 @@
-import { wallLabel, isBuiltModule, hasBottomPanel, boxPanels, countertopRuns, plinthSheetRuns, crownBands } from './layout.js'
+import { wallLabel, isBuiltModule, hasBottomPanel, boxPanels, countertopRuns, plinthSheetRuns, crownBands, wallCutRects, leftEdge } from './layout.js'
 import { createId } from './storage.js'
 import { isCabinetModule, isBaseCabinet, isDrainer, cabinetPartRows, cabinetPieces } from './cabinet.js'
 import { frontLength, cornerPiece, curveInfo } from './curve.js'
@@ -52,11 +52,30 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
         ...extra,
       })
 
+    // هر پنل اصلی با هندسه‌ی دیوارهای جلوآمده به قطعات قابل‌ساخت تقسیم می‌شود.
+    const baseLeft = leftEdge(pm, layout.walls[pm.wall])
+    const panelRows = (partName, u0, u1, w0, w1, material = 'body', extra = {}) => {
+      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, w0, w1)
+      const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0, w1 }]
+      ranges.forEach((cut) => row(partName, cut.u1 - cut.u0, cut.w1 - cut.w0, 1, material, false, extra))
+    }
+    // بغل‌ها در صفحه‌ی برش، ارتفاع × عمق هستند؛ برش مانع فقط عمق/بازه‌ی محل را کم می‌کند.
+    const depthPanelRows = (partName, u0, u1, depth, material = 'body', extra = {}) => {
+      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, depth)
+      const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0: 0, w1: depth }]
+      ranges.forEach((cut) => row(partName, height, cut.w1 - cut.w0, 1, material, false, extra))
+    }
+    const backPanelRows = (partName, u0, u1, panelHeight, panelDepth, material = 'back', extra = {}) => {
+      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, panelDepth)
+      const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0: 0, w1: panelDepth }]
+      ranges.forEach((cut) => row(partName, cut.u1 - cut.u0, panelHeight, 1, material, false, extra))
+    }
+
     // دو بغل جدا نوشته می‌شوند (یکی چپ، یکی راست) تا در جدول ریز قطعات هر قطعه ردیف خودش را داشته باشد
     // باکس بین دو کابینت بغل ندارد؛ بغل‌ها همان کابینت‌های همسایه‌اند
     if (panels.sides) {
-      row('بغل سمت چپ', height, depth, 1)
-      row('بغل سمت راست', height, depth, 1)
+      depthPanelRows('بغل سمت چپ', 0, t, depth)
+      depthPanelRows('بغل سمت راست', width - t, width, depth)
     }
     // کنج گرد: تکه‌ی صاف ۸۰ میلی‌متری روی بغل + تکه‌ی کمان ۹۰ درجه و نوار بیرونی تا دیوار؛
     // اتصالشان فارسی‌بر ۴۵ درجه است و نوار لبه نمی‌خورند.
@@ -73,11 +92,9 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     const hasBottom = cab ? cab.bottomInset > 0 : hasBottomPanel(pm.moduleId)
     // طول کف و سقف روی لبه‌ی جلو: برای ماژول خمیده طول کمان جلو، برای بقیه عرض داخلی یونیت
     // (بدون بغل، کف و سقف تمام‌عرض می‌شوند)
-    const innerWidth = width - (panels.sides ? 2 * t : 0)
-    const frontW = Math.max(1, frontLength(pm, t, innerWidth))
-    if (hasBottom) row('کف', frontW, depth, 1, 'body', true)
-    if (topInset) row('سقف', frontW, depth, 1, 'body', true)
-    if (pm.hasBack) row('پشت', width - 2 * t, height - t - topInset * t, 1, 'back')
+    if (hasBottom) panelRows('کف', t, width - t, 0, depth)
+    if (topInset) panelRows('سقف', t, width - t, 0, depth)
+    if (pm.hasBack) backPanelRows('پشت', t, width - t, height - t - topInset * t, t)
 
     // قید: نوار بین دو بغل، طول = عرض داخلی یونیت، برای جبران پشت ۳ میلی:
     // - کابینت زمینی: ۲ عدد در لبه‌ی بالای بدنه (یکی لبه‌ی جلو، یکی لبه‌ی انتهایی)
@@ -94,7 +111,7 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     }
 
     if (isCabinetModule(pm.moduleId)) {
-      cabinetPartRows(pm, t, gaps).forEach((r) => row(r.partName, r.length, r.width, r.quantity, r.material))
+      cabinetPartRows(pm, t, gaps, (pc) => wallCutRects(layout, pm.wall, baseLeft + pc.u[0], baseLeft + pc.u[1], pc.w[0], pc.w[1])).forEach((r) => row(r.partName, r.length, r.width, r.quantity, r.material))
     } else if (pm.hasFront) {
       row('درب', height, Math.max(1, frontLength(pm, 0, width)), 1, 'facade', true)
     }
@@ -125,7 +142,7 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
       id: createId(),
       moduleName: 'کابینت زمینی',
       sourceId: null,
-      partName: `${plinthSheet.name} (دیوار ${label})`,
+      partName: `${plinthSheet.name} (دیوار ${label}${r.piece ? ` · قطعه ${r.piece}` : ''})`,
       length: r.length,
       width: r.height,
       quantity: 1,
@@ -141,7 +158,7 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
       id: createId(),
       moduleName: 'کابینت زمینی',
       sourceId: null,
-      partName: `${countertop.name} (دیوار ${label})`,
+      partName: `${countertop.name} (دیوار ${label}${r.pieces > 1 ? ` · قطعه ${r.piece}` : ''})`,
       length: r.length,
       width: r.depth,
       quantity: 1,

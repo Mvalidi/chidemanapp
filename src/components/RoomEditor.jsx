@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   roomGeometry,
   movePoint,
@@ -17,7 +17,9 @@ import {
 } from '../lib/room.js'
 import { num } from '../lib/format.js'
 import { LABEL_FONT, readableAngle, layoutWallLabels } from '../lib/roomLabels.js'
+import { zoomAt, zoomBy, panBy, isFitted, zoomLevel, viewBoxOf, ZOOM_STEP } from '../lib/zoom.js'
 import Icon from './Icon.jsx'
+import MapControls from './MapControls.jsx'
 
 // ترسیم اتاق در فضای دوبعدی: نقطه‌ها را با کلیک می‌گذاری، گوشه‌ها را می‌کشی و
 // طول/زاویه/ضخامت هر دیوار را عددی هم می‌توانی تنظیم کنی. اتاق می‌تواند بسته (چندضلعی)
@@ -61,6 +63,17 @@ function snapView(view) {
   return { x: cx - w / 2, y: cy - h / 2, w, h }
 }
 
+// نقطه‌ی موس/لمس در مختصات viewBox فعلی نقشه (برای زوم روی نقطه‌ی زیر نشانگر)
+function viewPoint(svg, event) {
+  if (!svg) return null
+  const matrix = svg.getScreenCTM()
+  if (!matrix) return null
+  const point = svg.createSVGPoint()
+  point.x = event.clientX
+  point.y = event.clientY
+  return point.matrixTransform(matrix.inverse())
+}
+
 export default function RoomEditor({ room, onChange }) {
   const geo = useMemo(() => roomGeometry(room), [room])
   const svgRef = useRef(null)
@@ -95,7 +108,34 @@ export default function RoomEditor({ room, onChange }) {
   }, [geo, labels])
   // در طول کشیدن رأس نقشه کاملاً ثابت می‌ماند تا مختصات صفحه با حرکت موس بازی نکند
   const [frozenView, setFrozenView] = useState(null)
-  const view = frozenView || snapView(idealView)
+  const fitView = snapView(idealView)
+  // زوم/پیمایش دستی کاربر؛ null یعنی همان کادر خودکار (جا دادن کامل اتاق)
+  const [userView, setUserView] = useState(null)
+  const [panMode, setPanMode] = useState(false)
+  const baseRef = useRef(fitView)
+  const panRef = useRef(null)
+  const panMovedRef = useRef(false)
+  const view = frozenView || userView || fitView
+
+  // چرخ ماوس روی نقشه = بزرگ‌نمایی/کوچک‌نمایی حول همان نقطه (listener غیر passive تا اسکرول صفحه نشود)
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return undefined
+    const handleWheel = (event) => {
+      const point = viewPoint(svg, event)
+      if (!point) return
+      event.preventDefault()
+      const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP
+      setUserView((current) => zoomAt(current || baseRef.current, baseRef.current, factor, point))
+    }
+    svg.addEventListener('wheel', handleWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', handleWheel)
+  }, [])
+
+  useEffect(() => {
+    baseRef.current = fitView
+  })
+
 
   const toPlan = (event) => {
     const svg = svgRef.current
@@ -161,6 +201,11 @@ export default function RoomEditor({ room, onChange }) {
   }
 
   function handleCanvasClick(event) {
+    // درگ پیمایش، کلیک حساب نمی‌شود (وگرنه ناخواسته نقطه می‌گذارد)
+    if (panMovedRef.current) {
+      panMovedRef.current = false
+      return
+    }
     if (event.target.dataset.vertex) return
     const raw = toPlan(event)
     if (!drawing) return
@@ -180,6 +225,8 @@ export default function RoomEditor({ room, onChange }) {
   }
 
   function startDrag(event, index) {
+    // در حالت پیمایش، درگ روی گوشه‌ها نقشه را جابه‌جا می‌کند نه رأس را
+    if (panMode) return
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
     setFrozenView(view) // نقشه در طول کشیدن جابه‌جا نشود
@@ -212,7 +259,7 @@ export default function RoomEditor({ room, onChange }) {
   }
 
   function startWallDrag(event, wall) {
-    if (drawing || wall.independent) return
+    if (panMode || drawing || wall.independent) return
     event.stopPropagation()
     const start = toPlan(event)
     wallDragRef.current = { wallId: wall.id, lastPointer: start, currentRoom: room }
@@ -239,6 +286,46 @@ export default function RoomEditor({ room, onChange }) {
     setDrawStart(null)
     setDrawPointer(null)
     setMessage('کلیک اول مبدأ و کلیک دوم پایان هر دیوار است؛ سپس جفت کلیک بعدی دیوار بعدی را می‌سازد.')
+  }
+
+  // ---------- زوم و پیمایش نقشه ----------
+  const zoomIn = () => setUserView((current) => zoomBy(current || baseRef.current, baseRef.current, 1))
+  const zoomOut = () => setUserView((current) => zoomBy(current || baseRef.current, baseRef.current, -1))
+  const resetView = () => setUserView(null)
+
+  function panStart(event) {
+    if (!panMode) {
+      // فلگ کهنه‌ی درگ (اگر کلیک قبلی بیرون نقشه رها شده باشد) پاک می‌شود
+      panMovedRef.current = false
+      return
+    }
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    const point = viewPoint(svgRef.current, event)
+    if (!point) return
+    if (event.cancelable) event.preventDefault()
+    if (event.currentTarget.setPointerCapture) event.currentTarget.setPointerCapture(event.pointerId)
+    panRef.current = { point, box: view }
+    panMovedRef.current = false
+  }
+
+  function panMove(event) {
+    const pan = panRef.current
+    if (!pan) return
+    const point = viewPoint(svgRef.current, event)
+    if (!point) return
+    const dx = pan.point.x - point.x
+    const dy = pan.point.y - point.y
+    if (Math.abs(dx) + Math.abs(dy) > 0) panMovedRef.current = true
+    setUserView(panBy(pan.box, baseRef.current, dx, dy))
+  }
+
+  function panEnd(event) {
+    if (!panRef.current) return
+    panRef.current = null
+    const target = event && event.currentTarget
+    if (target && target.hasPointerCapture && target.hasPointerCapture(event.pointerId)) {
+      target.releasePointerCapture(event.pointerId)
+    }
   }
 
   return (
@@ -315,21 +402,40 @@ export default function RoomEditor({ room, onChange }) {
           </div>
         )}
 
-        <svg
-          ref={svgRef}
-        className={`room-svg${drawing ? ' is-drawing' : ''}`}
-        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-        role="img"
-        aria-label="نقشه‌ی اتاق"
-        onClick={handleCanvasClick}
-        onPointerMove={(event) => {
-          handleCanvasMove(event)
-          moveDrag(event)
-          moveWallDrag(event)
-        }}
-        onPointerUp={endDrag}
-        onPointerLeave={endDrag}
-      >
+        <div className={`room-map${panMode ? ' is-panning' : ''}`}>
+          <MapControls
+            label="نقشه‌ی اتاق"
+            onZoomIn={zoomIn}
+            onZoomOut={zoomOut}
+            onTogglePan={() => setPanMode((on) => !on)}
+            onReset={resetView}
+            panning={panMode}
+            level={zoomLevel(view, fitView)}
+            fitted={isFitted(userView, fitView)}
+          />
+          <svg
+            ref={svgRef}
+            className={`room-svg${drawing ? ' is-drawing' : ''}`}
+            viewBox={viewBoxOf(view)}
+            role="img"
+            aria-label="نقشه‌ی اتاق"
+            onClick={handleCanvasClick}
+            onPointerDown={panStart}
+            onPointerMove={(event) => {
+              handleCanvasMove(event)
+              moveDrag(event)
+              moveWallDrag(event)
+              panMove(event)
+            }}
+            onPointerUp={(event) => {
+              panEnd(event)
+              endDrag()
+            }}
+            onPointerLeave={(event) => {
+              panEnd(event)
+              endDrag()
+            }}
+          >
         <defs>
           <pattern id="room-grid-small" width="500" height="500" patternUnits="userSpaceOnUse">
             <path d="M 500 0 L 0 0 0 500" fill="none" stroke="#e2e8f0" strokeWidth="6" />
@@ -483,6 +589,7 @@ export default function RoomEditor({ room, onChange }) {
           />
         ))}
         </svg>
+        </div>
       </div>
 
       <div className="room-wall-list">
@@ -546,6 +653,10 @@ export default function RoomEditor({ room, onChange }) {
         طول هر دیوار نقطه‌ی انتهایش را جابه‌جا می‌کند و زاویه، دیوار را حول وسطش می‌چرخاند؛ دیوارهای همسایه خودشان را با
         نقطه‌های مشترک تطبیق می‌دهند. ضخامت پیش‌فرض {num(DEFAULT_WALL_THICKNESS)} میلی‌متر است و فقط در نقشه و سه‌بعدی
         دیده می‌شود (روی ابعاد قطعات اثر ندارد).
+      </p>
+      <p className="hint">
+        بزرگ‌نمایی و پیمایش: چرخ ماوس روی نقشه یا دکمه‌های گوشه‌ی بالا-راست؛ در حالت پیمایش (آیکون دست) نقشه را با درگ
+        جابه‌جا کنید و با دکمه‌ی بازنشانی به نمای کامل برگردید.
       </p>
     </div>
   )

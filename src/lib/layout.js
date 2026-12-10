@@ -138,6 +138,56 @@ export function stackedCandidate(layout, ref, base, direction) {
   }
 }
 
+// بازه‌های آزاد یک پنل روی دیوار پس از بریدن دیوارهای جلوآمده.
+// هر مستطیل در دستگاه محلی دیوار با u=طول و w=عمق برگردانده می‌شود.
+// این تابع پایه‌ی مشترک صفحه، بدنه‌ی کابینت و قطعات است تا نمایش/برش از یک هندسه پیروی کنند.
+export function wallCutRects(layout, wall, u0, u1, w0, w1, { removeFullDepth = false } = {}) {
+  const loU = Math.min(u0, u1)
+  const hiU = Math.max(u0, u1)
+  const loW = Math.min(w0, w1)
+  const hiW = Math.max(w0, w1)
+  if (!(hiU > loU) || !(hiW > loW)) return []
+  const spans = wallBlockedSpans(layout, wall)
+    .filter((span) => span.from < hiU - 1 && loU < span.to - 1)
+    .map((span) => ({
+      from: Math.max(loU, span.from),
+      to: Math.min(hiU, span.to),
+      depth: Math.max(0, Number(span.occupiedTo) || 0),
+    }))
+    .sort((a, b) => a.from - b.from)
+  if (!spans.length) return [{ u0: loU, u1: hiU, w0: loW, w1: hiW }]
+  // صفحه/پاخور باید از کل بازه‌ی مانع حذف شود؛ باقی‌مانده‌ی پشت دیوار صفحه‌ی قابل‌ساخت نیست.
+  if (removeFullDepth) {
+    const out = []
+    let cursor = loU
+    spans.forEach((span) => {
+      if (span.from > cursor + 1) out.push({ u0: cursor, u1: span.from, w0: loW, w1: hiW })
+      cursor = Math.max(cursor, span.to)
+    })
+    if (hiU > cursor + 1) out.push({ u0: cursor, u1: hiU, w0: loW, w1: hiW })
+    return out
+  }
+  // برای بدنه، فقط حجم اشغال‌شده‌ی دیوار حذف می‌شود و فضای پشت مانع حفظ می‌شود.
+  let rects = [{ u0: loU, u1: hiU, w0: loW, w1: hiW }]
+  spans.forEach((span) => {
+    const next = []
+    rects.forEach((rect) => {
+      if (rect.u1 <= span.from + 1 || span.to <= rect.u0 + 1 || rect.w1 <= loW || loW + span.depth <= rect.w0 + 1) {
+        next.push(rect)
+        return
+      }
+      if (span.from > rect.u0 + 1) next.push({ ...rect, u1: span.from })
+      if (span.to < rect.u1 - 1) next.push({ ...rect, u0: span.to })
+      const mid0 = Math.max(rect.u0, span.from)
+      const mid1 = Math.min(rect.u1, span.to)
+      const cutW = Math.min(rect.w1, loW + span.depth)
+      if (cutW < rect.w1 - 1) next.push({ u0: mid0, u1: mid1, w0: cutW, w1: rect.w1 })
+    })
+    rects = next
+  })
+  return rects.filter((rect) => rect.u1 - rect.u0 > 1 && rect.w1 - rect.w0 > 1)
+}
+
 // ورق پاخور: فضای خالی زیر هر کابینت زمینی را می‌پوشاند.
 // برای هر دیوار، یک قطعه از چپ‌ترین تا راست‌ترین کابینت زمینی با ارتفاع پاخور و عمق KICK_SETBACK.
 // خروجی: [{ wall, left, length, height, depth, thickness, elevation: 0 }]
@@ -147,15 +197,20 @@ export function plinthSheetRuns(layout, plinthSheet) {
   const plinth = layout.plinth || 0
   if (!plinthSheet || plinth <= 0) return []
   const thickness = Math.max(1, plinthSheet.thickness || 18)
-  return countertopRunsBase(layout).map((r) => ({
-    wall: r.wall,
-    left: r.left,
-    length: r.length,
-    elevation: 0,
-    height: plinth,
-    depthFrom: Math.max(0, r.depth - KICK_SETBACK - thickness),
-    thickness,
-  }))
+  return countertopRunsBase(layout).flatMap((r) => {
+    const pieces = wallCutRects(layout, r.wall, r.left, r.left + r.length, r.depth - KICK_SETBACK - thickness, r.depth - KICK_SETBACK, { removeFullDepth: true })
+    return pieces.map((cut, index) => ({
+      wall: r.wall,
+      left: cut.u0,
+      length: cut.u1 - cut.u0,
+      elevation: 0,
+      height: plinth,
+      depthFrom: cut.w0,
+      thickness,
+      piece: index + 1,
+      pieces: pieces.length,
+    }))
+  })
 }
 
 // بازه‌ی کابینت‌های زمینی روی هر دیوار (بدون صفحه‌ی کابینتی).
@@ -313,15 +368,19 @@ export function countertopRuns(layout, countertop) {
     }
     // اگر باکسی بلندتر از کابینت‌ها باشد صفحه روی بلندترین می‌نشیند تا توی باکس فرو نرود
     const topOfBases = (layout.plinth || 0) + Math.max(...bases.map((p) => p.elevation + p.height))
-    return {
+    const elevation = Math.max(topOfBases, ...(coveredTop.length ? coveredTop : [topOfBases]))
+    const pieces = wallCutRects(layout, wall, left, right, 0, countertop.depth, { removeFullDepth: true })
+    return pieces.map((piece, index) => ({
       wall,
-      left,
-      length: right - left,
-      elevation: Math.max(topOfBases, ...(coveredTop.length ? coveredTop : [topOfBases])),
+      left: piece.u0,
+      length: piece.u1 - piece.u0,
+      elevation,
       depth: countertop.depth,
       thickness: countertop.thickness,
-    }
-  }).filter(Boolean)
+      piece: index + 1,
+      pieces: pieces.length,
+    }))
+  }).filter(Boolean).flat()
 }
 
 export function getModuleDefaults(moduleId) {
@@ -476,7 +535,7 @@ export function adjacentSpans(layout, wall) {
   const wallLength = frame.length
   const spans = []
   layout.placements.forEach((p) => {
-    if (p.wall === wall || !(Number(p.depth) > 0)) return
+    if (p.wall === wall || p.blindCorner || !(Number(p.depth) > 0)) return
     const other = wallFrame(layout, p.wall)
     if (!other) return
     const setback = Math.max(0, Number(p.setback) || 0)
@@ -491,6 +550,9 @@ export function adjacentSpans(layout, wall) {
     const to = Math.min(wallLength, Math.max(...local.map((c) => c.u)))
     const width = to - from
     if (!(width > 1)) return
+    const depthFrom = Math.min(...local.map((c) => c.w))
+    const depthTo = Math.max(...local.map((c) => c.w))
+    if (!(depthTo > WALL_BLOCK_TOLERANCE)) return
     spans.push({
       id: p.id,
       label: `${p.name} (${other.label})`,
@@ -499,6 +561,8 @@ export function adjacentSpans(layout, wall) {
       width,
       base: actualBottom(p, layout),
       height: p.height,
+      depthFrom,
+      depthTo,
     })
   })
   return spans
@@ -567,7 +631,7 @@ export function wallBlockedSpans(layout, wall) {
     }, [])
 }
 
-// بازه‌ی اشغال‌شده‌ای که این ماژول با عرض و عمقش در آن می‌افتد (یا null)
+// بازه‌ی اشغال‌شده‌ای که این ماژول با عمق مانع دیوار در آن می‌افتد (یا null)
 export function blockedSpanFor(layout, placement, spans = null) {
   const list = spans || wallBlockedSpans(layout, placement.wall)
   if (!list.length) return null
@@ -586,6 +650,29 @@ export function blockedSpanFor(layout, placement, spans = null) {
         span.from < to - 1 && from < span.to - 1 && span.clearance < reach - 1 && setback < span.occupiedTo - 1,
     ) || null
   )
+}
+
+// بخش زرد: ماژول‌های اطراف که از عمق خود وارد محدوده‌ی این دیوار می‌شوند.
+// فقط بخشی از بازه که در ارتفاع ماژول مجاور است نمایش داده و مسدود می‌شود.
+export function adjacentClashFor(layout, placement, spans = null) {
+  if (placement.blindCorner) return null
+  const list = spans || adjacentSpans(layout, placement.wall)
+  if (!list.length) return null
+  const frame = wallFrame(layout, placement.wall)
+  if (!frame) return null
+  const left = leftEdge(placement, frame.length)
+  const blind = blindInfo(placement)
+  const from = left + blind.open[0]
+  const to = left + blind.open[1]
+  const bottom = actualBottom(placement, layout)
+  const top = bottom + Number(placement.height || 0)
+  const reach = Math.max(0, Number(placement.setback) || 0) + Math.max(0, Number(placement.depth) || 0)
+  return list.find((span) => {
+    const overlap = span.x < to - 1 && from < span.x + span.width - 1
+    const vertical = span.base < top && bottom < span.base + span.height
+    const depth = span.depthFrom < reach - 1 && reach > span.depthFrom + 1
+    return overlap && vertical && depth
+  }) || null
 }
 
 // جای پای دوبعدی یک ماژول روی نقشه (چهار گوشه در میلی‌متر) — با هر زاویه‌ی دیوار کار می‌کند
@@ -721,6 +808,7 @@ export function validatePlacement(placement, layout, ignoreId = null, options = 
   if (blocked) {
     return `این محدوده توسط «${blocked.label}» اشغال شده است؛ فاصله یا عرض ماژول را تغییر دهید.`
   }
+  // محدوده‌ی زرد هشدار عمقی است؛ برخورد واقعی دو جای پا در crossWallClashes بررسی می‌شود.
   return null
 }
 

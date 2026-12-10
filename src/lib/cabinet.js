@@ -401,17 +401,21 @@ export function cabinetPieces(p, t, gaps = DEFAULT_GAPS) {
 
 // قطعات داخلی برای لیست برش: قفسه‌ها، تقسیم‌ها، درب‌ها و جعبه‌ی کشوها
 // قطعات مشابه یکی می‌شوند و تعدادشان جمع می‌شود.
-export function cabinetPartRows(p, t, gaps = DEFAULT_GAPS) {
+export function cabinetPartRows(p, t, gaps = DEFAULT_GAPS, cutRows = null) {
   // همه‌ی ردیف‌ها از همان قطعاتی ساخته می‌شوند که در سه‌بعدی دیده می‌شوند؛ پس جعبه‌ی کشو
   // (کف، بغل سمت راست، بغل سمت چپ و پشت) هم دقیقاً همان‌جا هست که در نقشه‌ی انفجاری می‌بینید.
   const { pieces } = cabinetPieces(p, t, gaps)
-  const rows = pieces.map((pc) => ({
-    partName: pieceLabel(pc.kind),
-    length: pc.len,
-    width: pc.wid,
-    quantity: 1,
-    material: pc.material,
-  }))
+  const rows = pieces.flatMap((pc) => {
+    const cuts = cutRows ? cutRows(pc) : null
+    const ranges = cuts && cuts.length ? cuts : [{ u0: pc.u[0], u1: pc.u[1], w0: pc.w[0], w1: pc.w[1] }]
+    return ranges.map((cut) => ({
+      partName: pieceLabel(pc.kind),
+      length: Math.max(1, cut.u1 - cut.u0),
+      width: Math.max(1, cut.w1 - cut.w0),
+      quantity: 1,
+      material: pc.material,
+    }))
+  })
   return mergeRows(rows)
 }
 

@@ -16,7 +16,7 @@ import {
   DEFAULT_TIES,
   DEFAULT_PROFILE,
 } from '../src/lib/storage.js'
-import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans } from '../src/lib/layout.js'
+import { createDefaultLayout, validatePlacement, countertopRuns, plinthSheetRuns, withSyncedWalls, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall } from '../src/lib/room.js'
 import { jalaliOf, isoOfJalali, jalaliMonthGrid } from '../src/lib/jalali.js'
 import { generateParts, sumAreaByMaterial } from '../src/lib/parts.js'
@@ -642,6 +642,55 @@ test('اتاق قدیمی با نقطه‌ی چسبیده به انتهای فه
   corners.forEach((c) => assert.ok(pointInPolygon(geo.points, c), 'ماژول باید داخل اتاق بماند نه پشت دیوار'))
 })
 
+test('صفحه و پاخور از مانع دیوار جلوآمده عبور نمی‌کنند و به چند قطعه تقسیم می‌شوند', () => {
+  const layout = withSyncedWalls({
+    ...createDefaultLayout({ roomHeight: 2700, plinth: 100 }),
+    room: {
+      points: [
+        { id: 'a', x: 0, y: 3000 }, { id: 'b', x: 3000, y: 3000 }, { id: 'c', x: 3000, y: 0 }, { id: 'd', x: 0, y: 0 },
+        { id: 'e', x: 0, y: 1000 }, { id: 'f', x: 200, y: 1000 }, { id: 'g', x: 200, y: 2000 }, { id: 'h', x: 0, y: 2000 },
+      ],
+      walls: [
+        { id: 'front', from: 0, to: 1, thickness: 100 }, { id: 'back', from: 2, to: 3, thickness: 100 },
+        { id: 'right', from: 2, to: 1, thickness: 100 }, { id: 'left', from: 0, to: 3, thickness: 100 },
+        { id: 'obstacle-a', from: 4, to: 5, thickness: 100 }, { id: 'obstacle-b', from: 5, to: 6, thickness: 100 }, { id: 'obstacle-c', from: 6, to: 7, thickness: 100 },
+      ],
+      closed: false,
+      flip: false,
+    },
+    placements: [{ id: 'base-a', moduleId: 'base-cabinet', name: 'زمینی آزمایشی', wall: 'left', offset: 0, elevation: 0, width: 3000, height: 720, depth: 600 }],
+  })
+  const cuts = wallCutRects(layout, 'left', 0, 3000, 0, 600, { removeFullDepth: true })
+  assert.deepEqual(cuts.map((r) => [Math.round(r.u0), Math.round(r.u1)]), [[0, 900], [2100, 3000]])
+  assert.deepEqual(countertopRuns(layout, DEFAULT_COUNTERTOP).map((r) => Math.round(r.length)), [900, 900])
+  assert.equal(plinthSheetRuns(layout, DEFAULT_PLINTH_SHEET).length, 2)
+})
+
+test('کابینت هوایی روی مانع، پنل کاملِ عبورکننده تولید نمی‌کند', () => {
+  const layout = withSyncedWalls({
+    ...createDefaultLayout({ roomHeight: 2700, plinth: 100 }),
+    room: {
+      points: [
+        { id: 'a', x: 0, y: 3000 }, { id: 'b', x: 3000, y: 3000 }, { id: 'c', x: 3000, y: 0 }, { id: 'd', x: 0, y: 0 },
+        { id: 'e', x: 0, y: 1000 }, { id: 'f', x: 200, y: 1000 }, { id: 'g', x: 200, y: 2000 }, { id: 'h', x: 0, y: 2000 },
+      ],
+      walls: [
+        { id: 'front', from: 0, to: 1, thickness: 100 }, { id: 'back', from: 2, to: 3, thickness: 100 },
+        { id: 'right', from: 2, to: 1, thickness: 100 }, { id: 'left', from: 0, to: 3, thickness: 100 },
+        { id: 'obstacle-a', from: 4, to: 5, thickness: 100 }, { id: 'obstacle-b', from: 5, to: 6, thickness: 100 }, { id: 'obstacle-c', from: 6, to: 7, thickness: 100 },
+      ],
+      closed: false,
+      flip: false,
+    },
+    placements: [{ id: 'wall-a', moduleId: 'wall-cabinet', name: 'هوایی آزمایشی', wall: 'left', offset: 0, elevation: 1500, width: 3000, height: 700, depth: 600, hasFront: true, hasBack: true }],
+  })
+  const parts = partsOf(layout).filter((p) => p.sourceId === 'wall-a')
+  const floors = parts.filter((p) => p.partName === 'کف')
+  assert.ok(floors.length > 1, 'کف کابینت هوایی باید در محل مانع به چند قطعه تقسیم شود')
+  assert.ok(floors.every((p) => p.length < 3000), 'هیچ قطعه‌ی کامل نباید از مانع عبور کند')
+})
+
+
 test('برچسب طول و زاویه‌ی دیوارها روی نقشه‌ی اتاق روی هم نمی‌افتد', () => {
   const polygon = (pts, closed = true) => ({
     points: pts.map((p, i) => ({ id: `p${i}`, x: p[0], y: p[1] })),
@@ -764,6 +813,22 @@ test('ترسیم آزاد با شناسه‌ی نقطه، رأس موجود را
   assert.equal(second.from, wall.to)
   assert.equal(second.to, 2)
   assert.equal(joined.points.length, next.points.length)
+})
+
+test('یونیت دیوار مجاور محدوده‌ی زرد می‌سازد و تداخل عمقی را رد می‌کند', () => {
+  const base = createDefaultLayout()
+  const side = { id: 'side', name: 'یونیت کناری', moduleId: 'base-cabinet', wall: 'right', offset: 0, elevation: 0, width: 600, height: 720, depth: 560 }
+  const layout = { ...base, placements: [side] }
+  const spans = adjacentSpans(layout, 'front')
+  assert.equal(spans.length, 1)
+  assert.ok(spans[0].width > 0 && spans[0].height === 720 && spans[0].depthTo > 5)
+
+  const clash = { id: 'front-clash', name: 'یونیت روبه‌رو', moduleId: 'base-cabinet', wall: 'front', offset: 2400, elevation: 0, width: 600, height: 720, depth: 560 }
+  // زرد هشدار عمقی است؛ قفل قطعی فقط برای هاشور قرمزِ جسم دیوار است.
+  assert.equal(validatePlacement(clash, layout, null, { adjacentSpans: spans }), null)
+
+  const separate = { ...clash, id: 'front-high', elevation: 900 }
+  assert.equal(validatePlacement(separate, layout, null, { adjacentSpans: spans }), null)
 })
 
 test('لبه‌ی بیرونی ضخامت دیوارها در گوشه با تقاطع واقعی به هم می‌رسد', () => {

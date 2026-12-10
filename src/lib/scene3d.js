@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, plinthLift, countertopRuns, plinthSheetRuns, crownSheetRuns, boxInsertShape, boxPanels, offsetForLeft, blindInfo } from './layout.js'
+import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, plinthLift, countertopRuns, plinthSheetRuns, crownSheetRuns, wallCutRects, boxInsertShape, boxPanels, offsetForLeft, blindInfo } from './layout.js'
 import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf } from './cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece, bowOfPlacement, CORNER_FLAP } from './curve.js'
 import { MARKER_STYLE } from './hardware.js'
@@ -285,12 +285,17 @@ function localBox(p, wallLength, space, [u0, u1], [v0, v1], [w0, w1]) {
 // ساخته می‌شود؛ همان قطعاتی که لیست برش از آن‌ها درست می‌شود. تاج/پاخور/صفحه جدا رسم می‌شوند.
 const CURVE_SLICES = 24
 
-function writeBox(group, p, wallLength, space) {
+function writeBox(group, p, wallLength, space, layout) {
   // ارتفاع نصب + پاخور: کابینت زمینی روی ورق پاخور می‌نشیند (همان plinthLift دوبعدی/صفحه‌ی کابینتی)
   const lift = (Number(p.elevation) || 0) + plinthLift(p.moduleId, space && space.plinth)
   return (u0, u1, v0, v1, w0, w1, color, opts = {}) => {
-    const { size, center } = localBox(p, wallLength, space, [u0, u1], [v0 + lift, v1 + lift], [w0, w1])
-    return addBox(group, size, center, color, { placementId: p.id, label: p.name, ...opts })
+    const left = leftEdge(p, wallLength)
+    const cuts = layout ? wallCutRects(layout, p.wall, left + u0, left + u1, w0, w1) : []
+    const rects = cuts.length ? cuts : [{ u0: left + u0, u1: left + u1, w0, w1 }]
+    return rects.map((cut) => {
+      const { size, center } = localBox(p, wallLength, space, [cut.u0 - left, cut.u1 - left], [v0 + lift, v1 + lift], [cut.w0, cut.w1])
+      return addBox(group, size, center, color, { placementId: p.id, label: p.name, ...opts })
+    })
   }
 }
 
@@ -314,9 +319,9 @@ function hasFrontFacade(moduleId) {
 
 // ماژول بدنه‌دار بدون طبقه‌بندی چندطبقه (جزیره، تی‌وی وال، کمد دیواری، کمد ایستاده، باکس‌ها):
 // بغل، کف، سقف و پشت ورقی؛ کمدها یک نمای سراسری هم دارند ولی باکس‌ها نه (لوازم داخلشان دیده می‌شود).
-function addBodyOnly(group, p, wallLength, space, colors, t) {
+function addBodyOnly(group, p, wallLength, space, colors, t, layout) {
   const { width: W, height: H, depth: D } = p
-  const box = writeBox(group, p, wallLength, space)
+  const box = writeBox(group, p, wallLength, space, layout)
   const part = (label, extra = {}) => ({ name: `${p.name} · ${label}`, ...extra })
   const topOn = hasTopPanel(p.moduleId)
   box(0, t, 0, H, 0, D, colors.body, part('بغل چپ'))
@@ -328,9 +333,9 @@ function addBodyOnly(group, p, wallLength, space, colors, t) {
 }
 
 // بدنه‌ی صاف: بغل، کف، سقف، پشت، درب/کشو و قطعات داخلی
-function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null) {
+function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null) {
   const { width: W, height: H, depth: D } = p
-  const box = writeBox(group, p, wallLength, space)
+  const box = writeBox(group, p, wallLength, space, layout)
   const blind = blindInfo(p)
   const floors = floorsOf(p)
   const use = panels || { sides: true, top: hasTopPanel(p.moduleId), bottom: hasBottomPanel(p.moduleId) }
@@ -385,8 +390,8 @@ function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_
 }
 
 // بدنه‌ی خمیده: بدنه مثل حالت صاف است و فقط نما روی قوس ساخته می‌شود
-function addCurvedCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS) {
-  addPlainCarcass(group, p, wallLength, space, colors, t, gaps, { enabled: false }, null)
+function addCurvedCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, layout = null) {
+  addPlainCarcass(group, p, wallLength, space, colors, t, gaps, { enabled: false }, null, layout)
 }
 
 // گوشه‌ی گرد: یک ربع استوانه در گوشه‌ی جلو، هم‌رنگ بدنه، به‌همراه تکه‌ی صاف جلوی آن
@@ -433,10 +438,10 @@ function addCornerPieces(group, p, wallLength, space, colors, t) {
 }
 
 // انتخاب مسیر ساخت: خمیده / صاف + قطعات گوشه‌ی گرد
-function addCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null) {
-  if (!isCabinetModule(p.moduleId)) addBodyOnly(group, p, wallLength, space, colors, t)
-  else if (curveInfo(p).on) addCurvedCarcass(group, p, wallLength, space, colors, t, gaps)
-  else addPlainCarcass(group, p, wallLength, space, colors, t, gaps, ties, panels)
+function addCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null) {
+  if (!isCabinetModule(p.moduleId)) addBodyOnly(group, p, wallLength, space, colors, t, layout)
+  else if (curveInfo(p).on) addCurvedCarcass(group, p, wallLength, space, colors, t, gaps, layout)
+  else addPlainCarcass(group, p, wallLength, space, colors, t, gaps, ties, panels, layout)
   if (cornerInfo(p).on) addCornerPieces(group, p, wallLength, space, colors, t)
 }
 
@@ -544,7 +549,7 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
   if (isBuiltModule(p.moduleId)) {
     // باکس ظرفشویی/لباسشویی بین دو کابینت: بغل و سقف از همسایه‌ها و صفحه‌ی کابینتی
     const panels = boxPanels(layout, p)
-    addCarcass(group, p, wallLength, space, moduleColors(p, colors), t, gaps, ties, panels)
+    addCarcass(group, p, wallLength, space, moduleColors(p, colors), t, gaps, ties, panels, layout)
     // لوازم داخل باکس (یخچال/فر/ظرفشویی): با همان ابعاد فضای داخلی باکس رسم می‌شود.
     // Placement جداگانه‌ای ندارد، پس قطعه‌ی ورقی هم تولید نمی‌کند؛ کلیک روی آن همان باکس را انتخاب می‌کند.
     const inside = boxInsertShape(p, wallLength, t, panels)
