@@ -220,6 +220,8 @@ function nestMaterial(material, items, sheet, preferSwap = false) {
       sheetId: it.sheetId || '',
       // قطعه‌ی کمانی: مرز واقعی قطعه برای رسم روی ورق (null یعنی مستطیل ساده)
       arc: it.arc || null,
+      outline: it.outline || null,
+      holes: it.holes || null,
       swap: Boolean(it.swap),
       // چرخش قطعه روی ورق و وجه‌های نوار
       rot: it.swap ? 90 : 0,
@@ -367,6 +369,8 @@ export function nestParts(parts, sheetMap) {
         // وجه‌های نوار قطعه؛ خالی یعنی پیش‌فرض همان نوع ورق (BAND_EDGES)
         edges: p.edges,
         arc: p.arc || null,
+        notches: p.notches || [],
+        outline: p.outline || null,
         // ورق اختصاصی قطعه (خالی = ورق پیش‌فرض همان نوع)؛ برای جور کردن کد قطعه در لیست برش
         sheetId: ownSheet || '',
       })

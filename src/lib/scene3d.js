@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, plinthLift, countertopRuns, plinthSheetRuns, crownSheetRuns, wallCutRects, boxInsertShape, boxPanels, offsetForLeft, blindInfo } from './layout.js'
+import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, plinthLift, plinthSheetRuns, crownSheetRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShape, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation } from './layout.js'
 import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf } from './cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece, bowOfPlacement, CORNER_FLAP } from './curve.js'
 import { MARKER_STYLE } from './hardware.js'
@@ -280,6 +280,21 @@ function localBox(p, wallLength, space, [u0, u1], [v0, v1], [w0, w1]) {
 }
 
 
+function addUBox(group, size, center, color, notch, opts = {}) {
+  const w = Math.max(1, size[0]); const h = Math.max(1, size[1]); const d = Math.max(1, size[2])
+  const a = Math.max(0, Math.min(w, notch.from)); const b = Math.max(a, Math.min(w, notch.to)); const cut = Math.max(0, Math.min(d, notch.depthTo))
+  if (!(b > a) || !(cut > 0) || !(cut < d)) return addBox(group, size, center, color, opts)
+  const shape = new THREE.Shape()
+  shape.moveTo(-w / 2, -d / 2); shape.lineTo(-w / 2 + a, -d / 2); shape.lineTo(-w / 2 + a, -d / 2 + cut); shape.lineTo(-w / 2 + b, -d / 2 + cut); shape.lineTo(-w / 2 + b, -d / 2); shape.lineTo(w / 2, -d / 2); shape.lineTo(w / 2, d / 2); shape.lineTo(-w / 2, d / 2); shape.closePath()
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false }); geometry.rotateX(Math.PI / 2); geometry.translate(0, h / 2, 0)
+  const material = new THREE.MeshStandardMaterial({ color, roughness: opts.roughness ?? 0.78, metalness: opts.metalness ?? 0.04 })
+  const mesh = new THREE.Mesh(geometry, material); mesh.position.set(center[0], center[1] - h / 2, center[2]); mesh.castShadow = opts.castShadow !== false; mesh.receiveShadow = true
+  if (opts.placementId) mesh.userData.placementId = opts.placementId
+  if (opts.label || opts.name) mesh.userData.name = opts.name || opts.label
+  if (opts.pieceKey) mesh.userData.pieceKey = opts.pieceKey
+  group.add(mesh); return mesh
+}
+
 // ---------- بدنه‌ی ماژول ----------
 // هر میز/کابینت از بغل‌ها، کف، سقف، پشت، درب‌ها و قطعات داخلی (قفسه/تقسیم/کشو از cabinet.js)
 // ساخته می‌شود؛ همان قطعاتی که لیست برش از آن‌ها درست می‌شود. تاج/پاخور/صفحه جدا رسم می‌شوند.
@@ -290,10 +305,17 @@ function writeBox(group, p, wallLength, space, layout) {
   const lift = (Number(p.elevation) || 0) + plinthLift(p.moduleId, space && space.plinth)
   return (u0, u1, v0, v1, w0, w1, color, opts = {}) => {
     const left = leftEdge(p, wallLength)
-    const cuts = layout ? wallCutRects(layout, p.wall, left + u0, left + u1, w0, w1) : []
+    const cuts = layout ? wallCutRects(layout, p.wall, left + u0, left + u1, w0, w1, { v0: lift + v0, v1: lift + v1, ignoreColumns: true }) : []
     const rects = cuts.length ? cuts : [{ u0: left + u0, u1: left + u1, w0, w1 }]
     return rects.map((cut) => {
-      const { size, center } = localBox(p, wallLength, space, [cut.u0 - left, cut.u1 - left], [v0 + lift, v1 + lift], [cut.w0, cut.w1])
+      const localU0 = cut.u0 - left
+      const localU1 = cut.u1 - left
+      const { size, center } = localBox(p, wallLength, space, [localU0, localU1], [v0 + lift, v1 + lift], [cut.w0, cut.w1])
+      const columns = layout && opts.uShape ? columnNotches(layout, p.wall, cut.u0, cut.u1, cut.w0, cut.w1, lift + v0, lift + v1) : []
+      if (columns.length) {
+        const n = columns[0]
+        return addUBox(group, size, center, color, { from: n.from - cut.u0, to: n.to - cut.u0, depthTo: n.depthTo - cut.w0 }, { placementId: p.id, label: p.name, pieceKey: opts.pieceKey })
+      }
       return addBox(group, size, center, color, { placementId: p.id, label: p.name, ...opts })
     })
   }
@@ -326,7 +348,7 @@ function addBodyOnly(group, p, wallLength, space, colors, t, layout) {
   const topOn = hasTopPanel(p.moduleId)
   box(0, t, 0, H, 0, D, colors.body, part('بغل چپ'))
   box(W - t, W, 0, H, 0, D, colors.body, part('بغل راست'))
-  if (hasBottomPanel(p.moduleId)) box(t, W - t, 0, t, 0, D, colors.body, part('کف'))
+  if (hasBottomPanel(p.moduleId)) box(t, W - t, 0, t, 0, D, colors.body, part('کف', { uShape: true }))
   if (topOn) box(t, W - t, H - t, H, 0, D, colors.body, part('سقف'))
   box(t, W - t, t, topOn ? H - t : H, 0, t, colors.back, part('پشت', { offset: DEPTH_BACK }))
   if (hasFrontFacade(p.moduleId)) box(0, W, 0, H, D, D + t, colors.facade, part('نما', { offset: DEPTH_FACADE, isDoor: true }))
@@ -349,7 +371,7 @@ function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_
   }
   const bottomOn = use.bottom !== false && !isDrainer(floors[0])
   const topOn = use.top !== false
-  if (bottomOn) box(t, W - t, 0, t, 0, D, colors.body, part('کف'))
+  if (bottomOn) box(t, W - t, 0, t, 0, D, colors.body, part('کف', { uShape: true }))
   if (topOn) box(t, W - t, H - t, H, 0, D, colors.body, part('سقف'))
   // پشت‌بند داخل بغل‌ها و بین کف/سقف
   box(t, W - t, bottomOn ? t : 0, topOn ? H - t : H, 0, t, colors.back, part('پشت', { offset: DEPTH_BACK }))
@@ -463,6 +485,51 @@ function addOnWall(parent, layout, wall, left, length, v, w, color, label = null
   const offset = isFromRight(wall) ? space.length - left - length : left
   const { size, center } = localBox({ wall, width: length, offset, elevation: 0 }, space.length, space, [0, length], v, w)
   addBox(group, size, center, color, { label, offset: DEPTH_SHEET })
+}
+
+// ورق افقی با حفره (صفحه‌ی کابینتی): مستطیل به ابعاد ران، سوراخ‌های سینک/گاز داخلش.
+// شکل در صفحه‌ی (x محلی دیوار، z عمق) ساخته می‌شود و با extrude ضخامت می‌گیرد.
+function addSheetWithHoles(parent, layout, wall, left, length, v, w, holes, color, label = null) {
+  const space = wallSpace(layout, wall)
+  if (!space) return null
+  const group = wallGroup(parent, space)
+  const sw = space.sw || 1
+  const [v0, v1] = v
+  const zA = sw * w[0]
+  const zB = sw * w[1]
+  const z0 = Math.min(zA, zB)
+  const z1 = Math.max(zA, zB)
+  const shape = new THREE.Shape()
+  shape.moveTo(left, z0)
+  shape.lineTo(left + length, z0)
+  shape.lineTo(left + length, z1)
+  shape.lineTo(left, z1)
+  shape.closePath()
+  ;(holes || []).forEach((hole) => {
+    const hu0 = Math.max(left, Math.min(left + length, hole.u0))
+    const hu1 = Math.max(left, Math.min(left + length, hole.u1))
+    const hz0 = Math.min(sw * hole.w0, sw * hole.w1)
+    const hz1 = Math.max(sw * hole.w0, sw * hole.w1)
+    if (!(hu1 - hu0 > 1) || !(hz1 - hz0 > 1)) return
+    const path = new THREE.Path()
+    path.moveTo(hu0, hz0)
+    path.lineTo(hu1, hz0)
+    path.lineTo(hu1, hz1)
+    path.lineTo(hu0, hz1)
+    path.closePath()
+    shape.holes.push(path)
+  })
+  const thickness = Math.max(1, v1 - v0)
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false })
+  geometry.rotateX(Math.PI / 2)
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.05 })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.position.set(0, v1, 0)
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  if (label) mesh.userData.name = label
+  group.add(mesh)
+  return mesh
 }
 
 // نقطه‌ی یراق: کره‌ی کوچک به شعاع r روی مختصات (x روی دیوار، y ارتفاع، w عمق از دیوار)
@@ -579,11 +646,14 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
 // hidden: دیوارهایی که نباید رسم شوند (از hiddenWallsOf)
 // markers: نقاط یراق (از hardwareMarkers)؛ روی دیوارهای پنهان رسم نمی‌شوند
 // colors: رنگ ورق بدنه و نما از انبار (body/facade)؛ خالی باشد از رنگ پیش‌فرض استفاده می‌شود
-export function buildScene(layout, hidden, t, countertop, plinthSheet, crownSheet, markers = [], colors = {}, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES) {
+// opts.onlyCountertop: فقط صفحه‌ی کابینتی (خام، با حفره‌های سینک/گاز و دوربرش ستون) رسم شود؛
+// برای «نمایش خام صفحه» در نمای سه‌بعدی.
+export function buildScene(layout, hidden, t, countertop, plinthSheet, crownSheet, markers = [], colors = {}, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, opts = {}) {
   const room = roomSize(layout)
   const { H, geo } = room
   const group = new THREE.Group()
   const hiddenMap = hidden || {}
+  const onlyCountertop = Boolean(opts && opts.onlyCountertop)
 
   const grid = new THREE.GridHelper(Math.max(room.W, room.D) * 3, 30, 0x94a3b8, 0xcbd5e1)
   grid.position.set(room.minX + room.W / 2, 1, room.minY + room.D / 2)
@@ -592,43 +662,80 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
   group.add(grid)
 
   // دیوارها: نوار ضخامت‌دار بیرون هر ضلع اتاق، با چرخش همان ضلع
-  geo.walls.forEach((wall) => {
-    if (hiddenMap[wall.id]) return
-    const space = wallSpace(layout, wall.id)
-    if (!space) return
-    const thickness = wall.thickness > 0 ? wall.thickness : WALL_THICKNESS
-    const wallGroupNode = wallGroup(group, space)
-    addBox(
-      wallGroupNode,
-      [space.length, H, thickness],
-      [space.length / 2, H / 2, (-space.sw * thickness) / 2],
-      WALL_COLOR,
-      { opacity: 0.3, castShadow: false, depthWrite: false, offset: DEPTH_WALL },
-    )
+  if (!onlyCountertop) {
+    geo.walls.forEach((wall) => {
+      if (hiddenMap[wall.id]) return
+      const space = wallSpace(layout, wall.id)
+      if (!space) return
+      const thickness = wall.thickness > 0 ? wall.thickness : WALL_THICKNESS
+      const wallGroupNode = wallGroup(group, space)
+      addBox(
+        wallGroupNode,
+        [space.length, H, thickness],
+        [space.length / 2, H / 2, (-space.sw * thickness) / 2],
+        WALL_COLOR,
+        { opacity: 0.3, castShadow: false, depthWrite: false, offset: DEPTH_WALL },
+      )
+    })
+  }
+
+  // سطح رویی صفحه‌کابینتی هر ران + برش‌های سینک/گاز؛ یک بار حساب می‌شود تا هم صفحه با حفره
+  // رسم شود و هم سینک/گاز روی همان سطح بنشیند.
+  const topRuns = countertopVisualRuns(layout, countertop, { ignoreColumns: true })
+  const surfaceTops = new Map()
+  topRuns.forEach((run) => {
+    (run.holes || []).forEach((hole) => surfaceTops.set(hole.id, run.elevation + run.thickness))
   })
 
-  layout.placements.forEach((p) => {
-    addPlacement(group, layout, p, t, gaps, ties, colors)
-  })
+  if (!onlyCountertop) {
+    layout.placements.forEach((p) => {
+      // سینک و گاز رومیزی روی سطح صفحه می‌نشینند: بدنه از سطح صفحه به پایین می‌رود
+      // (نه این‌که از ارتفاع ثبت‌شده به بالا شناور بماند).
+      const surfaceTop = surfaceTops.get(p.id)
+      const placed = surfaceTop === undefined ? p : { ...p, elevation: surfaceApplianceElevation(p, surfaceTop) }
+      addPlacement(group, layout, placed, t, gaps, ties, colors)
+    })
 
-  countertopRuns(layout, countertop).forEach((r) => {
-    addOnWall(group, layout, r.wall, r.left, r.length, [r.elevation, r.elevation + r.thickness], [0, r.depth], TOP_COLOR, 'صفحه کابینت')
+    ;((layout.room && layout.room.columns) || []).forEach((column) => {
+      const space = wallSpace(layout, column.wall)
+      if (!space) return
+      const groupNode = wallGroup(group, space)
+      const offset = isFromRight(column.wall) ? space.length - column.offset - column.width : column.offset
+      const { size, center } = localBox({ wall: column.wall, width: column.width, offset, elevation: column.elevation }, space.length, space, [0, column.width], [0, column.height], [0, column.depth])
+      addBox(groupNode, size, center, 0x94a3b8, { label: column.name || 'ستون', offset: DEPTH_WALL })
+    })
+  }
+
+  countertopVisualRuns(layout, countertop, { ignoreColumns: true }).forEach((r) => {
+    // صفحه با حفره‌ی سینک/گاز رسم می‌شود تا لوازم داخلِ صفحه بنشیند، نه روی آن
+    addSheetWithHoles(group, layout, r.wall, r.left, r.length, [r.elevation, r.elevation + r.thickness], [r.depthFrom || 0, (r.depthFrom || 0) + r.depth], r.holes || [], TOP_COLOR, 'صفحه کابینت')
   })
 
   // ورق پاخور: فضای خالی زیر کابینت‌های زمینی با رنگ متفاوت پوشانده می‌شود
-  plinthSheetRuns(layout, plinthSheet).forEach((r) => {
-    addOnWall(group, layout, r.wall, r.left, r.length, [0, r.height], [r.depthFrom, r.depthFrom + r.thickness], PLINTH_COLOR, 'پاخور')
-  })
+  if (!onlyCountertop) {
+    plinthSheetRuns(layout, plinthSheet).forEach((r) => {
+      addOnWall(group, layout, r.wall, r.left, r.length, [0, r.height], [r.depthFrom, r.depthFrom + r.thickness], PLINTH_COLOR, 'پاخور')
+    })
 
-  // تاج: نوار صاف بالای کابینت‌های هوایی، از خط جلوی کم‌عمق‌ترین کابینت گروه شروع می‌شود
-  crownSheetRuns(layout, crownSheet).forEach((r) => {
-    addOnWall(group, layout, r.wall, r.left, r.length, [r.bottom, r.bottom + r.height], [r.depthFrom, r.depthFrom + r.thickness], CROWN_COLOR, 'تاج')
-  })
+    // تاج: نوار صاف بالای کابینت‌های هوایی، از خط جلوی کم‌عمق‌ترین کابینت گروه شروع می‌شود
+    crownSheetRuns(layout, crownSheet).forEach((r) => {
+      addOnWall(group, layout, r.wall, r.left, r.length, [r.bottom, r.bottom + r.height], [r.depthFrom, r.depthFrom + r.thickness], CROWN_COLOR, 'تاج')
+    })
 
-  markers.forEach((m) => {
-    if (hiddenMap[m.wall]) return
-    addMarker(group, layout, m)
-  })
+    // پرکن و پنل برگشتی شکاف کنج: شکاف بین یونیت روی دیوار برگشتی و ردیف کابینت دیوار عمود
+    // با یک پرکن هم‌جنس درب (هم‌سطح خط جلو) و یک پوستِ تمام‌شده روی کناره‌ی همسایه بسته می‌شود.
+    allFillers(layout).forEach((r) => {
+      addOnWall(group, layout, r.wall, r.left, r.length, [r.elevation, r.elevation + r.height], [r.depthFrom, r.depthTo], DOOR_COLOR, 'پرکن')
+      if (r.returnDepth > 1) {
+        addOnWall(group, layout, r.wall, r.returnLeft, r.returnLength, [r.elevation, r.elevation + r.height], [r.returnW0, r.returnW1], DOOR_COLOR, 'پنل برگشتی')
+      }
+    })
+
+    markers.forEach((m) => {
+      if (hiddenMap[m.wall]) return
+      addMarker(group, layout, m)
+    })
+  }
 
   return group
 }

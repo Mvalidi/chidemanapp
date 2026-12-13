@@ -14,6 +14,12 @@ import {
   flipRoomSide,
   DEFAULT_WALL_THICKNESS,
   projectPointToWall,
+  connectedWalls,
+  resizeAttachedWall,
+  addColumn,
+  updateColumn,
+  removeColumn,
+  pointFromWall,
 } from '../lib/room.js'
 import { num } from '../lib/format.js'
 import { LABEL_FONT, readableAngle, layoutWallLabels } from '../lib/roomLabels.js'
@@ -83,7 +89,9 @@ export default function RoomEditor({ room, onChange }) {
   const [dragIndex, setDragIndex] = useState(null)
   const [drawPointer, setDrawPointer] = useState(null)
   const [selectedWall, setSelectedWall] = useState(() => geo.walls[0]?.id || null)
+  const [pendingResize, setPendingResize] = useState(null)
   const [message, setMessage] = useState('')
+  const [selectedColumn, setSelectedColumn] = useState(null)
 
   const labels = useMemo(() => layoutWallLabels(geo), [geo])
 
@@ -93,7 +101,6 @@ export default function RoomEditor({ room, onChange }) {
   const selectedFrame = activeWallId ? geo.walls.find((wall) => wall.id === activeWallId) || null : null
   const selectedStored = selectedFrame ? room.walls.find((wall) => wall.id === selectedFrame.id) : null
   const hostFrame = selectedStored && selectedStored.hostWall ? geo.byId[selectedStored.hostWall] : null
-
   const idealView = useMemo(() => {
     const b = geo.bounds
     // حاشیه باید جای برچسب‌های بیرون‌زده را هم داشته باشد
@@ -258,6 +265,21 @@ export default function RoomEditor({ room, onChange }) {
     setFrozenView(null) // بعد از رها کردن، نقشه دوباره با ابعاد تازه جا می‌گیرد
   }
 
+  function changeWallLength(wallId, next) {
+    const links = connectedWalls(room, wallId)
+    if (links.length >= 2) {
+      setPendingResize({ wallId, length: next, links: links.slice(0, 2) })
+      return
+    }
+    onChange(setWallLength(room, wallId, next))
+  }
+
+  function applyPendingResize(movingWallId) {
+    if (!pendingResize) return
+    onChange(resizeAttachedWall(room, pendingResize.wallId, pendingResize.length, movingWallId))
+    setPendingResize(null)
+  }
+
   function startWallDrag(event, wall) {
     if (panMode || drawing || wall.independent) return
     event.stopPropagation()
@@ -339,6 +361,17 @@ export default function RoomEditor({ room, onChange }) {
       </div>
 
       <div className="actions tabs">
+        <button type="button" className="primary" onClick={() => {
+          const wall = selectedFrame || geo.walls[0]
+          if (wall) {
+            const next = addColumn(room, wall.id, { offset: Math.max(0, (wall.length - 300) / 2), width: 300, depth: 200, elevation: 0, height: 2700 })
+            const column = next.columns[next.columns.length - 1]
+            setSelectedColumn(column.id)
+            onChange(next)
+          }
+        }}>
+          ستون جدید
+        </button>
         <button type="button" className={drawing ? 'primary' : ''} onClick={startDrawing}>
           <Icon name="plan" size={15} />
           ترسیم آزاد دیوار
@@ -351,8 +384,21 @@ export default function RoomEditor({ room, onChange }) {
         </button>
       </div>
       {message && <p className="hint">{message}</p>}
-
-      <div className={`room-canvas${selectedFrame ? ' has-panel' : ''}`}>
+      {pendingResize && (
+        <div className="room-resize-choice" role="dialog" aria-label="انتخاب دیوار متصل برای تغییر طول">
+          <strong>برای تغییر طول «{geo.byId[pendingResize.wallId]?.label || 'دیوار'}» کدام دیوار جابه‌جا شود؟</strong>
+          <div className="actions">
+            {pendingResize.links.map((link) => (
+              <button key={link.wallId} type="button" className="primary" onClick={() => applyPendingResize(link.wallId)}>
+                جابه‌جایی «{link.label}»
+              </button>
+            ))}
+            <button type="button" onClick={() => setPendingResize(null)}>انصراف</button>
+          </div>
+        </div>
+      )}
+      <div className={`room-canvas${selectedFrame || selectedColumn ? ' has-panel' : ''}`}>
+        <div className="room-settings-column">
         {selectedFrame && (
           <div className="room-wall-panel" onClick={(event) => event.stopPropagation()}>
             <div className="room-wall-panel-head">
@@ -390,7 +436,7 @@ export default function RoomEditor({ room, onChange }) {
                     min="300"
                     step="10"
                     value={selectedFrame.length}
-                    onChange={(next) => onChange(setWallLength(room, selectedFrame.id, next))}
+                    onChange={(next) => changeWallLength(selectedFrame.id, next)}
                   />
                 </label>
                 <button type="button" onClick={() => onChange(addIndependentWall(room, selectedFrame.id, { length: selectedFrame.length }))}>
@@ -401,6 +447,25 @@ export default function RoomEditor({ room, onChange }) {
             )}
           </div>
         )}
+        {selectedColumn && (room.columns || []).some((column) => column.id === selectedColumn) && (() => {
+          const column = room.columns.find((item) => item.id === selectedColumn)
+          const frame = geo.byId[column.wall]
+          return (
+            <div className="room-column-panel" onClick={(event) => event.stopPropagation()}>
+              <strong>تنظیمات ستون</strong>
+              <label>دیوار<select value={column.wall} onChange={(event) => onChange(updateColumn(room, column.id, { wall: event.target.value }))}>{geo.walls.map((wall) => <option key={wall.id} value={wall.id}>{wall.label}</option>)}</select></label>
+              <label>موقعیت از ابتدای دیوار (mm)<NumberField min="0" value={column.offset} onChange={(value) => onChange(updateColumn(room, column.id, { offset: value }))} /></label>
+              <label>عرض (mm)<NumberField min="1" value={column.width} onChange={(value) => onChange(updateColumn(room, column.id, { width: value }))} /></label>
+              <label>عمق (mm)<NumberField min="1" value={column.depth} onChange={(value) => onChange(updateColumn(room, column.id, { depth: value }))} /></label>
+              <label>ارتفاع شروع از کف (mm)<NumberField min="0" value={column.elevation} onChange={(value) => onChange(updateColumn(room, column.id, { elevation: value }))} /></label>
+              <label>ارتفاع ستون (mm)<NumberField min="1" value={column.height} onChange={(value) => onChange(updateColumn(room, column.id, { height: value }))} /></label>
+              <button type="button" onClick={() => { onChange(removeColumn(room, column.id)); setSelectedColumn(null) }}>حذف ستون</button>
+              <p className="hint">ستون در نمای دوبعدی مانع چیدمان نیست؛ فقط قطعاتی را که از نظر عرض، عمق و ارتفاع با آن تداخل دارند برش می‌دهد.</p>
+              {!frame && <p className="hint">دیوار ستون پیدا نشد.</p>}
+            </div>
+          )
+        })()}
+        </div>
 
         <div className={`room-map${panMode ? ' is-panning' : ''}`}>
           <MapControls
@@ -450,6 +515,43 @@ export default function RoomEditor({ room, onChange }) {
         {geo.closed && geo.points.length >= 3 && (
           <polygon points={geo.points.map((p) => `${p.x},${p.y}`).join(' ')} fill="#eef6ff" stroke="none" />
         )}
+
+        {(room.columns || []).map((column) => {
+          const frame = geo.byId[column.wall]
+          if (!frame) return null
+          const points = [pointFromWall(frame, column.offset, 0), pointFromWall(frame, column.offset + column.width, 0), pointFromWall(frame, column.offset + column.width, column.depth), pointFromWall(frame, column.offset, column.depth)]
+          const center = points.reduce((sum, point) => ({ x: sum.x + point.x / points.length, y: sum.y + point.y / points.length }), { x: 0, y: 0 })
+          return (
+            <g key={column.id}>
+              <polygon
+                points={points.map((point) => `${point.x},${point.y}`).join(' ')}
+                fill="#dbeafe"
+                fillOpacity="0.18"
+                stroke={selectedColumn === column.id ? '#1d4ed8' : '#2563eb'}
+                strokeWidth="18"
+                strokeDasharray="48 28"
+                style={{ cursor: 'pointer' }}
+                onClick={(event) => { event.stopPropagation(); setSelectedColumn(column.id) }}
+              />
+              <text
+                x={center.x}
+                y={center.y}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fontSize="72"
+                fontWeight="700"
+                fill="#1d4ed8"
+                stroke="#eff6ff"
+                strokeWidth="10"
+                paintOrder="stroke"
+                pointerEvents="none"
+                fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
+              >
+                ستون
+              </text>
+            </g>
+          )
+        })}
 
         {geo.walls.map((wall) => {
           const mid = { x: (wall.from.x + wall.to.x) / 2, y: (wall.from.y + wall.to.y) / 2 }
@@ -610,7 +712,7 @@ export default function RoomEditor({ room, onChange }) {
                   min="300"
                   step="10"
                   value={wall.independent ? wall.segmentLength : wall.length}
-                  onChange={(next) => onChange(setWallLength(room, wall.id, next))}
+                  onChange={(next) => changeWallLength(wall.id, next)}
                 />
               </label>
               {wall.independent && (

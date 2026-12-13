@@ -80,7 +80,7 @@ function rebuild(engine, hidden) {
     facade: engine.facadeColor,
     back: engine.backColor,
     sheetColors: engine.sheetColors,
-  }, engine.gaps, engine.ties)
+  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly) })
   content.name = 'content'
   fadeDoors(content, engine.doorsFaded)
   highlightPlacement(content, engine.picked)
@@ -268,6 +268,7 @@ function UnitParts({ layout, placement, parts, onPartUpdate, onPartRemove }) {
                         {p.arc.side === 'left' ? 'چپ' : 'راست'}
                       </span>
                     )}
+                    {p.notches?.length > 0 && <span className="hint arc-tag">دوربرش ستون: {p.notches.map((n) => `${num(n.to - n.from)}×${num(n.depthTo - n.depthFrom)} mm`).join('، ')}</span>}
                   </td>
                   <td>
                     <NumberCell
@@ -373,6 +374,8 @@ export default function View3D({
   // نمایش ابعاد روی مدل (طول دیوارها + ابعاد یونیت انتخاب‌شده)
   const [showDims, setShowDims] = useState(true)
   const [fixedWalls, setFixedWalls] = useState(false)
+  // «نمایش خام صفحه»: فقط صفحه‌ی کابینتی با حفره‌های سینک/گاز و دوربرش ستون دیده می‌شود
+  const [sheetOnly, setSheetOnly] = useState(false)
   const dimRefs = useRef({})
   const leaderRefs = useRef({})
 
@@ -405,12 +408,13 @@ export default function View3D({
     engine.sheetColors = sheetColors
     engine.gaps = gaps
     engine.ties = ties
+    engine.sheetOnly = sheetOnly
     engine.camera.position.set(...cam.position)
     engine.controls.target.set(...cam.target)
     engine.controls.update()
     const hidden = fixedWalls ? {} : hiddenWallsOf(cam.position, room)
     rebuild(engine, hidden)
-  }, [layout, view, fixedWalls, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties])
+  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties])
 
   // تغییر کارکرد کلیک چپ
   useEffect(() => {
@@ -644,6 +648,20 @@ export default function View3D({
         </button>
         <button type="button" className={fixedWalls ? 'primary' : ''} onClick={() => setFixedWalls((v) => !v)}>
           {fixedWalls ? 'دیوارها ثابت هستند' : 'دیوارها خودکار پنهان شوند'}
+        </button>
+        <button
+          type="button"
+          className={sheetOnly ? 'primary' : ''}
+          onClick={() => {
+            setSheetOnly((v) => {
+              const next = !v
+              // با روشن‌شدن، نمای «بالا» انتخاب می‌شود تا سطح صفحه و برش‌ها از روبرو دیده شوند
+              if (next) setView('top')
+              return next
+            })
+          }}
+        >
+          {sheetOnly ? 'نمایش کامل مدل' : 'فقط صفحه‌کابینتی (نمایش خام)'}
         </button>
         <button type="button" onClick={saveShot}>
           <Icon name="camera" size={15} />

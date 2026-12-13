@@ -23,6 +23,7 @@ export const DEFAULT_COUNTERTOP = {
   thickness: 38, // mm
   depth: 600, // mm، عمق صفحه از دیوار به داخل اتاق
   pricePerMeter: 0, // تومان بر متر طول
+  cornerCutMode: 'split', // split: قطعات مستطیلی جدا، trim: حذف حجم داخل دیوار
 }
 
 // ورق پاخور: پوشش فضای خالی زیر کابینت زمینی. مساحت آن از طول کابینت و ارتفاع پاخور محاسبه می‌شود.
@@ -144,7 +145,11 @@ export function normalizeData(parsed) {
     reminders: Array.isArray(src.reminders) ? src.reminders : defaults.reminders,
     inventory: Array.isArray(src.inventory) ? src.inventory : defaults.inventory,
     cutRules: { ...defaults.cutRules, ...(src.cutRules || {}) },
-    countertop: { ...defaults.countertop, ...(src.countertop || {}) },
+    countertop: {
+      ...defaults.countertop,
+      ...(src.countertop || {}),
+      cornerCutMode: src.countertop && src.countertop.cornerCutMode === 'trim' ? 'trim' : 'split',
+    },
     plinthSheet: { ...defaults.plinthSheet, ...(src.plinthSheet || {}) },
     crownSheet: { ...defaults.crownSheet, ...(src.crownSheet || {}) },
     cnc: { ...defaults.cnc, ...(src.cnc || {}) },

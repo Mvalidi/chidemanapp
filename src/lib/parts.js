@@ -1,4 +1,4 @@
-import { wallLabel, isBuiltModule, hasBottomPanel, boxPanels, countertopRuns, plinthSheetRuns, crownBands, wallCutRects, leftEdge } from './layout.js'
+import { wallLabel, isBuiltModule, hasBottomPanel, boxPanels, countertopRuns, plinthSheetRuns, crownBands, wallCutRects, columnNotches, leftEdge, allFillers, actualBottom } from './layout.js'
 import { createId } from './storage.js'
 import { isCabinetModule, isBaseCabinet, isDrainer, cabinetPartRows, cabinetPieces } from './cabinet.js'
 import { frontLength, cornerPiece, curveInfo } from './curve.js'
@@ -6,6 +6,26 @@ import { DEFAULT_GAPS, DEFAULT_TIES } from './storage.js'
 
 // ضخامت پیش‌فرض ورق بدنه (mm) وقتی ورق بدنه انتخاب نشده باشد
 export const DEFAULT_BODY_THICKNESS = 18
+
+function uOutline(length, width, notches = []) {
+  const notch = notches[0]
+  if (!notch) return null
+  const a = Math.max(0, Math.min(length, notch.from))
+  const b = Math.max(a, Math.min(length, notch.to))
+  const d = Math.max(0, Math.min(width, notch.depthTo))
+  if (!(b > a) || !(d > 0) || !(d < width)) return null
+  return [[0, 0], [a, 0], [a, d], [b, d], [b, 0], [length, 0], [length, width], [0, width]]
+}
+
+function localNotches(layout, wall, base, u0, u1, w0, w1, v0, v1) {
+  return columnNotches(layout, wall, base + u0, base + u1, w0, w1, v0, v1).map((notch) => ({
+    ...notch,
+    from: notch.from - (base + u0),
+    to: notch.to - (base + u0),
+    depthFrom: notch.depthFrom - w0,
+    depthTo: notch.depthTo - w0,
+  }))
+}
 
 // نام انواع ورق؛ در لیست قطعات، لیست برش و پیش‌فاکتور یکسان است
 export const MATERIAL_LABELS = {
@@ -54,21 +74,32 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
 
     // هر پنل اصلی با هندسه‌ی دیوارهای جلوآمده به قطعات قابل‌ساخت تقسیم می‌شود.
     const baseLeft = leftEdge(pm, layout.walls[pm.wall])
+    const notchInfo = (u0, u1, w0, w1, v0 = actualBottom(pm, layout), v1 = v0 + height) => {
+      const notches = localNotches(layout, pm.wall, baseLeft, u0, u1, w0, w1, v0, v1)
+      return notches.length ? { notches } : {}
+    }
     const panelRows = (partName, u0, u1, w0, w1, material = 'body', extra = {}) => {
-      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, w0, w1)
+      const bottom = actualBottom(pm, layout)
+      const panelBottom = partName === 'سقف' ? bottom + height - t : bottom
+      const panelTop = partName === 'کف' || partName === 'سقف' ? panelBottom + t : bottom + height
+      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, w0, w1, { v0: panelBottom, v1: panelTop, ignoreColumns: true })
       const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0, w1 }]
-      ranges.forEach((cut) => row(partName, cut.u1 - cut.u0, cut.w1 - cut.w0, 1, material, false, extra))
+      ranges.forEach((cut) => {
+        const info = notchInfo(u0, u1, w0, w1, panelBottom, panelTop)
+        const outline = ['کف', 'سقف'].includes(partName) ? uOutline(cut.u1 - cut.u0, cut.w1 - cut.w0, info.notches) : null
+        row(partName, cut.u1 - cut.u0, cut.w1 - cut.w0, 1, material, false, { ...extra, ...info, ...(outline ? { outline } : {}) })
+      })
     }
     // بغل‌ها در صفحه‌ی برش، ارتفاع × عمق هستند؛ برش مانع فقط عمق/بازه‌ی محل را کم می‌کند.
     const depthPanelRows = (partName, u0, u1, depth, material = 'body', extra = {}) => {
-      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, depth)
+      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, depth, { v0: actualBottom(pm, layout), v1: actualBottom(pm, layout) + height, ignoreColumns: true })
       const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0: 0, w1: depth }]
-      ranges.forEach((cut) => row(partName, height, cut.w1 - cut.w0, 1, material, false, extra))
+      ranges.forEach((cut) => row(partName, height, cut.w1 - cut.w0, 1, material, false, { ...extra, ...notchInfo(u0, u1, 0, depth) }))
     }
     const backPanelRows = (partName, u0, u1, panelHeight, panelDepth, material = 'back', extra = {}) => {
-      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, panelDepth)
+      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, panelDepth, { v0: actualBottom(pm, layout), v1: actualBottom(pm, layout) + panelHeight, ignoreColumns: true })
       const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0: 0, w1: panelDepth }]
-      ranges.forEach((cut) => row(partName, cut.u1 - cut.u0, panelHeight, 1, material, false, extra))
+      ranges.forEach((cut) => row(partName, cut.u1 - cut.u0, panelHeight, 1, material, false, { ...extra, ...notchInfo(u0, u1, 0, panelDepth) }))
     }
 
     // دو بغل جدا نوشته می‌شوند (یکی چپ، یکی راست) تا در جدول ریز قطعات هر قطعه ردیف خودش را داشته باشد
@@ -111,7 +142,13 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     }
 
     if (isCabinetModule(pm.moduleId)) {
-      cabinetPartRows(pm, t, gaps, (pc) => wallCutRects(layout, pm.wall, baseLeft + pc.u[0], baseLeft + pc.u[1], pc.w[0], pc.w[1])).forEach((r) => row(r.partName, r.length, r.width, r.quantity, r.material))
+      cabinetPartRows(
+        pm,
+        t,
+        gaps,
+        (pc) => wallCutRects(layout, pm.wall, baseLeft + pc.u[0], baseLeft + pc.u[1], pc.w[0], pc.w[1], { ignoreColumns: true }),
+        (pc) => localNotches(layout, pm.wall, baseLeft, pc.u[0], pc.u[1], pc.w[0], pc.w[1], pc.v[0], pc.v[1]),
+      ).forEach((r) => row(r.partName, r.length, r.width, r.quantity, r.material, false, { notches: r.notches, outline: uOutline(r.length, r.width, r.notches) }))
     } else if (pm.hasFront) {
       row('درب', height, Math.max(1, frontLength(pm, 0, width)), 1, 'facade', true)
     }
@@ -152,8 +189,30 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
   })
 
   // صفحه‌ی کابینتی: یک قطعه برای هر دیواری که کابینت زمینی دارد
-  countertopRuns(layout, countertop).forEach((r) => {
+  countertopRuns(layout, countertop, { ignoreColumns: true }).forEach((r) => {
     const label = wallLabel(layout, r.wall)
+    // برش سینک/گاز در مختصات همان قطعه (x روی طول، y روی عمق) تا روی ورق و در ریزقطعات دیده شود
+    const holes = (r.holes || []).map((h) => ({
+      name: h.name,
+      moduleId: h.moduleId,
+      x0: h.u0 - r.left,
+      x1: h.u1 - r.left,
+      y0: h.w0 - (r.depthFrom || 0),
+      y1: h.w1 - (r.depthFrom || 0),
+    }))
+    // دوربرش ستون هم به مختصات قطعه درمی‌آید تا در «نمای برش صفحه» کنار برش سینک/گاز رسم شود
+    const localNotches = columnNotches(layout, r.wall, r.left, r.left + r.length, r.depthFrom || 0, (r.depthFrom || 0) + r.depth, r.elevation, r.elevation + r.thickness).map((n) => ({
+      ...n,
+      from: n.from - r.left,
+      to: n.to - r.left,
+      depthFrom: n.depthFrom - (r.depthFrom || 0),
+      depthTo: n.depthTo - (r.depthFrom || 0),
+    }))
+    // فهرست یک‌جای برش‌های صفحه برای نمای خام (۲بعدی) در بخش قطعات
+    const cuts = [
+      ...holes.map((h) => ({ kind: 'hole', name: h.name, x0: h.x0, x1: h.x1, y0: h.y0, y1: h.y1 })),
+      ...localNotches.map((n) => ({ kind: 'notch', name: 'ستون', x0: n.from, x1: n.to, y0: n.depthFrom, y1: n.depthTo })),
+    ]
     parts.push({
       id: createId(),
       moduleName: 'کابینت زمینی',
@@ -164,7 +223,40 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
       quantity: 1,
       material: 'top',
       grain: 'none',
+      ...(holes.length ? { holes } : {}),
+      ...(cuts.length ? { cuts } : {}),
+      notches: localNotches,
+      outline: uOutline(r.length, r.depth, localNotches),
     })
+  })
+
+  // پرکن و پنل برگشتی شکاف کنج (هم‌جنس ورق نما، در لیست برش جدا می‌آیند)
+  allFillers(layout).forEach((r) => {
+    const label = wallLabel(layout, r.wall)
+    parts.push({
+      id: createId(),
+      moduleName: 'پرکن کنج',
+      sourceId: null,
+      partName: `پرکن (دیوار ${label}، کنار ${r.neighbourName || 'ماژول مجاور'})`,
+      length: Math.round(r.height),
+      width: Math.round(r.length),
+      quantity: 1,
+      material: 'facade',
+      grain: 'none',
+    })
+    if (r.returnDepth > 1) {
+      parts.push({
+        id: createId(),
+        moduleName: 'پرکن کنج',
+        sourceId: null,
+        partName: `پنل برگشتی (دیوار ${label}، کنار ${r.neighbourName || 'ماژول مجاور'})`,
+        length: Math.round(r.height),
+        width: Math.round(r.returnDepth),
+        quantity: 1,
+        material: 'facade',
+        grain: 'none',
+      })
+    }
   })
 
   return parts
@@ -183,9 +275,19 @@ export function mergeParts(prevParts, nextParts) {
     if (!queue.has(k)) queue.set(k, [])
     queue.get(k).push(p)
   })
+  // ردیف قبلی هم‌ابعاد اولویت دارد؛ اگر نسخه‌ی قبلی قطعه را چندتکه کرده بود، تنظیمات دستی
+  // روی همان قطعه‌ی کامل می‌نشیند و ردیف‌های اضافی حذف می‌شوند.
+  const sameSize = (a, b) =>
+    Math.round(Number(a.length) || 0) === Math.round(Number(b.length) || 0) &&
+    Math.round(Number(a.width) || 0) === Math.round(Number(b.width) || 0)
+  const takeOld = (list, next) => {
+    if (!list || !list.length) return null
+    const index = list.findIndex((old) => sameSize(old, next))
+    if (index >= 0) return list.splice(index, 1)[0]
+    return list.shift()
+  }
   const merged = nextParts.map((p) => {
-    const list = queue.get(keyOf(p))
-    const old = list && list.length ? list.shift() : null
+    const old = takeOld(queue.get(keyOf(p)), p)
     if (!old) return p
     return {
       ...p,

@@ -3,7 +3,7 @@
 // این تابع فقط می‌خواند و هیچ‌چیز را تغییر نمی‌دهد.
 import { wallsOf, wallLabel as labelOfWall, crossWallClashes, roomGeometry, leftEdge, actualBottom, validatePlacement, isBuiltModule, boxPanels, wallBlockedSpans, adjacentSpans } from './layout.js'
 import { boxInsertDef } from './modules.js'
-import { cabinetPieces } from './cabinet.js'
+import { cabinetPieces, isCabinetModule } from './cabinet.js'
 
 const mm = (v) => Math.round(Number(v) || 0)
 
@@ -166,10 +166,11 @@ export function designChecklist(layout, { bodyThickness = 18, countertop = null,
     })
   })
 
-  // فضای باز شدن کشو در اتاق کم‌عمق
+  // فضای باز شدن کشو در اتاق کم‌عمق. کشو فقط در کابینت‌های طبقه‌دار (زمینی/هوایی) معنی دارد؛
+  // کمد ایستاده و کمد دیواری طبقه‌بندی کابینتی ندارند و نباید قطعه‌سازِ کابینت صدا زده شود.
   const roomDepth = Number(roomGeometry(layout.room).bounds.D) || 0
   const hasDrawers = placements.some((p) => {
-    if (!['base-cabinet', 'tall-cabinet'].includes(p.moduleId)) return false
+    if (!isCabinetModule(p.moduleId)) return false
     const pieces = cabinetPieces(p, bodyThickness, gaps)
     return pieces.pieces.some((pc) => pc.kind === 'drawerFront')
   })

@@ -36,6 +36,45 @@ export {
   DEFAULT_WALL_THICKNESS,
 }
 
+// کابینت‌های ۳ در فضای بین دو برگشت: عرض از طول دیوار ۹ و ضخامت دیوارهای ۸ و ۱۰ محاسبه می‌شود.
+// این قاعده فقط روی دو placement نام‌گذاری‌شده‌ی سناریوی برگشت اعمال می‌شود.
+export function fitReturnCabinetSpans(layout) {
+  // کابینت‌های شماره ۳ در یک اتاق بسته، فقط شماره‌ی عادی ماژول هستند؛
+  // منطق کشیده‌شدن بین دو برگشت فقط برای دیوارهای داخلیِ اتاق باز معتبر است.
+  if (!layout || !layout.room || layout.room.closed !== false || !Array.isArray(layout.room.walls)) return layout
+  const targetWallIds = new Set(
+    layout.placements
+      .filter((p) => p.name === 'کابینت زمینی ۳' || p.name === 'کابینت هوایی ۳')
+      .map((p) => p.wall),
+  )
+  if (!targetWallIds.size) return layout
+  const room = normalizeRoom(layout)
+  const frames = roomGeometry(room).walls
+  const placements = layout.placements.map((placement) => {
+    if (!targetWallIds.has(placement.wall)) return placement
+    const index = frames.findIndex((frame) => frame.id === placement.wall)
+    if (index <= 0 || index >= frames.length - 1) return placement
+    const wall = frames[index]
+    const leftWall = frames[index - 1]
+    const rightWall = frames[index + 1]
+    const leftExtension = Math.max(0, Number(leftWall.thickness) || 0)
+    const rightExtension = Math.max(0, Number(rightWall.thickness) || 0)
+    return {
+      ...placement,
+      offset: -leftExtension,
+      width: Math.round(wall.length + leftExtension + rightExtension),
+    }
+  })
+  return { ...layout, placements }
+}
+
+// چیدمانِ هم‌گام با اتاق: طول دیوارها از هندسه‌ی فعلی اتاق بازسازی می‌شود و قاعده‌ی
+// کابینت‌های برگشتی هم اعمال می‌شود. هر تغییر چیدمان/اتاق باید از این عبور کند،
+// وگرنه نقشه‌ی دوبعدی و محاسبه‌های وابسته به طول دیوار با هندسه‌ی تازه هم‌خوان نمی‌شوند.
+export function syncLayout(layout) {
+  return fitReturnCabinetSpans(withSyncedWalls(layout))
+}
+
 // برچسب فارسی هر دیوار (برای پیام‌ها و جدول‌ها) — با اتاق آزاد کار می‌کند
 export function wallLabel(layout, wallId) {
   const frame = wallFrame(layout, wallId)
@@ -141,19 +180,34 @@ export function stackedCandidate(layout, ref, base, direction) {
 // بازه‌های آزاد یک پنل روی دیوار پس از بریدن دیوارهای جلوآمده.
 // هر مستطیل در دستگاه محلی دیوار با u=طول و w=عمق برگردانده می‌شود.
 // این تابع پایه‌ی مشترک صفحه، بدنه‌ی کابینت و قطعات است تا نمایش/برش از یک هندسه پیروی کنند.
-export function wallCutRects(layout, wall, u0, u1, w0, w1, { removeFullDepth = false } = {}) {
+export function wallCutRects(layout, wall, u0, u1, w0, w1, { removeFullDepth = false, v0 = 0, v1 = Infinity, ignoreColumns = false } = {}) {
   const loU = Math.min(u0, u1)
   const hiU = Math.max(u0, u1)
   const loW = Math.min(w0, w1)
   const hiW = Math.max(w0, w1)
-  if (!(hiU > loU) || !(hiW > loW)) return []
+  const loV = Math.min(v0, v1)
+  const hiV = Math.max(v0, v1)
+  if (!(hiU > loU) || !(hiW > loW) || !(hiV > loV)) return []
+  const columnSpans = ignoreColumns ? [] : ((layout.room && layout.room.columns) || [])
+    .filter((column) => column.wall === wall && column.offset < hiU && column.offset + column.width > loU)
+    .filter((column) => column.elevation < hiV && loV < column.elevation + column.height)
+    .map((column) => ({
+      from: Math.max(loU, column.offset),
+      to: Math.min(hiU, column.offset + column.width),
+      depthFrom: 0,
+      depthTo: Math.max(0, Number(column.depth) || 0),
+    }))
   const spans = wallBlockedSpans(layout, wall)
     .filter((span) => span.from < hiU - 1 && loU < span.to - 1)
     .map((span) => ({
       from: Math.max(loU, span.from),
       to: Math.min(hiU, span.to),
-      depth: Math.max(0, Number(span.occupiedTo) || 0),
+      depthFrom: Math.max(0, Number(span.clearance) || 0),
+      depthTo: Math.max(0, Number(span.occupiedTo) || 0),
     }))
+    .concat(columnSpans)
+    // فقط بخشی از مانع که واقعاً در عمق این پنل قرار دارد برش می‌خورد.
+    .filter((span) => span.depthFrom < hiW - 1 && span.depthTo > loW + 1)
     .sort((a, b) => a.from - b.from)
   if (!spans.length) return [{ u0: loU, u1: hiU, w0: loW, w1: hiW }]
   // صفحه/پاخور باید از کل بازه‌ی مانع حذف شود؛ باقی‌مانده‌ی پشت دیوار صفحه‌ی قابل‌ساخت نیست.
@@ -172,7 +226,7 @@ export function wallCutRects(layout, wall, u0, u1, w0, w1, { removeFullDepth = f
   spans.forEach((span) => {
     const next = []
     rects.forEach((rect) => {
-      if (rect.u1 <= span.from + 1 || span.to <= rect.u0 + 1 || rect.w1 <= loW || loW + span.depth <= rect.w0 + 1) {
+      if (rect.u1 <= span.from + 1 || span.to <= rect.u0 + 1 || rect.w1 <= span.depthFrom + 1 || span.depthTo <= rect.w0 + 1) {
         next.push(rect)
         return
       }
@@ -180,12 +234,37 @@ export function wallCutRects(layout, wall, u0, u1, w0, w1, { removeFullDepth = f
       if (span.to < rect.u1 - 1) next.push({ ...rect, u0: span.to })
       const mid0 = Math.max(rect.u0, span.from)
       const mid1 = Math.min(rect.u1, span.to)
-      const cutW = Math.min(rect.w1, loW + span.depth)
-      if (cutW < rect.w1 - 1) next.push({ u0: mid0, u1: mid1, w0: cutW, w1: rect.w1 })
+      const frontTo = Math.min(rect.w1, span.depthFrom)
+      const backFrom = Math.max(rect.w0, span.depthTo)
+      if (frontTo > rect.w0 + 1) next.push({ u0: mid0, u1: mid1, w0: rect.w0, w1: frontTo })
+      if (rect.w1 > backFrom + 1) next.push({ u0: mid0, u1: mid1, w0: backFrom, w1: rect.w1 })
     })
     rects = next
   })
   return rects.filter((rect) => rect.u1 - rect.u0 > 1 && rect.w1 - rect.w0 > 1)
+}
+
+// محل دوربرش ستون روی یک قطعه‌ی یک‌تکه؛ خود ستون قطعه را به چند ردیف تقسیم نمی‌کند.
+export function columnNotches(layout, wall, u0, u1, w0, w1, v0 = 0, v1 = Infinity) {
+  const loU = Math.min(u0, u1)
+  const hiU = Math.max(u0, u1)
+  const loW = Math.min(w0, w1)
+  const hiW = Math.max(w0, w1)
+  const loV = Math.min(v0, v1)
+  const hiV = Math.max(v0, v1)
+  return ((layout.room && layout.room.columns) || [])
+    .filter((column) => column.wall === wall && column.offset < hiU && loU < column.offset + column.width)
+    .filter((column) => column.elevation < hiV && loV < column.elevation + column.height)
+    .filter((column) => (Number(column.depth) || 0) > loW && hiW > 0)
+    .map((column) => ({
+      columnId: column.id,
+      name: column.name || 'ستون',
+      from: Math.max(loU, column.offset),
+      to: Math.min(hiU, column.offset + column.width),
+      depthFrom: loW,
+      depthTo: Math.min(hiW, Number(column.depth) || 0),
+    }))
+    .filter((notch) => notch.to - notch.from > 1 && notch.depthTo - notch.depthFrom > 1)
 }
 
 // ورق پاخور: فضای خالی زیر هر کابینت زمینی را می‌پوشاند.
@@ -331,9 +410,84 @@ export function boxPanels(layout, p) {
   return { sides: !flanked, top: hasTopPanel(p.moduleId), bottom }
 }
 
+// ---------- سینک و گاز رومیزی: نصب روی صفحه‌ی کابینتی ----------
+// این لوازم روی سطح صفحه می‌نشینند، نه بالای آن: بدنه‌شان از سطح صفحه به پایین می‌رود و
+// صفحه در محدوده‌ی آن‌ها برش می‌خورد. اندازه‌ی برش = ابعاد ماژول منهای حاشیه‌ی نشیمن از هر طرف.
+export const SURFACE_APPLIANCE_IDS = ['sink', 'countertop-stove']
+// حاشیه‌ی نشیمن پیش‌فرض لبه‌ی سینک/صفحه‌ی گاز روی صفحه (mm از هر طرف).
+// در فرم مشخصات همان ماژول با فیلد «حاشیه‌ی نشیمن روی صفحه» قابل تغییر است (`surfaceRim`).
+export const SURFACE_APPLIANCE_RIM = 20
+
+// حاشیه‌ی نشیمن یک ماژول: مقدار ذخیره‌شده یا پیش‌فرض ۲۰mm؛ طوری محدود می‌شود که برش از بین نرود.
+export function surfaceRimOf(placement) {
+  const raw = placement && placement.surfaceRim !== undefined && placement.surfaceRim !== null && placement.surfaceRim !== ''
+    ? Number(placement.surfaceRim)
+    : SURFACE_APPLIANCE_RIM
+  if (!Number.isFinite(raw) || raw < 0) return SURFACE_APPLIANCE_RIM
+  const smallest = Math.min(Number(placement && placement.width) || 0, Number(placement && placement.depth) || 0)
+  const max = Math.max(0, smallest / 2 - 1)
+  return Math.min(raw, max)
+}
+// لبه‌ی سینک/گاز چند میلی‌متر بالاتر از سطح صفحه می‌نشیند (لبه‌ی دیده‌شدنی)
+export const SURFACE_APPLIANCE_LIFT = { sink: 3, 'countertop-stove': 2 }
+
+// سطح نصب یک سینک/گاز: بالای صفحه‌کابینتی زیرش. خروجی null یعنی روی صفحه ننشسته است.
+export function surfaceTopFor(layout, placement, runs = null) {
+  if (!placement || !SURFACE_APPLIANCE_IDS.includes(placement.moduleId)) return null
+  const frame = wallFrame(layout, placement.wall)
+  if (!frame) return null
+  const list = runs || []
+  const left = leftEdge(placement, frame.length)
+  const right = left + (Number(placement.width) || 0)
+  const found = list.find((run) => run.wall === placement.wall && run.left < right - 1 && left < run.left + run.length - 1)
+  if (!found) return null
+  return (Number(found.elevation) || 0) + (Number(found.thickness) || 0)
+}
+
+// ارتفاعی که سینک/گاز باید با آن رسم/ساخته شود تا لبه‌اش هم‌سطح صفحه بنشیند و بدنه داخل یونیت برود.
+export function surfaceApplianceElevation(placement, surfaceTop) {
+  const lift = SURFACE_APPLIANCE_LIFT[placement.moduleId] || 0
+  return (Number(surfaceTop) || 0) + lift - (Number(placement.height) || 0)
+}
+
+// برش‌های سطح صفحه‌کابینتی در محدوده‌ی یک ران: جای سینک و گاز رومیزی.
+// خروجی در مختصات دیوار است: u روی طول دیوار و w از سطح دیوار؛ به بازه‌ی همان ران بریده می‌شود.
+export function surfaceHoles(layout, run) {
+  if (!run) return []
+  const wall = run.wall
+  const frame = wallFrame(layout, wall)
+  if (!frame) return []
+  const elevation = Number(run.elevation) || 0
+  const thickness = Number(run.thickness) || 0
+  const left = Number(run.left) || 0
+  const right = left + (Number(run.length) || 0)
+  const depthFrom = Number(run.depthFrom) || 0
+  const depthTo = depthFrom + (Number(run.depth) || 0)
+  return (layout.placements || [])
+    .filter((p) => p.wall === wall && SURFACE_APPLIANCE_IDS.includes(p.moduleId))
+    .map((p) => {
+      const pLeft = leftEdge(p, frame.length)
+      const pRight = pLeft + (Number(p.width) || 0)
+      const setback = Math.max(0, Number(p.setback) || 0)
+      const rim = surfaceRimOf(p)
+      // فقط وقتی روی همین سطح نشسته است (داده‌های قدیمی ارتفاع بزرگ‌تر هم پذیرفته می‌شود)
+      const base = Number(p.elevation) || 0
+      const top = base + (Number(p.height) || 0)
+      const onSurface = Math.abs(base - elevation) <= 300 || (base < elevation + thickness + 60 && top > elevation - 60)
+      if (!onSurface) return null
+      const holeU0 = Math.max(left, pLeft + rim)
+      const holeU1 = Math.min(right, pRight - rim)
+      const holeW0 = Math.max(depthFrom, setback + rim)
+      const holeW1 = Math.min(depthTo, setback + (Number(p.depth) || 0) - rim)
+      if (!(holeU1 - holeU0 > 1) || !(holeW1 - holeW0 > 1)) return null
+      return { id: p.id, name: p.name, moduleId: p.moduleId, u0: holeU0, u1: holeU1, w0: holeW0, w1: holeW1 }
+    })
+    .filter(Boolean)
+}
+
 // صفحه‌ی کابینتی: برای هر دیواری که کابینت زمینی دارد، یک صفحه از چپ‌ترین تا راست‌ترین کابینت زمینی آن دیوار.
-// خروجی: [{ wall, left, length, elevation, depth, thickness }]؛ left از لبه‌ی چپ دیوار است.
-export function countertopRuns(layout, countertop) {
+// خروجی: [{ wall, left, length, elevation, depth, thickness, holes }]؛ left از لبه‌ی چپ دیوار است.
+export function countertopRuns(layout, countertop, { ignoreColumns = false } = {}) {
   if (!countertop) return []
   return wallsOf(layout).map(({ id: wall }) => {
     const wallLength = layout.walls[wall]
@@ -369,18 +523,162 @@ export function countertopRuns(layout, countertop) {
     // اگر باکسی بلندتر از کابینت‌ها باشد صفحه روی بلندترین می‌نشیند تا توی باکس فرو نرود
     const topOfBases = (layout.plinth || 0) + Math.max(...bases.map((p) => p.elevation + p.height))
     const elevation = Math.max(topOfBases, ...(coveredTop.length ? coveredTop : [topOfBases]))
-    const pieces = wallCutRects(layout, wall, left, right, 0, countertop.depth, { removeFullDepth: true })
-    return pieces.map((piece, index) => ({
-      wall,
-      left: piece.u0,
-      length: piece.u1 - piece.u0,
-      elevation,
-      depth: countertop.depth,
-      thickness: countertop.thickness,
-      piece: index + 1,
-      pieces: pieces.length,
-    }))
+    const runDepth = Math.max(Number(countertop.depth) || 0, ...bases.map((base) => Number(base.depth) || 0))
+    const pieces = wallCutRects(layout, wall, left, right, 0, runDepth, {
+      removeFullDepth: countertop.cornerCutMode !== 'trim',
+      v0: elevation,
+      v1: elevation + (Number(countertop.thickness) || 0),
+      ignoreColumns,
+    })
+    return pieces.map((piece, index) => {
+      const run = {
+        wall,
+        left: piece.u0,
+        length: piece.u1 - piece.u0,
+        elevation,
+        depth: piece.w1 - piece.w0,
+        depthFrom: piece.w0,
+        thickness: countertop.thickness,
+        piece: index + 1,
+        pieces: pieces.length,
+      }
+      // برش سینک/گاز روی همین قطعه (اگر روی درز دو قطعه بیفتد، به هر دو قطعه بریده می‌شود)
+      return { ...run, holes: surfaceHoles(layout, run) }
+    })
   }).filter(Boolean).flat()
+}
+
+// ران بصری صفحه برای سه‌بعدی: صفحه روی شکاف‌های اجرایی پل می‌زند تا سطح کار یکپارچه دیده شود.
+// قطعات ساختنی همچنان از countertopRuns جدا می‌مانند و برش موانع را حفظ می‌کنند.
+export function countertopVisualRuns(layout, countertop, options = {}) {
+  if (!countertop) return []
+  const runs = countertopRuns(layout, countertop, options)
+  // حالت split در سه‌بعدی یک سطح بصری پیوسته دارد؛ حالت trim باید شکاف واقعی را نگه دارد.
+  if (countertop.cornerCutMode !== 'trim') {
+    return runs.reduce((out, run) => {
+      const last = out[out.length - 1]
+      if (last && last.wall === run.wall) {
+        last.left = Math.min(last.left, run.left)
+        last.right = Math.max(last.right, run.left + run.length)
+        last.depth = Math.max(last.depth, run.depth)
+        last.elevation = Math.max(last.elevation, run.elevation)
+        last.length = last.right - last.left
+        return out
+      }
+      out.push({ wall: run.wall, left: run.left, right: run.left + run.length, length: run.length, elevation: run.elevation, depth: run.depth, depthFrom: 0, thickness: run.thickness })
+      return out
+    }, []).map(({ right: _right, ...run }) => run)
+      // سطح یکپارچه، برش‌های سینک/گاز همان سطح را هم یک‌جا دارد
+      .map((run) => ({ ...run, holes: surfaceHoles(layout, run) }))
+  }
+  return runs.map((run) => ({
+    wall: run.wall,
+    left: run.left,
+    length: run.length,
+    elevation: run.elevation,
+    depth: run.depth,
+    depthFrom: run.depthFrom || 0,
+    thickness: run.thickness,
+    holes: surfaceHoles(layout, run),
+  }))
+}
+
+// ---------- شکاف کنج: پرکن و پنل برگشتی ----------
+// ضخامت پرکن و پنل برگشتی (mm) — هم‌ضخامت ورق نما
+export const FILLER_THICKNESS = 18
+// کمتر از این عرض پرکن ساخته نمی‌شود (درز اجرایی است) و بیشتر از این «شکاف معماری» است نه پرکن.
+export const FILLER_MIN_WIDTH = 20
+export const FILLER_MAX_WIDTH = 300
+// جای پای یک ماژول در دستگاه محلی دیوار دیگر: { u0, u1, w0, w1 }
+// u روی طول همان دیوار و w عمق از سطح آن؛ برای کنج‌هایی که دو دیوار عمود بر هم‌اند
+// لبه‌ی جلوی همسایه معمولاً یک w ثابت می‌شود.
+function footprintInFrame(layout, frame, placement) {
+  const other = wallFrame(layout, placement.wall)
+  if (!other) return null
+  const setback = Math.max(0, Number(placement.setback) || 0)
+  const depth = Math.max(0, Number(placement.depth) || 0)
+  const corners = placementCorners(other, leftEdge(placement, other.length), placement.width, setback, setback + depth)
+  const local = corners.map((corner) => ({
+    u: (corner.x - frame.from.x) * frame.dir.x + (corner.y - frame.from.y) * frame.dir.y,
+    w: (corner.x - frame.from.x) * frame.inward.x + (corner.y - frame.from.y) * frame.inward.y,
+  }))
+  return {
+    id: placement.id,
+    name: placement.name,
+    u0: Math.min(...local.map((c) => c.u)),
+    u1: Math.max(...local.map((c) => c.u)),
+    w0: Math.min(...local.map((c) => c.w)),
+    w1: Math.max(...local.map((c) => c.w)),
+  }
+}
+
+// شکاف‌های کنار یک ماژول که با پرکن و پنل برگشتی بسته می‌شوند.
+// فقط شکافی برمی‌گردد که انتهای این ماژول را به ماژولی روی دیوار دیگر وصل کند
+// (همان حالت «یونیت روی دیوار برگشتی + ردیف کابینت روی دیوار عمود»).
+export function fillerRuns(layout, placement) {
+  const frame = wallFrame(layout, placement.wall)
+  if (!frame) return []
+  const left = leftEdge(placement, frame.length)
+  const right = left + placement.width
+  const setback = Math.max(0, Number(placement.setback) || 0)
+  const frontDepth = setback + Math.max(0, Number(placement.depth) || 0)
+  const elevation = actualBottom(placement, layout)
+  const height = Math.max(0, Number(placement.height) || 0)
+  if (!(height > 0) || !(frontDepth > FILLER_THICKNESS * 2)) return []
+  const out = []
+  layout.placements.forEach((q) => {
+    if (q.id === placement.id || q.wall === placement.wall) return
+    const foot = footprintInFrame(layout, frame, q)
+    if (!foot) return
+    // شکاف فقط یک بار و از طرف یونیتِ روی دیوار عقب‌تر ساخته می‌شود: اگر پشت همسایه از سطح
+    // این دیوار عقب‌تر باشد (w منفی)، یعنی این یونیت در بازه‌ی برگشتی نشسته و پرکن به آن تعلق دارد.
+    if (!(foot.w0 < -1)) return
+    // فقط همسایه‌ای که در ارتفاع مشترک است
+    const qBase = actualBottom(q, layout)
+    if (!(qBase < elevation + height - 1 && elevation < qBase + q.height - 1)) return
+    // شکاف بعد از این ماژول یا قبل از آن؛ فاصله‌ی کمتر از FILLER_MIN_WIDTH درز اجرایی است
+    const afterGap = foot.u0 - right
+    const beforeGap = left - foot.u1
+    const gap = afterGap >= FILLER_MIN_WIDTH
+      ? { from: right, to: foot.u0, after: true }
+      : beforeGap >= FILLER_MIN_WIDTH
+        ? { from: foot.u1, to: left, after: false }
+        : null
+    if (!gap) return
+    const width = gap.to - gap.from
+    if (!(width <= FILLER_MAX_WIDTH)) return
+    const returnW1 = frontDepth
+    const returnW0 = foot.w0
+    out.push({
+      wall: placement.wall,
+      placementId: placement.id,
+      neighbourId: q.id,
+      neighbourName: q.name,
+      left: gap.from,
+      length: width,
+      elevation,
+      height,
+      depthFrom: frontDepth - FILLER_THICKNESS,
+      depthTo: frontDepth,
+      // پنل برگشتی: پوستِ تمام‌شده روی کناره‌ی همسایه، از پشت او تا خط جلو
+      returnLeft: gap.after ? foot.u0 - FILLER_THICKNESS : foot.u1,
+      returnLength: FILLER_THICKNESS,
+      returnW0,
+      returnW1,
+      returnDepth: Math.max(0, returnW1 - returnW0),
+    })
+  })
+  return out
+}
+
+// همه‌ی شکاف‌های یک دیوار (برای نقشه‌ی دوبعدی)
+export function wallFillers(layout, wall) {
+  return layout.placements.filter((p) => p.wall === wall).flatMap((p) => fillerRuns(layout, p))
+}
+
+// همه‌ی شکاف‌های چیدمان (برای سه‌بعدی و لیست قطعات)
+export function allFillers(layout) {
+  return layout.placements.flatMap((p) => fillerRuns(layout, p))
 }
 
 export function getModuleDefaults(moduleId) {
@@ -527,15 +825,22 @@ export function fitBoxToInsert(def, t = BOX_PANEL) {
 }
 
 // بخشی از این دیوار که ماژولِ دیوار مجاور با عمقش روی آن تداخل دارد (برای نمای دوبعدی).
-// فقط ماژولی که به گوشه‌ی مشترک چسبیده، عمقش را روی دیوار دیگر می‌گیرد.
-// خروجی: [{ id, label, corner, x, width, base, height }]؛ x و width روی طول همین دیوار.
+// معیار: جای پای همسایه، در ارتفاع مشترک، وارد نوار عمقی کابینت‌های همین دیوار شود؛
+// پس همسایه‌ای که به دیوار چسبیده و همسایه‌ای که کمی جلوتر ایستاده ولی تا عمق کابینت می‌آید
+// هر دو هشدار می‌گیرند. یونیت کنج کور هم حساب می‌شود، چون بازه‌ی گوشه را واقعاً اشغال می‌کند.
+// خروجی: [{ id, label, corner, x, width, base, height, depthFrom, depthTo, blind }]؛ x و width روی طول همین دیوار.
 export function adjacentSpans(layout, wall) {
   const frame = wallFrame(layout, wall)
   if (!frame) return []
   const wallLength = frame.length
+  // نوار عمقی این دیوار = بیشترین عمق کابینت‌های ساخته‌شده‌ی روی آن (پیش‌فرض ۶۰۰)
+  const ownDepths = (layout.placements || [])
+    .filter((p) => p.wall === wall && isBuiltModule(p.moduleId))
+    .map((p) => Number(p.depth) || 0)
+  const wallDepth = ownDepths.length ? Math.max(...ownDepths) : 600
   const spans = []
   layout.placements.forEach((p) => {
-    if (p.wall === wall || p.blindCorner || !(Number(p.depth) > 0)) return
+    if (p.wall === wall || !(Number(p.depth) > 0)) return
     const other = wallFrame(layout, p.wall)
     if (!other) return
     const setback = Math.max(0, Number(p.setback) || 0)
@@ -544,15 +849,14 @@ export function adjacentSpans(layout, wall) {
       u: (c.x - frame.from.x) * frame.dir.x + (c.y - frame.from.y) * frame.dir.y,
       w: (c.x - frame.from.x) * frame.inward.x + (c.y - frame.from.y) * frame.inward.y,
     }))
-    // فقط ماژولی که عمقش به خط این دیوار می‌رسد روی نمای این دیوار دیده می‌شود
-    if (Math.min(...local.map((c) => c.w)) > 1) return
+    const depthFrom = Math.min(...local.map((c) => c.w))
+    const depthTo = Math.max(...local.map((c) => c.w))
+    // همسایه باید با نوار عمقی کابینت‌های این دیوار هم‌پوشانی داشته باشد
+    if (!(depthTo > WALL_BLOCK_TOLERANCE) || !(depthFrom < wallDepth - 1)) return
     const from = Math.max(0, Math.min(...local.map((c) => c.u)))
     const to = Math.min(wallLength, Math.max(...local.map((c) => c.u)))
     const width = to - from
     if (!(width > 1)) return
-    const depthFrom = Math.min(...local.map((c) => c.w))
-    const depthTo = Math.max(...local.map((c) => c.w))
-    if (!(depthTo > WALL_BLOCK_TOLERANCE)) return
     spans.push({
       id: p.id,
       label: `${p.name} (${other.label})`,
@@ -563,6 +867,7 @@ export function adjacentSpans(layout, wall) {
       height: p.height,
       depthFrom,
       depthTo,
+      blind: Boolean(p.blindCorner),
     })
   })
   return spans

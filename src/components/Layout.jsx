@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { DEFAULT_BODY_THICKNESS } from '../lib/parts.js'
 import { MODULES, MODULE_GROUPS, boxInsertOptions } from '../lib/modules.js'
 import { createId } from '../lib/storage.js'
-import { wallsOf, getModuleDefaults, validatePlacement, suggestPlacement, getDefaultElevation, findFreeSpot, isFromRight, crownBands, stackedCandidate, isBuiltModule, adjacentSpans, fitBoxToInsert, wallBlockedSpans } from '../lib/layout.js'
+import { wallsOf, getModuleDefaults, validatePlacement, suggestPlacement, getDefaultElevation, findFreeSpot, isFromRight, crownBands, stackedCandidate, isBuiltModule, adjacentSpans, fitBoxToInsert, wallBlockedSpans, wallFillers, SURFACE_APPLIANCE_IDS, SURFACE_APPLIANCE_RIM, surfaceRimOf } from '../lib/layout.js'
 import LayoutPreview from './LayoutPreview.jsx'
 import ModuleTable from './ModuleTable.jsx'
 import CabinetFloors from './CabinetFloors.jsx'
@@ -86,6 +86,8 @@ function placementFromLibrary(layout, item, wall) {
     blindCorner: item.blindCorner,
     blindSide: item.blindSide,
     blindWidth: item.blindWidth,
+    // حاشیه‌ی نشیمن ذخیره‌شده در کتابخانه‌ی ماژول (برای سینک/گاز)
+    surfaceRim: item.surfaceRim,
   }
   return { placement, spot: offset }
 }
@@ -117,9 +119,13 @@ export default function Layout({
   const [moduleGroup, setModuleGroup] = useState(() => getModuleDefaults('base-cabinet').group)
   const blockedSpans = useMemo(() => wallBlockedSpans(layout, wall), [layout, wall])
   const adjacentWallSpans = useMemo(() => adjacentSpans(layout, wall), [layout, wall])
+  // پرکن‌های شکاف کنج روی همین دیوار (نمای دوبعدی)
+  const wallFillerRuns = useMemo(() => wallFillers(layout, wall), [layout, wall])
   const [form, setForm] = useState(() => formFor(layout, layout.placements, 'front', getModuleDefaults('base-cabinet')).values)
   // لوازم داخل باکس (یخچال/فر/ظرفشویی)؛ خالی یعنی باکس خالی است
   const [insert, setInsert] = useState('')
+  // حاشیه‌ی نشیمن سینک/گاز روی صفحه‌ی کابینتی (mm)؛ پیش‌فرض ۲۰ از SURFACE_APPLIANCE_RIM
+  const [surfaceRim, setSurfaceRim] = useState(String(SURFACE_APPLIANCE_RIM))
   const [editingId, setEditingId] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
   const [error, setError] = useState('')
@@ -163,6 +169,7 @@ export default function Layout({
     const next = formFor(layout, placements, nextWall, getModuleDefaults(nextModuleId))
     setEditingId(null)
     setInsert('')
+    setSurfaceRim(String(SURFACE_APPLIANCE_RIM))
     setError(next.noRoom ? 'روی این دیوار جای خالی برای این ماژول نیست. فاصله یا ابعاد را دستی تنظیم کنید.' : '')
     setForm(next.values)
   }
@@ -235,6 +242,12 @@ export default function Layout({
       depth: Number(form.depth),
       // عقب‌نشینی از دیوار: جزیره و تی‌وی وال را وسط اتاق می‌نشاند
       setback: Number(form.setback) || 0,
+      // حاشیه‌ی نشیمن سینک/گاز روی صفحه‌ی کابینتی (فقط همین دو ماژول)
+      surfaceRim: SURFACE_APPLIANCE_IDS.includes(base.id)
+        ? Math.max(0, Number(surfaceRim) || SURFACE_APPLIANCE_RIM)
+        : previous
+          ? previous.surfaceRim
+          : undefined,
       // لوازم داخل باکس (یخچال/فر/ظرفشویی)؛ قطعه‌ی ورقی جدا ندارد
       insert: insert || undefined,
       hasFront: base.hasFront,
@@ -322,6 +335,7 @@ export default function Layout({
     setSelectedId(p.id)
     setModuleId(p.moduleId)
     setInsert(p.insert || '')
+    setSurfaceRim(String(SURFACE_APPLIANCE_IDS.includes(p.moduleId) ? surfaceRimOf(p) : SURFACE_APPLIANCE_RIM))
     // دسته‌ی همین ماژول باز شود تا دکمه‌ی انتخاب‌شده دیده شود
     setModuleGroup((getModuleDefaults(p.moduleId) || {}).group || moduleGroup)
     setError('')
@@ -491,6 +505,8 @@ export default function Layout({
         adjacent={adjacentWallSpans}
         bodyThickness={bodyThickness}
         blockedSpans={blockedSpans}
+        fillers={wallFillerRuns}
+        columns={(layout.room && layout.room.columns || []).filter((column) => column.wall === wall)}
         placements={wallPlacements}
         markers={showHardware ? hardwareMarks.filter((m) => m.wall === wall) : []}
         selectedId={selectedId}
@@ -545,6 +561,19 @@ export default function Layout({
               </label>
             ))}
           </div>
+          {SURFACE_APPLIANCE_IDS.includes(moduleId) && (
+            <label className="module-insert">
+              حاشیه‌ی نشیمن روی صفحه (mm)
+              <input
+                type="number"
+                min="0"
+                step="5"
+                value={surfaceRim}
+                onChange={(e) => setSurfaceRim(e.target.value)}
+              />
+              <span className="hint">اندازه‌ی برش صفحه = ابعاد ماژول منهای دو برابر این حاشیه؛ پیش‌فرض ۲۰ میلی‌متر.</span>
+            </label>
+          )}
           {insertOptions.length > 0 && (
             <label className="module-insert">
               لوازم داخل باکس

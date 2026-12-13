@@ -4,6 +4,7 @@ import { sumAreaByMaterial, MATERIAL_LABELS } from '../lib/parts.js'
 import { num, dimText } from '../lib/format.js'
 import { bandMeters, canonicalEdges, edgeLabel } from '../lib/nesting.js'
 import EdgePicker from './EdgePicker.jsx'
+import CountertopCutView from './CountertopCutView.jsx'
 import { arcDescriptor } from '../lib/curve.js'
 import { GRAIN_OPTIONS } from '../lib/sheets.js'
 import Icon from './Icon.jsx'
@@ -15,6 +16,9 @@ export default function Parts({ parts, bodyThickness, onChange, onRegenerate, ha
   const [error, setError] = useState('')
   const [bulkMaterial, setBulkMaterial] = useState('facade')
   const [bulkGrain, setBulkGrain] = useState('length')
+  // قطعه‌ای که «نمای برش» آن باز است (فقط ردیف‌های صفحه‌ی کابینتی)
+  const [previewId, setPreviewId] = useState(null)
+  const previewPart = previewId ? parts.find((p) => p.id === previewId) : null
 
   const areas = sumAreaByMaterial(parts)
 
@@ -244,6 +248,17 @@ export default function Parts({ parts, bodyThickness, onChange, onRegenerate, ha
                           {p.arc.side === 'left' ? 'چپ' : 'راست'}
                         </span>
                       )}
+                      {p.notches?.length > 0 && <span className="hint arc-tag">دوربرش ستون: {p.notches.map((n) => `${num(n.to - n.from)}×${num(n.depthTo - n.depthFrom)} mm`).join('، ')}</span>}
+                      {p.holes?.length > 0 && <span className="hint arc-tag">برش صفحه (سینک/گاز): {p.holes.map((h) => `${num(h.x1 - h.x0)}×${num(h.y1 - h.y0)} mm`).join('، ')}</span>}
+                      {p.cuts?.length > 0 && (
+                        <button
+                          type="button"
+                          className={p.id === previewId ? 'primary arc-tag' : 'arc-tag'}
+                          onClick={() => setPreviewId(p.id === previewId ? null : p.id)}
+                        >
+                          {p.id === previewId ? 'بستن نمای برش' : 'نمای برش صفحه'}
+                        </button>
+                      )}
                     </td>
                     <td>{num(p.length)}</td>
                     <td>{num(p.width)}</td>
@@ -277,6 +292,7 @@ export default function Parts({ parts, bodyThickness, onChange, onRegenerate, ha
               </tbody>
             </table>
           </div>
+          {previewPart && <CountertopCutView part={previewPart} onClose={() => setPreviewId(null)} />}
           <p className="hint">
             مساحت کل قطعات بدنه: {areas.body.toFixed(2)} متر مربع · مساحت کل قطعات نما: {areas.facade.toFixed(2)} متر مربع · مساحت صفحه‌ی کابینتی: {areas.top.toFixed(2)} متر مربع · مساحت ورق پاخور: {areas.plinth.toFixed(2)} متر مربع · مساحت ورق تاج: {areas.crown.toFixed(2)} متر مربع
           </p>

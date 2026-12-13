@@ -39,7 +39,7 @@ export function defaultRoom(width = 3000, depth = 3000) {
     { id: 'right', name: 'راست', from: 2, to: 1 },
     { id: 'left', name: 'چپ', from: 0, to: 3 },
   ]
-  return { points, walls, closed: true, flip: false }
+  return { points, walls, closed: true, flip: false, columns: [] }
 }
 
 // مهاجرت داده‌ی قدیمی: چهار طول دیوار → اتاق مستطیلی (طول نما از جلو، عمق از چپ/راست)
@@ -56,6 +56,18 @@ export function normalizeRoom(layout) {
   const count = room && Array.isArray(room.points) ? room.points.length : 0
   if (room && count >= 2 && Array.isArray(room.walls) && room.walls.length >= 1) {
     const points = room.points.map((p) => ({ id: String(p.id), x: num(p.x, 0), y: num(p.y, 0) }))
+    const columns = Array.isArray(room.columns)
+      ? room.columns.map((column) => ({
+        id: String(column.id || uid('column')),
+        wall: String(column.wall || ''),
+        offset: Math.max(0, num(column.offset, 0)),
+        width: Math.max(1, num(column.width, 300)),
+        depth: Math.max(1, num(column.depth, 200)),
+        elevation: Math.max(0, num(column.elevation, 0)),
+        height: Math.max(1, num(column.height, 2700)),
+        name: column.name || 'ستون',
+      })).filter((column) => column.wall)
+      : []
     const walls = []
     room.walls.forEach((w) => {
       const independent = w.hostWall !== undefined && w.hostWall !== null && w.hostWall !== ''
@@ -84,6 +96,7 @@ export function normalizeRoom(layout) {
         walls: repaired ? repaired.walls : walls,
         closed,
         flip: Boolean(room.flip),
+        columns,
       }
     }
   }
@@ -387,12 +400,54 @@ export function projectPointToWall(frame, target, minRatio = 0.04, maxRatio = 0.
   }
 }
 
+const normalizedColumn = (column, frame) => ({
+  id: String(column.id || uid('column')),
+  wall: String(column.wall || frame?.id || ''),
+  offset: Math.max(0, Math.min(Number(frame?.length || Infinity), num(column.offset, 0))),
+  width: Math.max(1, num(column.width, 300)),
+  depth: Math.max(1, num(column.depth, 200)),
+  elevation: Math.max(0, num(column.elevation, 0)),
+  height: Math.max(1, num(column.height, 2700)),
+  name: column.name || 'ستون',
+})
+
+export function addColumn(input, wallId, options = {}) {
+  const room = toRoom(input)
+  const frame = roomGeometry(room).byId[wallId]
+  if (!frame) return room
+  const column = normalizedColumn({ ...options, wall: wallId }, frame)
+  column.offset = Math.max(0, Math.min(Math.max(0, frame.length - column.width), column.offset))
+  room.columns.push(column)
+  return room
+}
+
+export function updateColumn(input, columnId, patch = {}) {
+  const room = toRoom(input)
+  const index = room.columns.findIndex((column) => column.id === columnId)
+  if (index < 0) return room
+  const current = room.columns[index]
+  const frame = roomGeometry(room).byId[patch.wall || current.wall]
+  if (!frame) return room
+  const next = normalizedColumn({ ...current, ...patch, wall: frame.id }, frame)
+  next.offset = Math.max(0, Math.min(Math.max(0, frame.length - next.width), next.offset))
+  room.columns[index] = next
+  return room
+}
+
+export function removeColumn(input, columnId) {
+  const room = toRoom(input)
+  room.columns = room.columns.filter((column) => column.id !== columnId)
+  return room
+}
+
+
 // ---------- ویرایش اتاق (همه خروجی تازه برمی‌گردانند، بدون دست‌زدن به ورودی) ----------
 const cloneRoom = (room) => ({
   points: room.points.map((p) => ({ ...p })),
   walls: room.walls.map((w) => ({ ...w })),
   closed: room.closed !== false,
   flip: Boolean(room.flip),
+  columns: (room.columns || []).map((column) => ({ ...column })),
 })
 const round = (v) => Math.round(v)
 const toRoom = (input) => cloneRoom(normalizeRoom({ room: input }))
@@ -549,6 +604,101 @@ function shareEndpoint(a, b) {
   return a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to
 }
 
+function pointSegmentDistance(point, a, b) {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const length2 = dx * dx + dy * dy
+  if (!(length2 > 0)) return Math.hypot(point.x - a.x, point.y - a.y)
+  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2))
+  return Math.hypot(point.x - (a.x + dx * t), point.y - (a.y + dy * t))
+}
+
+// در نقشه‌های قدیمی ممکن است اتصال برگشت به دیوار اصلی با شناسه‌ی نقطه ثبت نشده باشد؛
+// این‌جا اتصال نزدیک endpoint به خط یک دیوار اصلی را هم تشخیص می‌دهیم.
+function attachedMainWall(room, wall, endpointKey, tolerance = 120) {
+  const point = room.points[wall[endpointKey]]
+  if (!point) return null
+  for (const candidate of room.walls) {
+    if (candidate.id === wall.id) continue
+    const a = room.points[candidate.from]
+    const b = room.points[candidate.to]
+    if (!a || !b || pointSegmentDistance(point, a, b) > tolerance) continue
+    return { wall: candidate, point }
+  }
+  return null
+}
+
+export function isAttachedReturnWall(input, wallId) {
+  return connectedWalls(input, wallId).length > 0
+}
+
+const PRIMARY_WALL_IDS = new Set(['front', 'back', 'right', 'left'])
+
+export function connectedWalls(input, wallId) {
+  const room = toRoom(input)
+  const wall = room.walls.find((candidate) => candidate.id === wallId)
+  if (!wall || PRIMARY_WALL_IDS.has(wall.id)) return []
+  const result = []
+  ;['from', 'to'].forEach((endpointKey) => {
+    const attached = attachedMainWall(room, wall, endpointKey)
+    if (!attached) return
+    const index = room.walls.findIndex((candidate) => candidate.id === attached.wall.id)
+    result.push({
+      wallId: attached.wall.id,
+      endpointKey,
+      label: attached.wall.name || `دیوار ${index + 1}`,
+    })
+  })
+  return result.filter((item, index, list) => list.findIndex((other) => other.wallId === item.wallId) === index)
+}
+
+export function resizeAttachedWall(input, wallId, length, movingWallId) {
+  const source = toRoom(input)
+  const wall = source.walls.find((candidate) => candidate.id === wallId)
+  const links = connectedWalls(source, wallId)
+  const moving = links.find((item) => item.wallId === movingWallId)
+  const fixed = links.find((item) => item.wallId !== movingWallId)
+  if (!wall || !moving || !fixed) return setWallLength(source, wallId, length)
+  const movingPoint = source.points[wall[moving.endpointKey]]
+  const fixedPoint = source.points[wall[fixed.endpointKey]]
+  const distance = Math.hypot(movingPoint.x - fixedPoint.x, movingPoint.y - fixedPoint.y) || 1
+  const target = Math.max(10, round(length))
+  const ux = (movingPoint.x - fixedPoint.x) / distance
+  const uy = (movingPoint.y - fixedPoint.y) / distance
+  const desired = { x: round(fixedPoint.x + ux * target), y: round(fixedPoint.y + uy * target) }
+  const selectedWall = source.walls.find((item) => item.id === movingWallId)
+  if (!selectedWall) return source
+  const selectedA = source.points[selectedWall.from]
+  const selectedB = source.points[selectedWall.to]
+  const selectedDx = selectedB.x - selectedA.x
+  const selectedDy = selectedB.y - selectedA.y
+  const selectedLength2 = selectedDx * selectedDx + selectedDy * selectedDy || 1
+  const projectionT = ((movingPoint.x - selectedA.x) * selectedDx + (movingPoint.y - selectedA.y) * selectedDy) / selectedLength2
+  const linePoint = { x: selectedA.x + selectedDx * projectionT, y: selectedA.y + selectedDy * projectionT }
+  const dx = desired.x - linePoint.x
+  const dy = desired.y - linePoint.y
+  const candidate = toRoom(source)
+  const mover = candidate.walls.find((item) => item.id === movingWallId)
+  if (!mover) return source
+  const movedIndices = new Set([mover.from, mover.to])
+  movedIndices.forEach((index) => {
+    candidate.points[index] = {
+      ...candidate.points[index],
+      x: round(candidate.points[index].x + dx),
+      y: round(candidate.points[index].y + dy),
+    }
+  })
+  const targetIndex = wall[moving.endpointKey]
+  if (!movedIndices.has(targetIndex)) {
+    candidate.points[targetIndex] = {
+      ...candidate.points[targetIndex],
+      x: desired.x,
+      y: desired.y,
+    }
+  }
+  return isWallChangeValid(source, candidate, movingWallId) ? candidate : source
+}
+
 function wallSide(wall, room, point) {
   const from = room.points[wall.from]
   const to = room.points[wall.to]
@@ -601,11 +751,20 @@ function isWallChangeValid(source, candidate, wallId) {
       if (other.id === wallId || other.independent) continue
       const stored = candidate.walls.find((wall) => wall.id === other.id)
       if (stored && (shareEndpoint(moved, stored) || isEndpointConnection(movedA, movedB, candidate.points[stored.from], candidate.points[stored.to], 120))) continue
+      // برگشت متصل به دیوار اصلی مجاز است در محل اتصال، نوار ضخامت همان دیوار را لمس کند.
+      const attachedIds = new Set(
+        ['from', 'to']
+          .map((endpointKey) => attachedMainWall(candidate, moved, endpointKey)?.wall.id)
+          .filter(Boolean),
+      )
+      if (attachedIds.has(other.id)) continue
       const otherBand = wallBandPoints(other, geo.walls)
       if (otherBand && polygonsOverlap(movedBand, otherBand, 0.5)) return false
     }
   }
-  return !source.closed || wallOrderIsValid(source, candidate, wallId)
+  // دیوارهای اضافه‌شده‌ی متصل می‌توانند با جابه‌جایی یکی از دیوارهای کناری،
+  // ترتیب دور اتاق را تغییر دهند؛ اتصال‌ها و برخوردهای واقعی بالاتر بررسی شده‌اند.
+  return !source.closed || connectedWalls(source, wallId).length > 0 || wallOrderIsValid(source, candidate, wallId)
 }
 
 function constrainWallChange(source, wallId, buildCandidate) {
@@ -667,7 +826,7 @@ export function removePoint(input, index) {
     if (from !== to) walls.push({ id: touching[0].id, name: touching[0].name || '', from, to, thickness })
   }
   const points = room.points.filter((_, i) => i !== index)
-  return { points, walls, closed: room.closed, flip: room.flip }
+  return { points, walls, closed: room.closed, flip: room.flip, columns: room.columns }
 }
 
 // شکافتن یک دیوار با نقطه‌ی تازه (افزودن گوشه در هر محل دیوار)
@@ -702,7 +861,7 @@ export function insertPointOnWall(input, wallId, t = 0.5) {
     { id: uid('w'), name: '', from: pos, to: walls[idx].to, thickness: wall.thickness },
   )
   walls[idx].to = pos
-  return { points, walls, closed: room.closed, flip: room.flip }
+  return { points, walls, closed: room.closed, flip: room.flip, columns: room.columns }
 }
 
 // تغییر طول یک دیوار: نقطه‌ی `to` روی همان راستا جابه‌جا می‌شود (دیوارهای همسایه هم تغییر می‌کنند)
@@ -711,6 +870,56 @@ export function setWallLength(input, wallId, length) {
   const wall = source.walls.find((w) => w.id === wallId)
   if (!wall) return source
   if (wall.hostWall) return setIndependentWall(source, wallId, { length })
+
+  // برگشت‌های قدیمی ممکن است با نقطه‌ی نزدیک (نه همان شناسه) به دیوار اصلی وصل باشند.
+  // در این حالت سر متصل به ابتدای برگشت ثابت می‌ماند و سر دیگر روی دیوار اصلی حرکت می‌کند.
+  const attachedTo = attachedMainWall(source, wall, 'to')
+  const attachedFrom = attachedMainWall(source, wall, 'from')
+  const attached = attachedTo || attachedFrom
+  if (attached) {
+    const fixedKey = attachedTo ? 'from' : 'to'
+    const movingKey = attachedTo ? 'to' : 'from'
+    const fixed = source.points[wall[fixedKey]]
+    const lineA = source.points[attached.wall.from]
+    const lineB = source.points[attached.wall.to]
+    const lx = lineB.x - lineA.x
+    const ly = lineB.y - lineA.y
+    const lineLength = Math.hypot(lx, ly) || 1
+    const ux = lx / lineLength
+    const uy = ly / lineLength
+    const projection = ((fixed.x - lineA.x) * ux + (fixed.y - lineA.y) * uy)
+    const base = { x: lineA.x + ux * projection, y: lineA.y + uy * projection }
+    const perpendicular = Math.hypot(fixed.x - base.x, fixed.y - base.y)
+    const requested = Math.max(10, round(length))
+    if (requested < perpendicular) return source
+    // سمتی را انتخاب کن که ادامه‌ی طبیعی برگشت باشد: از endpoint ثابت و دور از سر دیگر دیوار ۹.
+    const fixedOnWall = wall[fixedKey] === wall.from ? attached.wall.to : attached.wall.from
+    const other = source.points[fixedOnWall]
+    const current = source.points[wall[movingKey]]
+    const currentAlong = (current.x - base.x) * ux + (current.y - base.y) * uy
+    const otherAlong = (other.x - base.x) * ux + (other.y - base.y) * uy
+    const sign = Math.abs(currentAlong) > 1 ? Math.sign(currentAlong) : (otherAlong >= 0 ? -1 : 1)
+    const lineAAlong = (lineA.x - base.x) * ux + (lineA.y - base.y) * uy
+    const lineBAlong = (lineB.x - base.x) * ux + (lineB.y - base.y) * uy
+    const maxAlong = sign > 0 ? Math.max(lineAAlong, lineBAlong) : Math.abs(Math.min(lineAAlong, lineBAlong))
+    const availableAlong = Math.max(0, maxAlong)
+    const requestedAlong = Math.sqrt(Math.max(0, requested * requested - perpendicular * perpendicular))
+    const along = Math.min(requestedAlong, availableAlong)
+    const target = Math.sqrt(perpendicular * perpendicular + along * along)
+    const candidateAt = (ratio) => {
+      const room = toRoom(source)
+      const nextLength = perpendicular + (target - perpendicular) * ratio
+      const nextAlong = Math.sqrt(Math.max(0, nextLength * nextLength - perpendicular * perpendicular))
+      room.points[wall[movingKey]] = {
+        ...room.points[wall[movingKey]],
+        x: round(base.x + ux * nextAlong * sign),
+        y: round(base.y + uy * nextAlong * sign),
+      }
+      return room
+    }
+    return candidateAt(1)
+  }
+
   const a = source.points[wall.from]
   const b = source.points[wall.to]
   const dx = b.x - a.x
@@ -842,7 +1051,7 @@ export function tidyRoom(input) {
     const b = points[w.to]
     return a && b && Math.hypot(b.x - a.x, b.y - a.y) > 10
   })
-  return { points, walls, closed: room.closed, flip: room.flip }
+  return { points, walls, closed: room.closed, flip: room.flip, columns: room.columns }
 }
 
 // برخورد دو چندضلعی محدب با آزمون محور جداکننده (SAT).

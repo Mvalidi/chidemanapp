@@ -21,7 +21,7 @@ import Dashboard from './components/Dashboard.jsx'
 import { loadData, saveData, createId, getSaveStatus, onSaveStatus, flushSave } from './lib/storage.js'
 import { licenseState, fetchLicenseStatus, verifyToken } from './lib/license.js'
 import { desktopStartup, syncDesktopLicense } from './lib/desktop.js'
-import { createDefaultLayout, renumberPlacements, withSyncedWalls } from './lib/layout.js'
+import { createDefaultLayout, renumberPlacements, syncLayout } from './lib/layout.js'
 import { generateParts, mergeParts, DEFAULT_BODY_THICKNESS } from './lib/parts.js'
 import { hardwareRows, hardwareMarkers } from './lib/hardware.js'
 import { buildSheetMap } from './lib/sheets.js'
@@ -57,10 +57,6 @@ const NAV_GROUPS = ['شروع', 'فروش و انبار', 'طراحی', 'تول�
   items: SECTIONS.filter((s) => s.group === title),
 }))
 
-// ردیف‌های قدیمی جعبه‌ی کشو (قبل از تفکیک «کف کشو / بغل چپ و راست / پشت کشو»).
-// هر پروژه‌ای که این ردیف‌ها را داشته باشد، یک بار خودکار بازتولید می‌شود.
-const LEGACY_DRAWER_ROWS = ['کشو - بغل', 'کشو - جلو و پشت', 'کشو - کف']
-
 // پروژه‌های قدیمی ممکن است چیدمان و قطعه نداشته باشند
 function normalizeProject(p, profile = null) {
   const sheetIds = { ...(p.sheetIds || {}) }
@@ -70,7 +66,7 @@ function normalizeProject(p, profile = null) {
     ...p,
     // اتاق ترسیم‌شده: پروژه‌های قدیمی اینجا از مستطیل چهار دیواری مهاجرت می‌کنند و
     // طول دیوارها (`layout.walls`) همیشه از هندسه‌ی اتاق بازسازی می‌شود.
-    layout: withSyncedWalls(p.layout || createDefaultLayout(profile)),
+    layout: syncLayout(p.layout || createDefaultLayout(profile)),
     parts: Array.isArray(p.parts) ? p.parts : [],
     sheetIds,
   }
@@ -352,7 +348,9 @@ export default function App() {
   // هر تغییر چیدمان، لیست قطعات و ریز قطعات یونیت‌ها را هم‌گام می‌کند و
   // نام ماژول‌های هم‌نوع را شماره می‌زند («کابینت هوایی ۱»، «کابینت هوایی ۲»، …)
   function applyLayout(layout) {
-    const numbered = renumberPlacements(layout)
+    // طول دیوارها بعد از هر ویرایش اتاق هم بازسازی می‌شود تا هاشور موانع، هم‌پوشانی،
+    // صفحه‌ی کابینتی و پاخور با هندسه‌ی تازه‌ی دیوارها محاسبه شوند.
+    const numbered = renumberPlacements(syncLayout(layout))
     updateProject({ layout: numbered, parts: partsFor(numbered) })
   }
   // از نمای سه‌بعدی به بخش طراحی چیدمان می‌رود و ماژول انتخاب‌شده را برای ویرایش باز می‌کند
@@ -374,7 +372,10 @@ export default function App() {
     if (layout !== current) patch.layout = layout
     // پروژه‌های ساخته‌شده با نسخه‌ی قبلی: ردیف‌های کشو یک بار از نو ساخته می‌شوند تا جعبه‌ی هر
     // کشو (کف، بغل چپ و راست، پشت) در ریز قطعات دیده شود؛ تنظیمات دستی هر قطعه حفظ می‌شود.
-    if (Array.isArray(project.parts) && project.parts.some((row) => row && LEGACY_DRAWER_ROWS.includes(row.partName))) {
+    // پروژه‌های ساخته‌شده با نسخه‌ی قبلی: لیست قطعات یک بار از چیدمان بازتولید می‌شود تا
+    // ردیف‌های قدیمی (ریز قطعات کشو، صفحه/کف چندتکه‌شده در محل ستون) با یک ردیف درست جایگزین شوند.
+    // تنظیمات دستی هر قطعه با تطبیق نام و ابعاد منتقل می‌شود.
+    if (Array.isArray(project.parts)) {
       const sheet = data.inventory.find((sh) => sh.id === (project.sheetIds || {}).body)
       patch.parts = mergeParts(
         project.parts,

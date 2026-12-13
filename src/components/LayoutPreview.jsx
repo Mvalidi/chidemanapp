@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { leftEdge, plinthLift, offsetForLeft, actualBottom, validatePlacement, boxInsertShape, boxPanels } from '../lib/layout.js'
+import { leftEdge, isFromRight, plinthLift, offsetForLeft, actualBottom, validatePlacement, boxInsertShape, boxPanels } from '../lib/layout.js'
 import { isCabinetModule, cabinetPieces, blindInfo, BLIND_SIDES } from '../lib/cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece } from '../lib/curve.js'
 import { MARKER_STYLE, markerHex } from '../lib/hardware.js'
@@ -7,6 +7,7 @@ import { num } from '../lib/format.js'
 import { DEFAULT_GAPS } from '../lib/storage.js'
 import { isApplianceModule } from '../lib/modules.js'
 import { zoomAt, zoomBy, panBy, isFitted, zoomLevel, viewBoxOf, ZOOM_STEP } from '../lib/zoom.js'
+import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX } from '../lib/snap.js'
 import HardwareLegend from './HardwareLegend.jsx'
 import MapControls from './MapControls.jsx'
 
@@ -17,6 +18,9 @@ const MIN_DRAG_WIDTH = 100
 const SNAP_GRID = 10
 // آستانه‌ی چسبیدن بر حسب پیکسل صفحه (mm با مقیاس نقشه تبدیل می‌شود)
 const SNAP_PX = 8
+// باند مغناطیسی تراز ارتفاع و مقاومت خروج از آن (پیکسل صفحه)
+const VERTICAL_SNAP_PX = 12
+const HEIGHT_RELEASE_PX = 7
 // جابه‌جایی کمتر از این مقدار (پیکسل) «کلیک» حساب می‌شود، نه درگ
 const CLICK_PX = 3
 
@@ -97,6 +101,9 @@ function mmPerPxOf(group) {
   return scale > 0 ? 1 / scale : 1
 }
 
+// حداقل ارتفاع یک ماژول هنگام کشیدن لبه‌ی ارتفاعی (mm)
+const MIN_MODULE_HEIGHT = 100
+
 // محاسبه‌ی حالت درگ بعدی از روی موقعیت فعلی اشاره‌گر
 function nextDragState(current, point, ctx, event) {
   const { wall, wallLength, roomHeight, plinth, crown, placements } = ctx
@@ -109,6 +116,8 @@ function nextDragState(current, point, ctx, event) {
   const lift = plinthLift(current.moduleId, plinth)
   const origin = current.origin
   const { width: originWidth, height: originHeight } = origin
+  // سقف مؤثر: کابینت هوایی باید جای تاج را هم نگه دارد
+  const ceiling = roomHeight - (current.moduleId === 'wall-cabinet' ? crown || 0 : 0)
 
   // لبه‌های همسایه‌ها روی همین دیوار (دو سر دیوار هم هدف‌اند)
   const horizontal = [0, wallLength]
@@ -124,27 +133,88 @@ function nextDragState(current, point, ctx, event) {
   let left = origin.left
   let elevation = origin.elevation
   let width = originWidth
+  let height = originHeight
+  // ترازی که در لحظه روی آن قفل شده‌ایم (برای خط راهنمای خط‌چین)
+  let snapY = null
+
+  // محدوده‌های زردِ هم‌ارتفاع با این ماژول و حس «مقاومت» مرزهایشان:
+  // چسبیدن دقیقاً مماس، و آزاد شدن بعد از ادامه‌ی درگ بیشتر از YELLOW_RELEASE_PX پیکسل.
+  const yellow = yellowSpansAt(ctx.adjacentSpans, origin.bottom, origin.bottom + originHeight)
+  const yellowRelease = event.altKey ? 0 : Math.max(6, YELLOW_RELEASE_PX * mmPerPx)
+  const bangRight = yellow.map((span) => span.x)
+  const bangLeft = yellow.map((span) => span.x + span.width)
 
   if (current.mode === 'move') {
     left = snapEdge(origin.left + dx, originWidth, horizontal, threshold, grid)
     left = Math.round(left)
-    const ceiling = roomHeight - originHeight - (current.moduleId === 'wall-cabinet' ? crown || 0 : 0)
+    // لبه‌ی جلوی حرکت به مرز زرد می‌چسبد؛ ادامه‌ی درگ آن را آزاد می‌کند
+    if (left > origin.left) {
+      const right = snapEdgeToBounds(left + originWidth, origin.left + originWidth, bangRight, 'right', { threshold, release: yellowRelease })
+      left = Math.round(right - originWidth)
+    } else if (left < origin.left) {
+      left = Math.round(snapEdgeToBounds(left, origin.left, bangLeft, 'left', { threshold, release: yellowRelease }))
+    }
     const bottomRaw = snapEdge(origin.bottom + dy, originHeight, vertical, threshold, grid)
-    const bottom = clamp(bottomRaw, lift, Math.max(lift, ceiling))
+    const bottom = clamp(bottomRaw, lift, Math.max(lift, ceiling - originHeight))
     elevation = Math.round(bottom - lift)
   } else if (current.mode === 'left') {
     const right = origin.left + originWidth
-    const next = Math.min(snapPoint(point.x, horizontal, threshold, grid), right - MIN_DRAG_WIDTH)
+    let next = snapPoint(point.x, horizontal, threshold, grid)
+    next = snapEdgeToBounds(next, origin.left, bangLeft, 'left', { threshold, release: yellowRelease })
+    next = Math.min(next, right - MIN_DRAG_WIDTH)
     left = Math.round(next)
     width = Math.round(right - left)
+  } else if (current.mode === 'top' || current.mode === 'bottom') {
+    // ترازهای هم‌ترازی: لبه‌ی بالا/پایین همه‌ی ماژول‌های همین دیوار
+    // (همسایه‌ی کناری فقط مماس است و افقی هم‌پوشانی ندارد، پس شرط هم‌پوشانی این‌جا غلط بود)
+    const neighbours = []
+    placements.forEach((p) => {
+      if (p.id === current.id) return
+      const bottom = actualBottom(p, { plinth })
+      neighbours.push({ bottom, top: bottom + p.height })
+    })
+    const levels = verticalSnapLevels(neighbours, { floor: lift, ceiling })
+    // باند مغناطیسی ارتفاع: تا ~۵۰mm اطراف تراز می‌چسبد و مقاومت خروج ~۳۰mm است
+    const verticalThreshold = event.altKey ? 0 : Math.max(3, VERTICAL_SNAP_PX * mmPerPx)
+    const verticalRelease = event.altKey ? 0 : Math.max(4, HEIGHT_RELEASE_PX * mmPerPx)
+    const vGrid = event.altKey ? 1 : SNAP_GRID
+    if (current.mode === 'top') {
+      // لبه‌ی بالا: کف ثابت می‌ماند و ارتفاع تغییر می‌کند
+      const top0 = origin.bottom + originHeight
+      const rawTop = top0 + dy
+      // لبه رو به بالا = 'right'، رو به پایین = 'left' (تا در هر دو جهت به تراز همسایه بچسبد)
+      const side = rawTop >= top0 ? 'right' : 'left'
+      const snapped = snapEdgeToBounds(rawTop, top0, levels.tops, side, {
+        threshold: verticalThreshold,
+        release: verticalRelease,
+      })
+      const nextTop = clamp(Math.round(snapped / vGrid) * vGrid, origin.bottom + MIN_MODULE_HEIGHT, Math.max(origin.bottom + MIN_MODULE_HEIGHT, ceiling))
+      height = Math.max(MIN_MODULE_HEIGHT, Math.round(nextTop - origin.bottom))
+      elevation = origin.elevation
+      if (levels.tops.some((b) => Math.abs(b - nextTop) <= 1)) snapY = Math.round(nextTop)
+    } else {
+      // لبه‌ی پایین: تراز پایین و ارتفاع هم‌زمان تغییر می‌کنند (کابینت هوایی که روی زمین نیست)
+      const top0 = origin.bottom + originHeight
+      const rawBottom = origin.bottom + dy
+      const side = rawBottom <= origin.bottom ? 'left' : 'right'
+      const snapped = snapEdgeToBounds(rawBottom, origin.bottom, levels.bottoms, side, {
+        threshold: verticalThreshold,
+        release: verticalRelease,
+      })
+      const nextBottom = clamp(Math.round(snapped / vGrid) * vGrid, lift, Math.max(lift, top0 - MIN_MODULE_HEIGHT))
+      elevation = Math.round(nextBottom - lift)
+      height = Math.max(MIN_MODULE_HEIGHT, Math.round(top0 - nextBottom))
+      if (levels.bottoms.some((b) => Math.abs(b - nextBottom) <= 1)) snapY = Math.round(nextBottom)
+    }
   } else {
-    const next = Math.max(snapPoint(point.x, horizontal, threshold, grid), origin.left + MIN_DRAG_WIDTH)
-    width = Math.round(next - origin.left)
+    let next = Math.max(snapPoint(point.x, horizontal, threshold, grid), origin.left + MIN_DRAG_WIDTH)
+    next = snapEdgeToBounds(next, origin.left + originWidth, bangRight, 'right', { threshold, release: yellowRelease })
+    width = Math.max(MIN_DRAG_WIDTH, Math.round(next - origin.left))
     left = origin.left
   }
 
   const offset = offsetForLeft(left, wall, wallLength, width)
-  const candidate = { ...current.placement, offset, elevation, width }
+  const candidate = { ...current.placement, offset, elevation, width, height }
   const reason = validatePlacement(
     candidate,
     { walls: { [wall]: wallLength }, roomHeight, plinth, crown, placements },
@@ -155,8 +225,9 @@ function nextDragState(current, point, ctx, event) {
   return {
     ...current,
     moved,
-    ghost: { left, elevation, width, height: originHeight, offset },
-    patch: { offset, elevation, width },
+    ghost: { left, elevation, width, height, offset },
+    patch: { offset, elevation, width, height },
+    snapY,
     valid: !reason,
     reason: reason || '',
   }
@@ -165,7 +236,8 @@ function nextDragState(current, point, ctx, event) {
 
 // نمای دوبعدی یک دیوار. مبدأ مختصات در گوشه‌ی پایین-چپ دیوار (کف) است.
 // تعامل: کشیدن ماژول = جابه‌جایی روی دیوار، دسته‌های کناری = تغییر عرض،
-// کلیدهای جهت‌دار = ۱mm (با Shift ۱۰mm)، Alt+چپ/راست = تغییر عرض، Esc = انصراف.
+// دسته‌ی بالا = تغییر ارتفاع (کف ثابت) و دسته‌ی پایین (برای یونیت غیرزمینی) = تراز پایین + ارتفاع،
+// کلیدهای جهت‌دار = ۱mm (با Shift ۱۰mm)، Alt+چپ/راست = تغییر عرض، Alt+بالا/پایین = تغییر ارتفاع، Esc = انصراف.
 export default function LayoutPreview({
   wall = 'front',
   wallLength,
@@ -177,6 +249,8 @@ export default function LayoutPreview({
   placements = [],
   markers = [],
   blockedSpans = [],
+  fillers = [],
+  columns = [],
   selectedId,
   onSelect = () => {},
   onPlacementChange = null,
@@ -320,7 +394,7 @@ export default function LayoutPreview({
     setDrag(next)
   }
 
-  // جابه‌جایی/تغییر عرض ماژول انتخاب‌شده با کلیدهای جهت‌دار
+  // جابه‌جایی/تغییر عرض/تغییر ارتفاع ماژول انتخاب‌شده با کلیدهای جهت‌دار
   function handleKeyDown(event) {
     if (!selectedId || dragRef.current || !onPlacementChange) return
     const target = placements.find((p) => p.id === selectedId)
@@ -329,11 +403,20 @@ export default function LayoutPreview({
     const left = leftEdge(target, wallLength)
     let nextLeft = left
     let width = target.width
+    let height = target.height
     let elevation = target.elevation ?? 0
     if (event.altKey) {
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-      width = clamp(target.width + (event.key === 'ArrowRight' ? step : -step), MIN_DRAG_WIDTH, wallLength)
-      nextLeft = left
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        width = clamp(target.width + (event.key === 'ArrowRight' ? step : -step), MIN_DRAG_WIDTH, wallLength)
+        nextLeft = left
+      } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        // Alt+↑/↓: تغییر ارتفاع از لبه‌ی بالا (کف ثابت می‌ماند)
+        const bottom = elevation + plinthLift(target.moduleId, plinth)
+        const limit = roomHeight - (target.moduleId === 'wall-cabinet' ? crown || 0 : 0) - bottom
+        height = clamp(target.height + (event.key === 'ArrowUp' ? step : -step), MIN_MODULE_HEIGHT, Math.max(MIN_MODULE_HEIGHT, limit))
+      } else {
+        return
+      }
     } else if (event.key === 'ArrowLeft') {
       nextLeft = left - step
     } else if (event.key === 'ArrowRight') {
@@ -344,7 +427,7 @@ export default function LayoutPreview({
       return
     }
     event.preventDefault()
-    const patch = { offset: offsetForLeft(nextLeft, wall, wallLength, width), elevation, width }
+    const patch = { offset: offsetForLeft(nextLeft, wall, wallLength, width), elevation, width, height }
     const reason = validatePlacement(
       { ...target, ...patch },
       { walls: { [wall]: wallLength }, roomHeight, plinth, crown, placements },
@@ -430,6 +513,21 @@ export default function LayoutPreview({
         <rect x={-viewWidth} y={-viewHeight} width={viewWidth * 3} height={viewHeight * 3} fill="#0f172a" />
         <g ref={wallGroupRef} transform={`translate(${padding}, ${padding + roomHeight + dimSpace}) scale(1, -1)`}>
           <rect x={0} y={0} width={wallLength} height={roomHeight} fill="#1e293b" stroke="#94a3b8" strokeWidth={12} />
+        {/* پرکن شکاف کنج: هم‌جنس درب، هم‌سطح خط جلوی کابینت */}
+        {fillers.map((f, i) => (
+          <rect
+            key={`filler-${f.neighbourId || i}-${Math.round(f.left)}`}
+            x={Math.min(f.left, f.left + f.length)}
+            y={f.elevation}
+            width={Math.abs(f.length)}
+            height={f.height}
+            fill="#cbd5e1"
+            stroke="#64748b"
+            strokeWidth={4}
+          >
+            <title>پرکن</title>
+          </rect>
+        ))}
           {plinth > 0 && (
             <rect x={0} y={0} width={wallLength} height={plinth} fill="#334155" stroke="#94a3b8" strokeWidth={4} strokeDasharray="20 12">
               <title>فضای پاخور</title>
@@ -440,6 +538,44 @@ export default function LayoutPreview({
               <title>تاج کابینت هوایی</title>
             </rect>
           ))}
+          {columns.map((column) => {
+            const columnLeft = isFromRight(wall) ? wallLength - column.offset - column.width : column.offset
+            const centerX = columnLeft + column.width / 2
+            const centerY = column.elevation + column.height / 2
+            return (
+              <g key={`column-${column.id}`} style={{ pointerEvents: 'none' }}>
+                <rect
+                  x={columnLeft}
+                  y={column.elevation}
+                  width={column.width}
+                  height={column.height}
+                  fill="#dbeafe"
+                  fillOpacity="0.12"
+                  stroke="#2563eb"
+                  strokeWidth={10}
+                  strokeDasharray="34 22"
+                >
+                  <title>ستون</title>
+                </rect>
+                <text
+                  x={centerX}
+                  y={0}
+                  transform={`translate(${centerX}, ${centerY}) scale(1, -1)`}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={Math.max(30, Math.min(54, column.width / 7, column.height / 10))}
+                  fontWeight="700"
+                  fill="#60a5fa"
+                  stroke="#0f172a"
+                  strokeWidth={8}
+                  paintOrder="stroke"
+                  fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
+                >
+                  ستون
+                </text>
+              </g>
+            )
+          })}
           <line x1={-padding} y1={0} x2={wallLength + padding} y2={0} stroke="#64748b" strokeWidth={8} />
           {/* قرمز: جسم خود دیوار/مانع ثابت؛ این محدوده کاملاً ممنوع است */}
           {blockedSpans.map((span) => (
@@ -483,7 +619,7 @@ export default function LayoutPreview({
                 strokeWidth={8}
                 strokeDasharray="24 14"
               >
-                <title>{`تداخل عمقی با ${span.label}`}</title>
+                <title>{span.blind ? `کنج کور ${span.label} این بازه را اشغال می‌کند` : `تداخل عمقی با ${span.label}`}</title>
               </rect>
               <text
                 x={span.x + span.width / 2}
@@ -690,6 +826,38 @@ export default function LayoutPreview({
                     >
                       <title>کشیدن برای تغییر عرض از لبه‌ی راست</title>
                     </rect>
+                    {/* دسته‌ی تغییر ارتفاع از لبه‌ی بالا (کف ثابت) */}
+                    <rect
+                      x={x + q.width / 2 - Math.max(20, q.width * 0.2)}
+                      y={base + q.height - handle}
+                      width={Math.max(40, q.width * 0.4)}
+                      height={handle}
+                      fill="#22d3ee"
+                      fillOpacity={0.5}
+                      stroke="#cffafe"
+                      strokeWidth={4}
+                      style={{ cursor: 'ns-resize' }}
+                      onPointerDown={(event) => startDrag(event, p, 'top', x, base)}
+                    >
+                      <title>کشیدن برای تغییر ارتفاع از لبه‌ی بالا</title>
+                    </rect>
+                    {/* دسته‌ی پایین فقط برای یونیتی که روی زمین نیست (کابینت هوایی) */}
+                    {(q.elevation ?? 0) > 0 && (
+                      <rect
+                        x={x + q.width / 2 - Math.max(20, q.width * 0.2)}
+                        y={base - handle}
+                        width={Math.max(40, q.width * 0.4)}
+                        height={handle}
+                        fill="#22d3ee"
+                        fillOpacity={0.5}
+                        stroke="#cffafe"
+                        strokeWidth={4}
+                        style={{ cursor: 'ns-resize' }}
+                        onPointerDown={(event) => startDrag(event, p, 'bottom', x, base)}
+                      >
+                        <title>کشیدن برای تغییر ارتفاع از لبه‌ی پایین</title>
+                      </rect>
+                    )}
                   </g>
                 )}
               </g>
@@ -698,6 +866,18 @@ export default function LayoutPreview({
 
           {drag && (
             <g style={{ pointerEvents: 'none' }}>
+              {/* خط راهنما روی ترازی که ارتفاع در این لحظه به آن قفل شده است */}
+              {drag.snapY != null && (
+                <line
+                  x1={0}
+                  y1={drag.snapY}
+                  x2={wallLength}
+                  y2={drag.snapY}
+                  stroke="#f59e0b"
+                  strokeWidth={10}
+                  strokeDasharray="48 28"
+                />
+              )}
               <rect
                 x={drag.ghost.left}
                 y={drag.ghost.elevation + plinthLift(drag.moduleId, plinth)}
@@ -723,10 +903,10 @@ export default function LayoutPreview({
                 fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
               >
                 {[
-                  drag.mode === 'move' ? 'جابه‌جایی' : 'تغییر عرض',
+                  drag.mode === 'move' ? 'جابه‌جایی' : drag.mode === 'left' || drag.mode === 'right' ? 'تغییر عرض' : 'تغییر ارتفاع',
                   `عرض ${num(drag.ghost.width)}`,
+                  `ارتفاع ${num(drag.ghost.height)}`,
                   `از کف ${num(drag.ghost.elevation + plinthLift(drag.moduleId, plinth))}`,
-                  `${wall === 'right' ? 'از ابتدای دیوار (راست)' : 'از ابتدای دیوار'} ${num(drag.ghost.offset)}`,
                 ].join(' · ')}
               </text>
               {!drag.valid && drag.reason && (
@@ -852,12 +1032,13 @@ export default function LayoutPreview({
       {onPlacementChange && (
         <p className="hint">
           ماژول را بکشید تا روی دیوار جابه‌جا شود؛ خودش به لبه‌ی ماژول‌های همسایه و انتهای دیوار می‌چسبد. دسته‌های آبی
-          کنار ماژول انتخاب‌شده عرض را تغییر می‌دهند. Alt یعنی بدون چسبیدن، Esc انصراف، و با انتخاب ماژول کلیدهای جهت‌دار
+          کنار ماژول انتخاب‌شده عرض را تغییر می‌دهند و لبه‌ی ماژول به مرز محدوده‌ی زرد مماس می‌چسبد؛ با ادامه‌ی درگ
+          از آن مرز رد می‌شود. Alt یعنی بدون چسبیدن، Esc انصراف، و با انتخاب ماژول کلیدهای جهت‌دار
           آن را ۱mm (Shift: ۱۰mm) جابه‌جا و Alt+چپ/راست عرضش را عوض می‌کند. جای نامعتبر قرمز می‌شود و رها نمی‌شود.
         </p>
       )}
       {adjacentSpans.length > 0 && (
-        <p className="hint">هاشور زرد: محدوده‌ای که عمق یونیت دیوار مجاور ممکن است با ماژول این دیوار تداخل داشته باشد.</p>
+        <p className="hint">هاشور زرد: محدوده‌ای که عمق یونیت دیوار مجاور — یا یونیت کنج کور آن دیوار — در آن با کابینت‌های این دیوار تداخل دارد.</p>
       )}
       {blockedSpans.length > 0 && (
         <p className="hint">

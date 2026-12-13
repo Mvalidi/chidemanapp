@@ -18,9 +18,35 @@ const COLORS = {
 // مرز واقعی قطعه روی ورق. قطعه‌ی کمانی با همان کمان رسم می‌شود؛
 // اگر قطعه ۹۰ درجه چرخیده روی ورق نشسته باشد، مرز هم با آن می‌چرخد.
 function outlineOf(p) {
-  if (!p.arc || !Array.isArray(p.arc.outline) || p.arc.outline.length < 3) return null
-  const pts = p.arc.outline.map(([x, y]) => (p.swap ? [p.arc.width - y, x] : [x, y]))
+  const outline = p.outline || (p.arc && Array.isArray(p.arc.outline) ? p.arc.outline : null)
+  if (!outline || outline.length < 3) return null
+  const pts = outline.map(([x, y]) => (p.swap ? [p.width - y, x] : [x, y]))
   return pts.map(([x, y]) => `${p.x + x},${p.y + y}`).join(' ')
+}
+
+// برش‌های داخلی قطعه (جای سینک/گاز) روی ورق. مثل مرز قطعه، اگر قطعه ۹۰ درجه چرخیده باشد
+// مختصات برش هم با آن می‌چرخد.
+function holesOf(p) {
+  const holes = Array.isArray(p.holes) ? p.holes : []
+  return holes.map((h, index) => {
+    const x0 = Number(h.x0) || 0
+    const x1 = Number(h.x1) || 0
+    const y0 = Number(h.y0) || 0
+    const y1 = Number(h.y1) || 0
+    const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => (p.swap ? [p.width - y, x] : [x, y]))
+    const xs = pts.map((q) => q[0])
+    const ys = pts.map((q) => q[1])
+    const minX = Math.min(...xs)
+    const minY = Math.min(...ys)
+    return {
+      key: `${h.moduleId || 'hole'}-${index}`,
+      name: h.name || 'سینک/گاز',
+      x: p.x + minX,
+      y: p.y + minY,
+      w: Math.max(1, Math.max(...xs) - minX),
+      h: Math.max(1, Math.max(...ys) - minY),
+    }
+  })
 }
 
 // لبه‌های نواردار قطعه روی نقشه‌ی ورق. اگر قطعه ۹۰ درجه چرخیده باشد (swap)، همان چرخش
@@ -98,6 +124,7 @@ function SheetSvg({ sheet, size, material }) {
       ))}
       {sheet.placements.map((p, i) => {
         const pts = outlineOf(p)
+        const holes = holesOf(p)
         const badge = Math.max(26, Math.min(46, Math.min(p.w, p.h) / 5))
         return (
           <g key={i}>
@@ -106,6 +133,21 @@ function SheetSvg({ sheet, size, material }) {
             ) : (
               <rect className="piece" x={p.x} y={p.y} width={p.w} height={p.h} fill={color.fill} stroke={color.stroke} strokeWidth={4} />
             )}
+            {holes.map((h) => (
+              <rect
+                key={h.key}
+                x={h.x}
+                y={h.y}
+                width={h.w}
+                height={h.h}
+                fill="none"
+                stroke="#dc2626"
+                strokeWidth={4}
+                strokeDasharray="16 10"
+              >
+                <title>{`برش ${h.name}: ${Math.round(h.w)}×${Math.round(h.h)} mm`}</title>
+              </rect>
+            ))}
             {p.w > 320 && p.h > 150 && (
               <text
                 className="piece-label"
