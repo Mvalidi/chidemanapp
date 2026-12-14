@@ -1,8 +1,8 @@
 import { wallLabel, isBuiltModule, hasBottomPanel, boxPanels, countertopRuns, plinthSheetRuns, crownBands, wallCutRects, columnNotches, leftEdge, allFillers, actualBottom } from './layout.js'
 import { createId } from './storage.js'
-import { isCabinetModule, isBaseCabinet, isDrainer, cabinetPartRows, cabinetPieces } from './cabinet.js'
+import { isCabinetModule, isBaseCabinet, isDrainer, cabinetPartRows, cabinetPieces, handleFit } from './cabinet.js'
 import { frontLength, cornerPiece, curveInfo } from './curve.js'
-import { DEFAULT_GAPS, DEFAULT_TIES } from './storage.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, backGrooveOf } from './storage.js'
 
 // ضخامت پیش‌فرض ورق بدنه (mm) وقتی ورق بدنه انتخاب نشده باشد
 export const DEFAULT_BODY_THICKNESS = 18
@@ -43,7 +43,7 @@ export const MATERIAL_LABELS = {
 // - کابینت‌ها: قطعات داخلی و درب/کشو طبقات از cabinet.js
 // - کابینت زمینی: دو قید بالای بدنه (لبه‌ی جلو و لبه‌ی انتهایی) برای اتصال بدنه‌های مجاور
 // - بقیه‌ی ماژول‌ها با جلو: یک درب روی کل جلو
-export function generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES) {
+export function generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE) {
   const parts = []
 
   layout.placements.forEach((pm) => {
@@ -78,6 +78,12 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
       const notches = localNotches(layout, pm.wall, baseLeft, u0, u1, w0, w1, v0, v1)
       return notches.length ? { notches } : {}
     }
+    // شیار ورق پشت: روی بغل چپ، بغل راست و کف (سقف شیار ندارد).
+    // پنل باید جای کافی داشته باشد: شیار + ورق پشت باید داخل عمق بماند و عمق شیار کمتر از ضخامت پنل باشد.
+    const groove = backGrooveOf(backGroove)
+    const grooveOn = groove.enabled && panels.sides !== false && groove.inset + groove.width < depth - 1 && groove.depth < t - 1
+    // `at` = فاصله‌ی شیار از لبه‌ی عقبِ همین تکه (بعد از کم‌کردن برش دیوار)
+    const grooveOf = (at) => (grooveOn && at >= 0 ? { grooves: [{ at: Math.round(at), width: groove.width, depth: groove.depth }] } : {})
     const panelRows = (partName, u0, u1, w0, w1, material = 'body', extra = {}) => {
       const bottom = actualBottom(pm, layout)
       const panelBottom = partName === 'سقف' ? bottom + height - t : bottom
@@ -91,10 +97,11 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
       })
     }
     // بغل‌ها در صفحه‌ی برش، ارتفاع × عمق هستند؛ برش مانع فقط عمق/بازه‌ی محل را کم می‌کند.
+    // شیار ورق پشت روی بغل‌ها هم هست: ۲۰mm از لبه‌ی عقب، به عمق ۸mm در ضخامت بغل.
     const depthPanelRows = (partName, u0, u1, depth, material = 'body', extra = {}) => {
       const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, depth, { v0: actualBottom(pm, layout), v1: actualBottom(pm, layout) + height, ignoreColumns: true })
       const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0: 0, w1: depth }]
-      ranges.forEach((cut) => row(partName, height, cut.w1 - cut.w0, 1, material, false, { ...extra, ...notchInfo(u0, u1, 0, depth) }))
+      ranges.forEach((cut) => row(partName, height, cut.w1 - cut.w0, 1, material, false, { ...extra, ...grooveOf(groove.inset - cut.w0), ...notchInfo(u0, u1, 0, depth) }))
     }
     const backPanelRows = (partName, u0, u1, panelHeight, panelDepth, material = 'back', extra = {}) => {
       const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, panelDepth, { v0: actualBottom(pm, layout), v1: actualBottom(pm, layout) + panelHeight, ignoreColumns: true })
@@ -119,24 +126,31 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
       })
     }
     // کف کلی: آب‌چکان (در پایین‌ترین طبقه) کف ندارد؛ همان قاعده‌ی نمای سه‌بعدی
-    const cab = isCabinetModule(pm.moduleId) ? cabinetPieces(pm, t, gaps) : null
+    const cab = isCabinetModule(pm.moduleId) ? cabinetPieces(pm, t, gaps, handleProfile) : null
+    // دستگیره‌ی مخفی کابینت زمینی: نوار L داخل بالاترین ۵۰ میلی‌متر بدنه می‌نشیند، پس سقف به اندازه‌ی
+    // ضخامت نوار و بیرون‌زدگی‌اش عقب می‌رود (وگرنه پروفیل با سقف و قید جلو تداخل می‌کند).
+    const handle = handleFit(pm, handleProfile)
+    const topDepth = handle.baseRecess ? Math.max(1, depth - handle.projection - handle.thickness) : depth
     const hasBottom = cab ? cab.bottomInset > 0 : hasBottomPanel(pm.moduleId)
     // طول کف و سقف روی لبه‌ی جلو: برای ماژول خمیده طول کمان جلو، برای بقیه عرض داخلی یونیت
     // (بدون بغل، کف و سقف تمام‌عرض می‌شوند)
-    if (hasBottom) panelRows('کف', t, width - t, 0, depth)
-    if (topInset) panelRows('سقف', t, width - t, 0, depth)
-    if (pm.hasBack) backPanelRows('پشت', t, width - t, height - t - topInset * t, t)
+    if (hasBottom) panelRows('کف', t, width - t, 0, depth, 'body', grooveOn ? grooveOf(groove.inset) : {})
+    if (topInset) panelRows('سقف', t, width - t, 0, topDepth)
+    // ورق پشت داخل شیار بغل‌ها و کف می‌نشیند، پس به اندازه‌ی عمق شیار بزرگ‌تر بریده می‌شود
+    const backSidePad = grooveOn && panels.sides ? groove.depth : 0
+    const backBottomPad = grooveOn && hasBottom ? groove.depth : 0
+    if (pm.hasBack) backPanelRows('پشت', t - backSidePad, width - t + backSidePad, height - t - topInset * t + backBottomPad, t)
 
     // قید: نوار بین دو بغل، طول = عرض داخلی یونیت، برای جبران پشت ۳ میلی:
-    // - کابینت زمینی: ۲ عدد در لبه‌ی بالای بدنه (یکی لبه‌ی جلو، یکی لبه‌ی انتهایی)
+    // - کابینت زمینی: ۳ عدد؛ یکی در لبه‌ی جلوی بالا و دو تا در لبه‌ی پشتی (بالا و پایین)
     // - آب‌چکان (طبقه‌ی کابینت هوایی که کفش حذف می‌شود): ۱ عدد در سقف همان طبقه، چسبیده به لبه‌ی جلویی،
     //   تا لولا و کپسولی روی قید نصب شوند
     // ماژول خمیده فعلاً قید نمی‌گیرد (هندسه‌ی نوار در آن با بدنه یکی نیست)؛ کنج گرد مثل یونیت ساده است.
     if (ties && ties.enabled !== false && !curveInfo(pm).on) {
       const tieWidth = Math.min(Math.max(1, Number(ties.width) || DEFAULT_TIES.width), depth)
       const tieLen = Math.max(1, width - 2 * t)
-      // نوار قید نوار لبه نمی‌خورد: edges = 0 (جلو و عقب در یک ردیف با تعداد ۲ می‌آیند)
-      if (isBaseCabinet(pm)) row('قید', tieLen, tieWidth, 2, 'body', false, { edges: 0 })
+      // نوار قید نوار لبه نمی‌خورد: edges = 0 (جلو و عقب‌ها در یک ردیف با تعداد ۳ می‌آیند)
+      if (isBaseCabinet(pm)) row('قید', tieLen, tieWidth, 3, 'body', false, { edges: 0 })
       const drainers = (cab ? cab.floors : []).filter(isDrainer).length
       if (drainers > 0) row('قید آب‌چکان', tieLen, tieWidth, drainers, 'body', false, { edges: 0 })
     }
@@ -148,7 +162,15 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
         gaps,
         (pc) => wallCutRects(layout, pm.wall, baseLeft + pc.u[0], baseLeft + pc.u[1], pc.w[0], pc.w[1], { ignoreColumns: true }),
         (pc) => localNotches(layout, pm.wall, baseLeft, pc.u[0], pc.u[1], pc.w[0], pc.w[1], pc.v[0], pc.v[1]),
+        handleProfile,
       ).forEach((r) => row(r.partName, r.length, r.width, r.quantity, r.material, false, { notches: r.notches, outline: uOutline(r.length, r.width, r.notches) }))
+      // پروفیل دستگیره‌ی مخفی کابینت زمینی: دو نوار MDF (عمودی ۵۰ و برگشت افقی ۲۰) بین دو بغل،
+      // همان قطعاتی که در سه‌بعدی به شکل یک منشور L دیده می‌شوند. ورق بدنه، نوار لبه نمی‌خورد.
+      if (handle.baseRecess && height > handle.baseHeight + 2 * t && depth > handle.projection + handle.thickness + 40) {
+        const stripLen = Math.max(1, Math.round(frontLength(pm, t, width - t)))
+        row('دستگیره مخفی L (نوار عمودی)', stripLen, handle.baseHeight, 1, 'body', false, { edges: 0 })
+        row('دستگیره مخفی L (برگشت افقی)', stripLen, handle.projection, 1, 'body', false, { edges: 0 })
+      }
     } else if (pm.hasFront) {
       row('درب', height, Math.max(1, frontLength(pm, 0, width)), 1, 'facade', true)
     }

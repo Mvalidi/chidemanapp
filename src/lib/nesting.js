@@ -222,6 +222,7 @@ function nestMaterial(material, items, sheet, preferSwap = false) {
       arc: it.arc || null,
       outline: it.outline || null,
       holes: it.holes || null,
+      grooves: it.grooves || [],
       swap: Boolean(it.swap),
       // چرخش قطعه روی ورق و وجه‌های نوار
       rot: it.swap ? 90 : 0,
@@ -370,6 +371,8 @@ export function nestParts(parts, sheetMap) {
         edges: p.edges,
         arc: p.arc || null,
         notches: p.notches || [],
+        // شیار ورق پشت روی همین قطعه (بغل/کف): فاصله از لبه‌ی عقب، عرض و عمق
+        grooves: p.grooves || [],
         outline: p.outline || null,
         // ورق اختصاصی قطعه (خالی = ورق پیش‌فرض همان نوع)؛ برای جور کردن کد قطعه در لیست برش
         sheetId: ownSheet || '',
@@ -441,7 +444,14 @@ export function nestParts(parts, sheetMap) {
 // این همان لیستی است که اپراتور اره می‌خواند (۷۲۰×۶۰۰ — ۴ عدد).
 // کلید مشترک ردیف تجمیعی و قطعه‌ی چیده‌شده؛ با همین کلید کد قطعه (B-1، F-3، …) به ردیف می‌رسد.
 export function aggregateKey(row) {
-  return `${row.material}|${Number(row.length)}|${Number(row.width)}|${row.grain || 'none'}|${canonicalEdges(row.edges, row.material)}|${row.sheetId || ''}`
+  return `${row.material}|${Number(row.length)}|${Number(row.width)}|${row.grain || 'none'}|${canonicalEdges(row.edges, row.material)}|${row.sheetId || ''}|${grooveKey(row.grooves)}`
+}
+
+// امضای شیارهای یک قطعه؛ قطعه‌ی شیاردار نباید با قطعه‌ی بدون شیار در لیست تجمیعی یکی شود
+export function grooveKey(grooves) {
+  return (grooves || [])
+    .map((g) => `${Math.round(Number(g.at) || 0)}x${Math.round(Number(g.width) || 0)}x${Math.round(Number(g.depth) || 0)}`)
+    .join(',')
 }
 
 // کد قطعه‌های چیده‌شده به تفکیک کلید بالا؛ لیست برش با این کدها به برچسب قطعات و نقشه‌ی ورق وصل می‌شود.
@@ -465,7 +475,9 @@ export function aggregateParts(parts) {
   ;(parts || []).forEach((p) => {
     if (!p || !(Number(p.length) > 0) || !(Number(p.width) > 0)) return
     const edges = canonicalEdges(p.edges, p.material)
-    const key = `${p.material}|${p.length}|${p.width}|${p.grain || 'none'}|${edges}|${p.sheetId || ''}`
+    // قطعه‌ی شیاردار (بغل/کف) با قطعه‌ی هم‌اندازه‌ی بدون شیار یکی جمع نمی‌شود
+    const grooves = Array.isArray(p.grooves) ? p.grooves : []
+    const key = `${p.material}|${p.length}|${p.width}|${p.grain || 'none'}|${edges}|${p.sheetId || ''}|${grooveKey(grooves)}`
     let row = map.get(key)
     if (!row) {
       row = {
@@ -475,6 +487,7 @@ export function aggregateParts(parts) {
         width: Number(p.width),
         grain: p.grain || 'none',
         edges,
+        grooves,
         sheetId: p.sheetId || null,
         count: 0,
         modules: new Set(),

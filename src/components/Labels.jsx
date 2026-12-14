@@ -32,6 +32,7 @@ export default function Labels({
             dims: p.dims,
             edges: p.edges,
             edgeCount: p.edgeCount,
+            grooves: p.grooves || [],
             material: m.material,
             sheetName: m.sheetName || '',
             sheetIndex: sheet.index,
@@ -118,6 +119,11 @@ export default function Labels({
                     {!compact && <span>{l.sheetName || `ورق ${l.sheetIndex}`}</span>}
                   </div>
                   <div className="label-edges">{edgeText}</div>
+                  {l.grooves.length > 0 && (
+                    <div className="label-edges">
+                      شیار پشت: {l.grooves.map((g) => `${Math.round(g.width)}×${Math.round(g.depth)} در ${Math.round(g.at)}mm از لبه`).join('، ')}
+                    </div>
+                  )}
                 </div>
               )
             })}

@@ -1,9 +1,9 @@
 import * as THREE from 'three'
-import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, plinthLift, plinthSheetRuns, crownSheetRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShape, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation } from './layout.js'
-import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf } from './cabinet.js'
+import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, plinthLift, plinthSheetRuns, crownSheetRuns, countertopRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShape, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation } from './layout.js'
+import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf, handleFit } from './cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece, bowOfPlacement, CORNER_FLAP } from './curve.js'
 import { MARKER_STYLE } from './hardware.js'
-import { DEFAULT_GAPS, DEFAULT_TIES } from './storage.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, backGrooveOf } from './storage.js'
 import { isApplianceModule } from './modules.js'
 import { roomGeometry } from './room.js'
 import { buildAppliance } from './appliances3d.js'
@@ -316,6 +316,26 @@ function writeBox(group, p, wallLength, space, layout) {
         const n = columns[0]
         return addUBox(group, size, center, color, { from: n.from - cut.u0, to: n.to - cut.u0, depthTo: n.depthTo - cut.w0 }, { placementId: p.id, label: p.name, pieceKey: opts.pieceKey })
       }
+      // شیار ورق پشت: همان پنل یک‌تکه می‌ماند و فقط مقطعش شیار می‌خورد (نه برش/چند تکه)
+      if (opts.groove) {
+        const g = opts.groove
+        const su = Math.max(1, size[0])
+        const sv = Math.max(1, size[1])
+        const sw = Math.max(1, size[2])
+        if (g.axis === 'u') {
+          const x0 = g.from - cut.w0 - sw / 2
+          const x1 = g.to - cut.w0 - sw / 2
+          if (x0 > -sw / 2 + 0.5 && x1 < sw / 2 - 0.5 && g.depth < sv - 1) {
+            return addPrism(group, size, center, bottomGrooveProfile(sv, sw, x0, x1, g.depth), 'u', color, { placementId: p.id, label: p.name, ...opts })
+          }
+        } else {
+          const y0 = g.from - cut.w0 - sw / 2
+          const y1 = g.to - cut.w0 - sw / 2
+          if (y0 > -sw / 2 + 0.5 && y1 < sw / 2 - 0.5 && g.depth < su - 1) {
+            return addPrism(group, size, center, sideGrooveProfile(su, sw, y0, y1, g.depth, g.side), 'v', color, { placementId: p.id, label: p.name, ...opts })
+          }
+        }
+      }
       return addBox(group, size, center, color, { placementId: p.id, label: p.name, ...opts })
     })
   }
@@ -339,46 +359,195 @@ function hasFrontFacade(moduleId) {
   return FRONTED_BODIES.includes(moduleId)
 }
 
-// ماژول بدنه‌دار بدون طبقه‌بندی چندطبقه (جزیره، تی‌وی وال، کمد دیواری، کمد ایستاده، باکس‌ها):
+// شیار ورق پشت در سه‌بعدی: عرض شیار = ضخامت ورق پشت، عمق ۸ میلی در ضخامت بغل/کف،
+// فاصله‌ی ۲۰ میلی از لبه‌ی عقب. اگر جای کافی نباشد (عمق کم یا پنل نازک) شیار رسم نمی‌شود.
+function backGrooveFit(groove, depth, t) {
+  const g = backGrooveOf(groove)
+  const room = g.inset + g.width < depth - 1 && g.depth < t - 1
+  return { ...g, on: g.enabled && room }
+}
+
+// منشور یک‌تکه از یک مقطع دوبعدی؛ برای پنلی که داخلش شیار کنده شده است (یک قطعه، نه چند تکه).
+// axis = 'v': مقطع در صفحه‌ی (طول، عمق) و اکسترود در راستای ارتفاع (بغل‌ها)
+// axis = 'u': مقطع در صفحه‌ی (عمق، ارتفاع) و اکسترود در راستای طول (کف)
+function addPrism(group, size, center, profile, axis, color, opts = {}) {
+  const dims = size.map((v) => Math.max(1, Number(v) || 0))
+  const length = Math.max(1, axis === 'u' ? dims[0] : dims[1])
+  const points = profile.map(([x, y]) => new THREE.Vector2(x, y))
+  // پادساعتگرد تا نرمال وجه‌ها رو به بیرون بماند
+  const shape = new THREE.Shape(THREE.ShapeUtils.isClockWise(points) ? [...points].reverse() : points)
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: length, bevelEnabled: false, curveSegments: 1 })
+  if (axis === 'u') {
+    geometry.rotateY(-Math.PI / 2)
+    geometry.translate(length / 2, 0, 0)
+  } else {
+    geometry.rotateX(Math.PI / 2)
+    geometry.translate(0, length / 2, 0)
+  }
+  const layer = Number(opts.offset) || 0
+  const opacity = opts.opacity === undefined ? 1 : opts.opacity
+  const material = new THREE.MeshStandardMaterial({
+    color,
+    roughness: opts.roughness ?? 0.78,
+    metalness: opts.metalness ?? 0.04,
+    transparent: opacity < 1 || Boolean(opts.transparent),
+    opacity,
+    depthWrite: opts.depthWrite === undefined ? true : opts.depthWrite,
+    polygonOffset: layer > 0,
+    polygonOffsetFactor: layer,
+    polygonOffsetUnits: layer,
+  })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.position.set(center[0], center[1], center[2])
+  mesh.castShadow = opts.castShadow !== false
+  mesh.receiveShadow = true
+  if (opts.placementId) mesh.userData.placementId = opts.placementId
+  if (opts.label || opts.name) mesh.userData.name = opts.name || opts.label
+  if (opts.pieceKey) mesh.userData.pieceKey = opts.pieceKey
+  if (opts.isDoor) mesh.userData.isDoor = true
+  group.add(mesh)
+  if (opts.edges !== false) {
+    const edges = addEdges(geometry)
+    edges.position.copy(mesh.position)
+    edges.userData = { ...mesh.userData }
+    group.add(edges)
+  }
+  return mesh
+}
+
+// مقطع بغل با شیار روی وجه داخلی؛ side = 'max' بغل چپ (وجه داخلی رو به +u)، 'min' بغل راست
+function sideGrooveProfile(su, sw, y0, y1, depth, side) {
+  const x = su / 2
+  const inner = x - depth
+  const pts = [
+    [-x, -sw / 2],
+    [x, -sw / 2],
+    [x, y0],
+    [inner, y0],
+    [inner, y1],
+    [x, y1],
+    [x, sw / 2],
+    [-x, sw / 2],
+  ]
+  return side === 'min' ? pts.map(([a, b]) => [-a, b]) : pts
+}
+
+// مقطع کف با شیار روی وجه بالایی (شیار در راستای طول کف کشیده می‌شود)
+function bottomGrooveProfile(sv, sw, x0, x1, depth) {
+  const y = sv / 2
+  const floor = y - depth
+  return [
+    [-sw / 2, -y],
+    [sw / 2, -y],
+    [sw / 2, y],
+    [x1, y],
+    [x1, floor],
+    [x0, floor],
+    [x0, y],
+    [-sw / 2, y],
+  ]
+}
+
+// مسیر مشترک پنل‌های بدنه (بغل، کف، سقف) با/بدون شیار ورق پشت
+function bodyPanel(box, p, u0, u1, v0, v1, w0, w1, color, label, groove = null, extra = {}) {
+  box(u0, u1, v0, v1, w0, w1, color, { name: `${p.name} · ${label}`, ...(groove ? { groove } : {}), ...extra })
+}
+
+// شیار بغل: از لبه‌ی عقب پنل به فاصله‌ی inset و روی وجه داخلی (side: max = بغل چپ)
+function sideGrooveSpec(g, side) {
+  return { axis: 'v', side, from: g.inset, to: g.inset + g.width, depth: g.depth }
+}
+
+// شیار کف: از لبه‌ی عقب به فاصله‌ی inset و روی وجه بالایی
+function bottomGrooveSpec(g) {
+  return { axis: 'u', from: g.inset, to: g.inset + g.width, depth: g.depth }
+}
+
+// ورق پشت: با شیار، داخل بغل‌ها و کف می‌نشیند و ضخامت واقعی‌اش (۳ میلی) رسم می‌شود
+function backPanelBox(box, p, W, H, D, t, color, g, sidesOn, bottomOn, topOn) {
+  const thickness = g.on ? g.width : t
+  const u0 = sidesOn && g.on ? t - g.depth : t
+  const u1 = sidesOn && g.on ? W - t + g.depth : W - t
+  const v0 = bottomOn && g.on ? t - g.depth : 0
+  const v1 = topOn ? H - t : H
+  const w0 = g.on ? g.inset : 0
+  box(u0, u1, v0, v1, w0, w0 + thickness, color, { name: `${p.name} · پشت`, offset: DEPTH_BACK })
+}
+
 // بغل، کف، سقف و پشت ورقی؛ کمدها یک نمای سراسری هم دارند ولی باکس‌ها نه (لوازم داخلشان دیده می‌شود).
-function addBodyOnly(group, p, wallLength, space, colors, t, layout) {
+function addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove = DEFAULT_BACK_GROOVE) {
   const { width: W, height: H, depth: D } = p
   const box = writeBox(group, p, wallLength, space, layout)
   const part = (label, extra = {}) => ({ name: `${p.name} · ${label}`, ...extra })
   const topOn = hasTopPanel(p.moduleId)
-  box(0, t, 0, H, 0, D, colors.body, part('بغل چپ'))
-  box(W - t, W, 0, H, 0, D, colors.body, part('بغل راست'))
-  if (hasBottomPanel(p.moduleId)) box(t, W - t, 0, t, 0, D, colors.body, part('کف', { uShape: true }))
+  const bottomOn = hasBottomPanel(p.moduleId)
+  const g = backGrooveFit(backGroove, D, t)
+  bodyPanel(box, p, 0, t, 0, H, 0, D, colors.body, 'بغل چپ', g.on ? sideGrooveSpec(g, 'max') : null)
+  bodyPanel(box, p, W - t, W, 0, H, 0, D, colors.body, 'بغل راست', g.on ? sideGrooveSpec(g, 'min') : null)
+  if (bottomOn) bodyPanel(box, p, t, W - t, 0, t, 0, D, colors.body, 'کف', g.on ? bottomGrooveSpec(g) : null, { uShape: true })
   if (topOn) box(t, W - t, H - t, H, 0, D, colors.body, part('سقف'))
-  box(t, W - t, t, topOn ? H - t : H, 0, t, colors.back, part('پشت', { offset: DEPTH_BACK }))
+  backPanelBox(box, p, W, H, D, t, colors.back, g, true, bottomOn, topOn)
   if (hasFrontFacade(p.moduleId)) box(0, W, 0, H, D, D + t, colors.facade, part('نما', { offset: DEPTH_FACADE, isDoor: true }))
 }
 
+// پروفیل دستگیره‌ی مخفی L: نوار عمودی baseHeight زیر صفحه که projection عقب‌تر از رویه‌ی درب
+// می‌نشیند و برگشت افقی projection در پایینش به سمت درب می‌آید. یک منشور یک‌تکه با مقطع L
+// رسم می‌شود (نه دو مکعب) تا نقشه‌ی انفجاری آن را یک قطعه ببیند.
+function addHiddenHandle(group, p, wallLength, space, color, handle, D, W, H, t) {
+  const thk = Math.max(1, handle.thickness)
+  const h = Math.max(thk + 1, handle.baseHeight)
+  const P = Math.max(1, handle.projection)
+  const lift = (Number(p.elevation) || 0) + plinthLift(p.moduleId, space && space.plinth)
+  const { size, center } = localBox(p, wallLength, space, [t, W - t], [H - h + lift, H + lift], [D - P - thk, D])
+  const sx = Math.max(1, size[2]) / 2
+  const sy = Math.max(1, size[1]) / 2
+  const profile = [
+    [-sx, -sy],
+    [sx, -sy],
+    [sx, -sy + thk],
+    [-sx + thk, -sy + thk],
+    [-sx + thk, sy],
+    [-sx, sy],
+  ]
+  return addPrism(group, size, center, profile, 'u', color, {
+    name: `${p.name} · دستگیره مخفی L`,
+    offset: DEPTH_TIE,
+  })
+}
+
 // بدنه‌ی صاف: بغل، کف، سقف، پشت، درب/کشو و قطعات داخلی
-function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null) {
+function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE) {
   const { width: W, height: H, depth: D } = p
   const box = writeBox(group, p, wallLength, space, layout)
   const blind = blindInfo(p)
   const floors = floorsOf(p)
   const use = panels || { sides: true, top: hasTopPanel(p.moduleId), bottom: hasBottomPanel(p.moduleId) }
   const curved = curveInfo(p).on
+  const sidesOn = use.sides !== false
+  // باکس بین دو کابینت بغل ندارد، پس شیار هم معنا ندارد
+  const g = sidesOn ? backGrooveFit(backGroove, D, t) : { ...backGrooveOf(backGroove), on: false }
+  // دستگیره‌ی مخفی: نوار L داخل بالاترین ۵۰ میلی‌متر بدنه می‌نشیند، پس سقف و قید جلو
+  // به اندازه‌ی ضخامت نوار و بیرون‌زدگی‌اش عقب می‌روند تا با پروفیل تداخل نکنند.
+  const handle = handleFit(p, handleProfile)
+  const setback = handle.baseRecess ? Math.min(Math.max(0, D - 4 * t), handle.projection + handle.thickness) : 0
+  const topDepth = Math.max(1, D - setback)
 
   // هر پنل نام خودش را دارد؛ نقشه‌ی انفجاری قطعه‌ها را با همین نام از هم جدا می‌کند
   const part = (label, extra = {}) => ({ name: `${p.name} · ${label}`, ...extra })
-  if (use.sides !== false) {
-    box(0, t, 0, H, 0, D, colors.body, part('بغل چپ'))
-    box(W - t, W, 0, H, 0, D, colors.body, part('بغل راست'))
+  if (sidesOn) {
+    bodyPanel(box, p, 0, t, 0, H, 0, D, colors.body, 'بغل چپ', g.on ? sideGrooveSpec(g, 'max') : null)
+    bodyPanel(box, p, W - t, W, 0, H, 0, D, colors.body, 'بغل راست', g.on ? sideGrooveSpec(g, 'min') : null)
   }
   const bottomOn = use.bottom !== false && !isDrainer(floors[0])
   const topOn = use.top !== false
-  if (bottomOn) box(t, W - t, 0, t, 0, D, colors.body, part('کف', { uShape: true }))
-  if (topOn) box(t, W - t, H - t, H, 0, D, colors.body, part('سقف'))
-  // پشت‌بند داخل بغل‌ها و بین کف/سقف
-  box(t, W - t, bottomOn ? t : 0, topOn ? H - t : H, 0, t, colors.back, part('پشت', { offset: DEPTH_BACK }))
+  if (bottomOn) bodyPanel(box, p, t, W - t, 0, t, 0, D, colors.body, 'کف', g.on ? bottomGrooveSpec(g) : null, { uShape: true })
+  if (topOn) box(t, W - t, H - t, H, 0, topDepth, colors.body, part('سقف'))
+  // پشت‌بند داخل شیار بغل‌ها و کف (یا بین بغل‌ها وقتی شیار خاموش است)
+  backPanelBox(box, p, W, H, D, t, colors.back, g, sidesOn, bottomOn, topOn)
 
   // قطعات داخلی از cabinet.js (قفسه، تقسیم، بدنه‌ی کشو، نمای کشو، درب آب‌چکان).
   // کلید هر قطعه `piece-i` است تا نقشه‌ی انفجاری همان قطعه را بشناسد.
-  cabinetPieces(p, t, gaps).pieces.forEach((pc, i) => {
+  cabinetPieces(p, t, gaps, handleProfile).pieces.forEach((pc, i) => {
     const color = pc.material === 'facade' ? colors.facade : pc.material === 'back' ? colors.back : colors.body
     const opts = {
       pieceKey: `piece-${i}`,
@@ -401,19 +570,34 @@ function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_
     box(blind.blind[0], blind.blind[1], 0, H, D, D + t, colors.facade, { offset: DEPTH_FACADE, name: `${p.name} · پنل کنج کور` })
   }
 
-  // قید (نوار اتصال) کابینت زمینی: دو نوار افقی بالا، جلو و عقب
+  // قید (نوار اتصال) کابینت زمینی: یک قید در لبه‌ی جلوی بالا و دو قید در لبه‌ی پشتی (بالا و پایین)
   const tieWidth = Math.max(0, Number(ties && ties.width) || 0)
   const tieThickness = Math.max(0, Number(ties && ties.thickness) || 0)
   if (ties && ties.enabled !== false && isBaseCabinet(p) && tieWidth > 0 && tieThickness > 0 && H > t * 4) {
-    const v = [H - t - tieWidth, H - t]
-    box(t, W - t, v[0], v[1], D - tieThickness, D, TIE_COLOR, { offset: DEPTH_TIE, name: `${p.name} · قید جلو` })
-    box(t, W - t, v[0], v[1], 0, tieThickness, TIE_COLOR, { offset: DEPTH_TIE, name: `${p.name} · قید عقب` })
+    const top = [H - t - tieWidth, H - t]
+    box(t, W - t, top[0], top[1], D - tieThickness - setback, D - setback, TIE_COLOR, { offset: DEPTH_TIE, name: `${p.name} · قید جلو` })
+    // قیدهای عقب پشتِ ورق پشت می‌نشینند (با شیار روشن، دقیقاً تا شیار) تا پشت را مهار کنند
+    const rearEnd = g.on ? g.inset : tieThickness
+    const rearStart = Math.max(0, rearEnd - tieThickness)
+    box(t, W - t, top[0], top[1], rearStart, rearEnd, TIE_COLOR, { offset: DEPTH_TIE, name: `${p.name} · قید عقب بالا` })
+    // قید عقب پایین، چسبیده به بالای کف (نه روی کف و شیار آن)
+    const bottomOn = hasBottomPanel(p.moduleId)
+    const lowV0 = bottomOn ? t : 0
+    const lowV1 = Math.min(top[0], lowV0 + tieWidth)
+    if (lowV1 - lowV0 > 1 && lowV1 < top[0]) {
+      box(t, W - t, lowV0, lowV1, rearStart, rearEnd, TIE_COLOR, { offset: DEPTH_TIE, name: `${p.name} · قید عقب پایین` })
+    }
+  }
+
+  // پروفیل دستگیره‌ی مخفی L زیر صفحه‌ی کابینت زمینی (درب‌ها به اندازه‌ی topCut کوتاه شده‌اند)
+  if (handle.baseRecess && H > handle.baseHeight + t && topDepth > handle.projection + handle.thickness) {
+    addHiddenHandle(group, p, wallLength, space, colors.body, handle, D, W, H, t)
   }
 }
 
 // بدنه‌ی خمیده: بدنه مثل حالت صاف است و فقط نما روی قوس ساخته می‌شود
-function addCurvedCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, layout = null) {
-  addPlainCarcass(group, p, wallLength, space, colors, t, gaps, { enabled: false }, null, layout)
+function addCurvedCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, layout = null, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE) {
+  addPlainCarcass(group, p, wallLength, space, colors, t, gaps, { enabled: false }, null, layout, backGroove, handleProfile)
 }
 
 // گوشه‌ی گرد: یک ربع استوانه در گوشه‌ی جلو، هم‌رنگ بدنه، به‌همراه تکه‌ی صاف جلوی آن
@@ -460,10 +644,10 @@ function addCornerPieces(group, p, wallLength, space, colors, t) {
 }
 
 // انتخاب مسیر ساخت: خمیده / صاف + قطعات گوشه‌ی گرد
-function addCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null) {
-  if (!isCabinetModule(p.moduleId)) addBodyOnly(group, p, wallLength, space, colors, t, layout)
-  else if (curveInfo(p).on) addCurvedCarcass(group, p, wallLength, space, colors, t, gaps, layout)
-  else addPlainCarcass(group, p, wallLength, space, colors, t, gaps, ties, panels, layout)
+function addCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE) {
+  if (!isCabinetModule(p.moduleId)) addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove)
+  else if (curveInfo(p).on) addCurvedCarcass(group, p, wallLength, space, colors, t, gaps, layout, backGroove, handleProfile)
+  else addPlainCarcass(group, p, wallLength, space, colors, t, gaps, ties, panels, layout, backGroove, handleProfile)
   if (cornerInfo(p).on) addCornerPieces(group, p, wallLength, space, colors, t)
 }
 
@@ -487,40 +671,66 @@ function addOnWall(parent, layout, wall, left, length, v, w, color, label = null
   addBox(group, size, center, color, { label, offset: DEPTH_SHEET })
 }
 
-// ورق افقی با حفره (صفحه‌ی کابینتی): مستطیل به ابعاد ران، سوراخ‌های سینک/گاز داخلش.
-// شکل در صفحه‌ی (x محلی دیوار، z عمق) ساخته می‌شود و با extrude ضخامت می‌گیرد.
-function addSheetWithHoles(parent, layout, wall, left, length, v, w, holes, color, label = null) {
-  const space = wallSpace(layout, wall)
+// صفحه‌ی کابینتی: تکه‌ی قابل ساخت (یا سطح پیوسته‌ی سه‌بعدی) در صفحه‌ی افقی با
+// - دوربرش ستون: لبه‌ی عقب (سمت دیوار) به اندازه‌ی عمق ستون کنده می‌شود
+// - حفره‌های سینک/گاز
+// - برش دیوارهای جلوآمده که از قبل تکه را جدا کرده است (این تابع فقط همان تکه را می‌سازد)
+function addCountertopPiece(parent, layout, run, color, label = 'صفحه کابینت') {
+  const space = wallSpace(layout, run.wall)
   if (!space) return null
   const group = wallGroup(parent, space)
   const sw = space.sw || 1
-  const [v0, v1] = v
-  const zA = sw * w[0]
-  const zB = sw * w[1]
-  const z0 = Math.min(zA, zB)
-  const z1 = Math.max(zA, zB)
-  const shape = new THREE.Shape()
-  shape.moveTo(left, z0)
-  shape.lineTo(left + length, z0)
-  shape.lineTo(left + length, z1)
-  shape.lineTo(left, z1)
-  shape.closePath()
-  ;(holes || []).forEach((hole) => {
-    const hu0 = Math.max(left, Math.min(left + length, hole.u0))
-    const hu1 = Math.max(left, Math.min(left + length, hole.u1))
-    const hz0 = Math.min(sw * hole.w0, sw * hole.w1)
-    const hz1 = Math.max(sw * hole.w0, sw * hole.w1)
-    if (!(hu1 - hu0 > 1) || !(hz1 - hz0 > 1)) return
+  const left = run.left
+  const right = run.left + run.length
+  const w0 = run.depthFrom || 0
+  const w1 = w0 + Math.max(1, run.depth)
+  const v0 = run.elevation
+  const v1 = v0 + Math.max(1, run.thickness)
+  // دوربرش ستون‌ها روی لبه‌ی عقب همین تکه؛ بازه‌های روی‌هم در یک کنده ادغام می‌شوند
+  const bites = columnNotches(layout, run.wall, left, right, w0, w1, v0, v1)
+    .map((n) => ({ a: Math.max(left, n.from), b: Math.min(right, n.to), d: Math.max(0, n.depthTo - w0) }))
+    .filter((n) => n.b - n.a > 1 && n.d > 1)
+    .sort((a, b) => a.a - b.a)
+  const merged = []
+  bites.forEach((n) => {
+    const last = merged[merged.length - 1]
+    if (last && n.a <= last.b + 1) last.b = Math.max(last.b, n.b)
+    else merged.push({ ...n })
+  })
+  // چندضلعی در صفحه‌ی (طول، عمق)؛ بعد از آینه‌کردن دیوارهای برگشتی، جهت پادساعتگرد می‌شود
+  const plan = [[left, w0]]
+  merged.forEach((n) => {
+    if (n.a > plan[plan.length - 1][0] + 0.5) plan.push([n.a, w0])
+    plan.push([n.a, w0 + n.d])
+    plan.push([n.b, w0 + n.d])
+    plan.push([n.b, w0])
+  })
+  if (plan[plan.length - 1][0] < right - 0.5) plan.push([right, w0])
+  plan.push([right, w1])
+  plan.push([left, w1])
+  // نقطه‌های تکراری (گاهی لبه‌ی کنده با لبه‌ی تکه یکی می‌شود) حذف می‌شوند
+  const clean = plan.filter((pt, i) => i === 0 || Math.abs(pt[0] - plan[i - 1][0]) > 0.01 || Math.abs(pt[1] - plan[i - 1][1]) > 0.01)
+  const points = clean.map(([x, y]) => new THREE.Vector2(x, sw * y))
+  const shape = new THREE.Shape(THREE.ShapeUtils.isClockWise(points) ? [...points].reverse() : points)
+  ;(run.holes || []).forEach((hole) => {
+    const hu0 = Math.max(left, Math.min(right, hole.u0))
+    const hu1 = Math.max(left, Math.min(right, hole.u1))
+    const hw0 = Math.max(w0, Math.min(w1, hole.w0))
+    const hw1 = Math.max(w0, Math.min(w1, hole.w1))
+    const zA = sw * hw0
+    const zB = sw * hw1
+    const z0 = Math.min(zA, zB)
+    const z1 = Math.max(zA, zB)
+    if (!(hu1 - hu0 > 1) || !(z1 - z0 > 1)) return
     const path = new THREE.Path()
-    path.moveTo(hu0, hz0)
-    path.lineTo(hu1, hz0)
-    path.lineTo(hu1, hz1)
-    path.lineTo(hu0, hz1)
+    path.moveTo(hu0, z0)
+    path.lineTo(hu1, z0)
+    path.lineTo(hu1, z1)
+    path.lineTo(hu0, z1)
     path.closePath()
     shape.holes.push(path)
   })
-  const thickness = Math.max(1, v1 - v0)
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false })
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: v1 - v0, bevelEnabled: false, curveSegments: 1 })
   geometry.rotateX(Math.PI / 2)
   const material = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.05 })
   const mesh = new THREE.Mesh(geometry, material)
@@ -616,7 +826,7 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
   if (isBuiltModule(p.moduleId)) {
     // باکس ظرفشویی/لباسشویی بین دو کابینت: بغل و سقف از همسایه‌ها و صفحه‌ی کابینتی
     const panels = boxPanels(layout, p)
-    addCarcass(group, p, wallLength, space, moduleColors(p, colors), t, gaps, ties, panels, layout)
+    addCarcass(group, p, wallLength, space, moduleColors(p, colors), t, gaps, ties, panels, layout, opts.backGroove, opts.handleProfile)
     // لوازم داخل باکس (یخچال/فر/ظرفشویی): با همان ابعاد فضای داخلی باکس رسم می‌شود.
     // Placement جداگانه‌ای ندارد، پس قطعه‌ی ورقی هم تولید نمی‌کند؛ کلیک روی آن همان باکس را انتخاب می‌کند.
     const inside = boxInsertShape(p, wallLength, t, panels)
@@ -693,7 +903,7 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
       // (نه این‌که از ارتفاع ثبت‌شده به بالا شناور بماند).
       const surfaceTop = surfaceTops.get(p.id)
       const placed = surfaceTop === undefined ? p : { ...p, elevation: surfaceApplianceElevation(p, surfaceTop) }
-      addPlacement(group, layout, placed, t, gaps, ties, colors)
+      addPlacement(group, layout, placed, t, gaps, ties, colors, { backGroove: opts.backGroove, handleProfile: opts.handleProfile })
     })
 
     ;((layout.room && layout.room.columns) || []).forEach((column) => {
@@ -706,9 +916,14 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
     })
   }
 
-  countertopVisualRuns(layout, countertop, { ignoreColumns: true }).forEach((r) => {
-    // صفحه با حفره‌ی سینک/گاز رسم می‌شود تا لوازم داخلِ صفحه بنشیند، نه روی آن
-    addSheetWithHoles(group, layout, r.wall, r.left, r.length, [r.elevation, r.elevation + r.thickness], [r.depthFrom || 0, (r.depthFrom || 0) + r.depth], r.holes || [], TOP_COLOR, 'صفحه کابینت')
+  // صفحه‌ی کابینتی: در نمای معمول سطح پیوسته (پل روی شکاف‌های اجرایی) و در «نمای خام»
+  // دقیقاً همان تکه‌های قابل ساخت لیست برش. در هر دو حالت دوربرش ستون روی لبه‌ی عقب اعمال
+  // می‌شود و در نمای خام، دیوارهای جلوآمده صفحه را واقعاً به چند تکه می‌شکنند.
+  const topPieces = onlyCountertop
+    ? countertopRuns(layout, countertop, { ignoreColumns: true })
+    : countertopVisualRuns(layout, countertop, { ignoreColumns: true })
+  topPieces.forEach((r) => {
+    addCountertopPiece(group, layout, r, TOP_COLOR, 'صفحه کابینت')
   })
 
   // ورق پاخور: فضای خالی زیر کابینت‌های زمینی با رنگ متفاوت پوشانده می‌شود

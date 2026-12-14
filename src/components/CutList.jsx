@@ -49,6 +49,32 @@ function holesOf(p) {
   })
 }
 
+// شیار ورق پشت روی قطعه (بغل/کف): نوار موازی لبه‌ی عقب در فاصله‌ی at با عرض width.
+// مثل برش‌ها، اگر قطعه ۹۰ درجه چرخیده باشد مختصات شیار هم می‌چرخد.
+function groovesOf(p) {
+  const grooves = Array.isArray(p.grooves) ? p.grooves : []
+  return grooves.map((g, index) => {
+    const at = Number(g.at) || 0
+    const width = Math.max(1, Number(g.width) || 0)
+    const len = Math.max(1, Number(p.length) || 0)
+    const pts = [[0, at], [len, at], [len, at + width], [0, at + width]].map(([x, y]) => (p.swap ? [p.width - y, x] : [x, y]))
+    const xs = pts.map((q) => q[0])
+    const ys = pts.map((q) => q[1])
+    const minX = Math.min(...xs)
+    const minY = Math.min(...ys)
+    return {
+      key: `groove-${index}`,
+      at,
+      width,
+      depth: Number(g.depth) || 0,
+      x: p.x + minX,
+      y: p.y + minY,
+      w: Math.max(1, Math.max(...xs) - minX),
+      h: Math.max(1, Math.max(...ys) - minY),
+    }
+  })
+}
+
 // لبه‌های نواردار قطعه روی نقشه‌ی ورق. اگر قطعه ۹۰ درجه چرخیده باشد (swap)، همان چرخش
 // روی وجه‌ها هم اعمال می‌شود: جلو→لبه‌ی راست، پشت→چپ، چپ→بالا، راست→پایین.
 function bandLinesOf(p) {
@@ -125,6 +151,7 @@ function SheetSvg({ sheet, size, material }) {
       {sheet.placements.map((p, i) => {
         const pts = outlineOf(p)
         const holes = holesOf(p)
+        const grooves = groovesOf(p)
         const badge = Math.max(26, Math.min(46, Math.min(p.w, p.h) / 5))
         return (
           <g key={i}>
@@ -146,6 +173,21 @@ function SheetSvg({ sheet, size, material }) {
                 strokeDasharray="16 10"
               >
                 <title>{`برش ${h.name}: ${Math.round(h.w)}×${Math.round(h.h)} mm`}</title>
+              </rect>
+            ))}
+            {grooves.map((g) => (
+              <rect
+                key={g.key}
+                x={g.x}
+                y={g.y}
+                width={g.w}
+                height={g.h}
+                fill="none"
+                stroke="#0284c7"
+                strokeWidth={4}
+                strokeDasharray="10 8"
+              >
+                <title>{`شیار ورق پشت: عرض ${Math.round(g.width)} × عمق ${Math.round(g.depth)} mm، ${Math.round(g.at)} mm از لبه‌ی عقب`}</title>
               </rect>
             ))}
             {p.w > 320 && p.h > 150 && (
@@ -569,7 +611,15 @@ export default function CutList({
                     <td>{r.bandMeters ? r.bandMeters.toFixed(2) : '—'}</td>
                     <td>{r.bandTotal ? r.bandTotal.toFixed(2) : '—'}</td>
                     <td>{grainLabel(r.grain)}</td>
-                    <td className="hint">{[...r.labels].slice(0, 3).join(' · ')}{r.labels.length > 3 ? ' …' : ''}</td>
+                    <td className="hint">
+                      {r.grooves && r.grooves.length > 0 && (
+                        <span className="arc-tag">
+                          شیار پشت: {r.grooves.map((g) => `${num(g.width)}×${num(g.depth)} در ${num(g.at)}mm از لبه`).join('، ')}
+                        </span>
+                      )}
+                      {[...r.labels].slice(0, 3).join(' · ')}
+                      {r.labels.length > 3 ? ' …' : ''}
+                    </td>
                   </tr>
                 ))}
               </tbody>

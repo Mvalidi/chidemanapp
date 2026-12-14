@@ -161,11 +161,11 @@ table, .inline-number, .invoice-total, .license-days { font-variant-numeric: tab
   place-items: center;
   width: 38px;
   height: 38px;
-  border-radius: 11px;
-  color: #fff;
-  background: linear-gradient(155deg, var(--accent), var(--accent-strong));
-  box-shadow: 0 8px 18px -12px var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  background: none;
+  border-radius: 0;
+  overflow: visible;
 }
+.brand-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
 .brand-text strong { font-size: 14px; font-weight: 600; line-height: 1.4; }
 .brand-text em { font-size: 11px; font-style: normal; color: var(--muted); }

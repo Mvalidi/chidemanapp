@@ -1035,6 +1035,8 @@ export function createDefaultLayout(profile = null) {
       right: DEFAULT_WALL_LENGTH,
       left: DEFAULT_WALL_LENGTH,
     },
+    // دستگیره‌ی مخفی برای همه‌ی کابینت‌های زمینی/هوایی همین پروژه (نوع هر کابینت جداست)
+    handleAll: false,
     placements: [],
   }
 }

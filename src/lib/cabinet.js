@@ -1,4 +1,4 @@
-import { createId, DEFAULT_GAPS } from './storage.js'
+import { createId, DEFAULT_GAPS, DEFAULT_HANDLE_PROFILE, handleProfileOf } from './storage.js'
 import { hasTopPanel, hasBottomPanel, blindInfo } from './layout.js'
 import { frontLength } from './curve.js'
 
@@ -46,7 +46,7 @@ export function isCabinetModule(moduleId) {
   return CABINET_IDS.includes(moduleId)
 }
 
-// فقط کابینت زمینی قید اتصال می‌گیرد (نوار بالای بدنه برای بستن یونیت‌های مجاور)
+// فقط کابینت زمینی قید اتصال می‌گیرد (نوارهای بالای بدنه برای بستن یونیت‌های مجاور)
 export function isBaseCabinet(p) {
   const id = typeof p === 'string' ? p : p && p.moduleId
   return id === 'base-cabinet'
@@ -55,6 +55,36 @@ export function isBaseCabinet(p) {
 // فقط کابینت هوایی حالت آب‌چکان دارد
 export function floorModesFor(moduleId) {
   return FLOOR_MODES.filter((m) => !m.wallOnly || moduleId === 'wall-cabinet')
+}
+
+// نوع دستگیره‌ی ماژول: استاندارد (بدون پروفیل) یا مخفی (L زیر صفحه‌ی کابینت زمینی).
+// روی خود ماژول ذخیره می‌شود و در فرم ویرایش همان کابینت انتخاب می‌شود.
+export const HANDLE_TYPES = [
+  { id: 'standard', label: 'استاندارد (دستگیره‌ی روکار)' },
+  { id: 'hidden-l', label: 'دستگیره‌ی مخفی' },
+]
+
+export function handleTypeOf(p) {
+  return p && p.handleType === 'hidden-l' ? 'hidden-l' : 'standard'
+}
+
+// ابعاد پروفیل و کوتاه‌شدن درب برای یک ماژول. مقادیر پروژه با پیش‌فرض‌های امن خوانده می‌شوند:
+// - کابینت زمینی: پروفیل L زیر صفحه و درب به اندازه‌ی baseDoorReduction از بالا کوتاه
+// - کابینت هوایی: درب به اندازه‌ی wallDoorReduction از پایین بدنه پایین‌تر می‌آید (پروفیل L اجرا نمی‌شود)
+export function handleFit(p, profile) {
+  const hp = handleProfileOf(profile)
+  const on = handleTypeOf(p) === 'hidden-l'
+  const base = isBaseCabinet(p)
+  return {
+    ...hp,
+    on,
+    base,
+    baseRecess: on && base,
+    wallRecess: on && !base,
+    topCut: on && base ? hp.baseDoorReduction : 0,
+    // کابینت هوایی: لبه‌ی پایین درب از کف بدنه پایین‌تر می‌آید تا دست از زیر، لبه را بگیرد
+    bottomExtend: on && !base ? hp.wallDoorReduction : 0,
+  }
 }
 
 // طبقه‌ی جدید: یک فضای درب‌دار و **بدون قفسه**، تا تعداد فضاهای کابینت دقیقا همان
@@ -292,9 +322,12 @@ export function floorBands(p, t = 18) {
 // u: روی عرض از لبه‌ی چپ، v: ارتفاع از کف، w: عمق از دیوار به سمت اتاق.
 // kind: نوع قطعه. material: body یا facade. ارتفاع طبقات به‌طور مساوی بین تقسیم‌ها تقسیم می‌شود.
 // کف و سقف ماژول: آب‌چکان کف ندارد، و اگر پایین‌ترین طبقه آب‌چکان باشد کف کلی هم حذف می‌شود.
-export function cabinetPieces(p, t, gaps = DEFAULT_GAPS) {
+export function cabinetPieces(p, t, gaps = DEFAULT_GAPS, profile = DEFAULT_HANDLE_PROFILE) {
   const { width: W, height: H, depth: D } = p
   const blind = blindInfo(p)
+  // دستگیره‌ی مخفی: لبه‌ی نمای بالاترین طبقه‌ی کابینت زمینی از بالا و لبه‌ی نمای پایین‌ترین
+  // طبقه‌ی کابینت هوایی از پایین به اندازه‌ی همین برش عقب می‌نشیند (پروفیل L در parts/scene3d)
+  const handle = handleFit(p, profile)
   // درز درب و کشو (mm) از تنظیمات «درز درب و کشو» در موجودی انبار می‌آید
   const doorGap = Math.max(0, Number(gaps.door) || 0)
   const drawerGap = Math.max(0, Number(gaps.drawer) || 0)
@@ -315,7 +348,17 @@ export function cabinetPieces(p, t, gaps = DEFAULT_GAPS) {
   const pieces = []
 
   floors.forEach((f, i) => {
-    const { v0, v1, bandBottom, bandTop } = bands[i]
+    const band = bands[i]
+    const { v0, v1 } = band
+    // نما «روکار» است؛ با دستگیره‌ی مخفی لبه‌ی بالای نمای بالاترین طبقه‌ی کابینت زمینی به اندازه‌ی
+    // topCut پایین‌تر و لبه‌ی پایین نمای پایین‌ترین طبقه‌ی کابینت هوایی به اندازه‌ی bottomExtend
+    // پایین‌تر از کف بدنه می‌آید (لبه‌ای که دست از زیر آن را می‌گیرد). حداقل ۲۰ میلی‌متر نما برای
+    // هر طبقه می‌ماند تا با تنظیم بزرگ، هندسه معکوس نشود.
+    const frontTop = i === n - 1 ? Math.min(band.bandTop, Math.max(band.bandBottom + 20, H - handle.topCut)) : band.bandTop
+    const frontBottom =
+      i === 0
+        ? band.bandBottom - Math.min(handle.bottomExtend, Math.max(0, band.bandTop - band.bandBottom - 20))
+        : band.bandBottom
 
     // تقسیم بین این طبقه و طبقه‌ی بالایی؛ زیر آب‌چکان تقسیم نیست تا آب به پایین بچکد
     if (i < n - 1 && !isDrainer(floors[i + 1])) {
@@ -327,7 +370,7 @@ export function cabinetPieces(p, t, gaps = DEFAULT_GAPS) {
     if (f.mode === 'drainer') {
       // آب‌چکان: درب عمودی بدون قفسه و بدون کف، فقط روی بخش باز (با درز دور تا دور)
       const du = [blind.open[0] + doorGap / 2, blind.open[1] - doorGap / 2]
-      const dv = [bandBottom + doorGap / 2, bandTop - doorGap / 2]
+      const dv = [frontBottom + doorGap / 2, frontTop - doorGap / 2]
       pieces.push({
         kind: 'drainerFront',
         u: du,
@@ -356,7 +399,7 @@ export function cabinetPieces(p, t, gaps = DEFAULT_GAPS) {
       // درب فقط روی بخش باز می‌آید
       const usable = Math.max(1, blind.openWidth - doorGap * doorCount)
       const part = usable / doorCount
-      const dv = [bandBottom + doorGap / 2, bandTop - doorGap / 2]
+      const dv = [frontBottom + doorGap / 2, frontTop - doorGap / 2]
       for (let k = 0; k < doorCount; k++) {
         const u0 = blind.open[0] + doorGap / 2 + k * (part + doorGap)
         pieces.push({
@@ -372,15 +415,15 @@ export function cabinetPieces(p, t, gaps = DEFAULT_GAPS) {
     }
     if (f.mode === 'drawer') {
       // جعبه‌ی هر کشو (کف، دو بغل و پشت): در سه‌بعدی، نقشه‌ی انفجاری، ریز قطعات و لیست برش
-      drawerBoxPieces(p, t, f, bandBottom, bandTop, blind).forEach((pc) => pieces.push(pc))
+      drawerBoxPieces(p, t, f, band.bandBottom, frontTop, blind).forEach((pc) => pieces.push(pc))
       // نمای کشوها مرزهای همین طبقه را بین خودشان تقسیم می‌کنند (روکار، مثل درب)
       // ارتفاع‌ها از قاعده‌ی استاندارد/مساوی/دستی می‌آید: مثلا ۳ کشو در ۷۰۰ → ۱۴۰+۲۸۰+۲۸۰
       const drawCount = Math.max(1, Math.round(Number(f.drawerCount) || 1))
       // heights از بالا به پایین است و حلقه از پایین به بالا می‌چیند
-      const heights = drawerFrontHeights(f, bandTop - bandBottom, drawCount)
+      const heights = drawerFrontHeights(f, frontTop - frontBottom, drawCount)
       // نمای کشو با درز از بالا و پایین؛ عرض هم به اندازه‌ی نصف درز از هر طرف کمتر است
       const du = [blind.open[0] + drawerGap / 2, blind.open[1] - drawerGap / 2]
-      let vTop = bandBottom
+      let vTop = frontBottom
       for (let k = 0; k < drawCount; k++) {
         const h = heights[drawCount - 1 - k]
         const dv0 = vTop + drawerGap / 2
@@ -404,10 +447,10 @@ export function cabinetPieces(p, t, gaps = DEFAULT_GAPS) {
 
 // قطعات داخلی برای لیست برش: قفسه‌ها، تقسیم‌ها، درب‌ها و جعبه‌ی کشوها
 // قطعات مشابه یکی می‌شوند و تعدادشان جمع می‌شود.
-export function cabinetPartRows(p, t, gaps = DEFAULT_GAPS, cutRows = null, notchRows = null) {
+export function cabinetPartRows(p, t, gaps = DEFAULT_GAPS, cutRows = null, notchRows = null, profile = DEFAULT_HANDLE_PROFILE) {
   // همه‌ی ردیف‌ها از همان قطعاتی ساخته می‌شوند که در سه‌بعدی دیده می‌شوند؛ پس جعبه‌ی کشو
   // (کف، بغل سمت راست، بغل سمت چپ و پشت) هم دقیقاً همان‌جا هست که در نقشه‌ی انفجاری می‌بینید.
-  const { pieces } = cabinetPieces(p, t, gaps)
+  const { pieces } = cabinetPieces(p, t, gaps, profile)
   const rows = pieces.flatMap((pc) => {
     const cuts = cutRows ? cutRows(pc) : null
     const ranges = cuts && cuts.length ? cuts : [{ u0: pc.u[0], u1: pc.u[1], w0: pc.w[0], w1: pc.w[1] }]

@@ -15,7 +15,10 @@ import {
   DEFAULT_CROWN_SHEET,
   DEFAULT_GAPS,
   DEFAULT_TIES,
+  DEFAULT_BACK_GROOVE,
+  DEFAULT_HANDLE_PROFILE,
   DEFAULT_PROFILE,
+  handleProfileOf,
 } from '../src/lib/storage.js'
 import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, withSyncedWalls, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall, connectedWalls, resizeAttachedWall, addColumn, updateColumn, removeColumn } from '../src/lib/room.js'
@@ -27,6 +30,9 @@ import { designChecklist } from '../src/lib/checklist.js'
 import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
 import { buildScene, cameraFor, roomSize, wallSpace } from '../src/lib/scene3d.js'
 import { cabinetPieces, createFloor, drawerFrontHeights, floorBands, floorsOf, normalizeFloor } from '../src/lib/cabinet.js'
+import { buildExplodedUnit } from '../src/lib/explode3d.js'
+import { hardwareMarkers } from '../src/lib/hardware.js'
+import { DEFAULT_HARDWARE_RULES } from '../src/lib/hardwareConfig.js'
 import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX } from '../src/lib/snap.js'
 import { fitLabel } from '../src/lib/format.js'
 import { layoutWallLabels } from '../src/lib/roomLabels.js'
@@ -385,6 +391,137 @@ test('نمای کشوها و جعبه‌ی هر کشو از ارتفاع‌ها�
 })
 
 
+test('دستگیره‌ی مخفی L درب کابینت زمینی را کوتاه می‌کند و دو نوار MDF اضافه می‌کند', () => {
+  const base = {
+    id: 'h1',
+    moduleId: 'base-cabinet',
+    name: 'کابینت زمینی',
+    wall: 'front',
+    offset: 0,
+    elevation: 0,
+    width: 600,
+    height: 720,
+    depth: 560,
+    hasFront: true,
+    hasBack: true,
+  }
+  const half = DEFAULT_GAPS.door / 2
+  const doorOf = (p) => cabinetPieces(p, 18).pieces.find((pc) => pc.kind === 'front')
+  const standard = doorOf(base)
+  const hidden = doorOf({ ...base, handleType: 'hidden-l' })
+  // درب استاندارد تا لبه‌ی بالای بدنه می‌رود و در حالت مخفی ۳۰ میلی‌متر پایین‌تر می‌ایستد
+  assert.equal(Math.round(standard.v[1]), 720 - half)
+  assert.equal(Math.round(hidden.v[1]), 690 - half)
+  assert.equal(Math.round(standard.v[1] - hidden.v[1]), 30)
+  // اعداد از تنظیمات پروژه خوانده می‌شوند
+  const custom = cabinetPieces({ ...base, handleType: 'hidden-l' }, 18, DEFAULT_GAPS, { ...DEFAULT_HANDLE_PROFILE, baseDoorReduction: 40 }).pieces.find(
+    (pc) => pc.kind === 'front',
+  )
+  assert.equal(Math.round(custom.v[1]), 680 - half)
+
+  // لیست برش: دو نوار L به قطعات کابینت زمینی اضافه می‌شود
+  const layout = sampleLayout()
+  layout.placements[0].handleType = 'hidden-l'
+  const parts = partsOf(layout)
+  const strips = parts.filter((p) => p.moduleName === 'کابینت زمینی ۱' && p.partName.startsWith('دستگیره مخفی L'))
+  assert.equal(strips.length, 2)
+  const vertical = strips.find((p) => p.partName.includes('عمودی'))
+  const horizontal = strips.find((p) => p.partName.includes('افقی'))
+  assert.equal(Math.round(vertical.width), DEFAULT_HANDLE_PROFILE.baseHeight)
+  assert.equal(Math.round(horizontal.width), DEFAULT_HANDLE_PROFILE.projection)
+  assert.equal(Math.round(vertical.length), 600 - 2 * 18)
+
+  // کابینت دوم (بدون handleType) دقیقا مثل قبل می‌ماند و قطعه‌ی دستگیره ندارد
+  assert.ok(!parts.some((p) => p.moduleName === 'کابینت زمینی ۲' && p.partName.startsWith('دستگیره مخفی L')))
+  // قید هر دو کابینت سر جایش است (جلو + دو قید پشتی، یک ردیف با تعداد ۳)
+  const ties1 = parts.find((p) => p.moduleName === 'کابینت زمینی ۱' && p.partName === 'قید')
+  const ties2 = parts.find((p) => p.moduleName === 'کابینت زمینی ۲' && p.partName === 'قید')
+  assert.equal(ties1.quantity, 3)
+  assert.equal(ties2.quantity, 3)
+})
+
+test('دستگیره‌ی مخفی در کابینت هوایی لبه‌ی پایین درب را از کف بدنه پایین‌تر می‌آورد و پروفیل L ندارد', () => {
+  const wall = {
+    id: 'h2',
+    moduleId: 'wall-cabinet',
+    name: 'کابینت هوایی',
+    wall: 'front',
+    offset: 0,
+    elevation: 1500,
+    width: 900,
+    height: 720,
+    depth: 320,
+    hasFront: true,
+    hasBack: true,
+  }
+  const half = DEFAULT_GAPS.door / 2
+  const doorOf = (p) => cabinetPieces(p, 18).pieces.find((pc) => pc.kind === 'front')
+  const standard = doorOf(wall)
+  const hidden = doorOf({ ...wall, handleType: 'hidden-l' })
+  assert.equal(Math.round(standard.v[0]), half)
+  // لبه‌ی پایین درب ۲۰ میلی‌متر پایین‌تر از کف بدنه می‌آید (منهای نصف درز)
+  assert.equal(Math.round(hidden.v[0]), -DEFAULT_HANDLE_PROFILE.wallDoorReduction + half)
+  assert.equal(Math.round(standard.v[0] - hidden.v[0]), DEFAULT_HANDLE_PROFILE.wallDoorReduction)
+  // لبه‌ی بالای درب تغییر نمی‌کند؛ درب فقط از پایین بلندتر شده است
+  assert.equal(Math.round(hidden.v[1]), Math.round(standard.v[1]))
+  assert.equal(Math.round(hidden.v[1] - hidden.v[0]), Math.round(standard.v[1] - standard.v[0]) + DEFAULT_HANDLE_PROFILE.wallDoorReduction)
+
+  const layout = sampleLayout()
+  layout.placements[2].handleType = 'hidden-l'
+  const parts = partsOf(layout)
+  assert.ok(!parts.some((p) => p.moduleName === 'کابینت هوایی ۱' && p.partName.startsWith('دستگیره مخفی L')))
+  const top = parts.find((p) => p.moduleName === 'کابینت هوایی ۱' && p.partName === 'سقف')
+  assert.equal(Math.round(top.width), 320)
+})
+
+test('دستگیره‌ی مخفی، دستگیره‌ی روکار را از یراق‌آلات کابینت‌های زمینی و هوایی حذف می‌کند', () => {
+  const layout = sampleLayout()
+  const rules = DEFAULT_HARDWARE_RULES
+  const count = (list, type) => list.filter((m) => m.type === type).length
+  const before = hardwareMarkers(layout, 18, rules)
+  assert.ok(count(before, 'handle') > 0, 'در حالت استاندارد دستگیره وجود دارد')
+  const hingesBefore = count(before, 'hinge')
+  const railsBefore = count(before, 'rail')
+
+  // گزینه‌ی پروژه‌ای «همه‌ی دستگیره‌ها مخفی» و اعمالش روی همه‌ی کابینت‌ها
+  assert.equal(createDefaultLayout().handleAll, false)
+  const hiddenLayout = {
+    ...layout,
+    handleAll: true,
+    placements: layout.placements.map((p) =>
+      p.moduleId === 'base-cabinet' || p.moduleId === 'wall-cabinet' ? { ...p, handleType: 'hidden-l' } : p,
+    ),
+  }
+  const after = hardwareMarkers(hiddenLayout, 18, rules)
+  assert.equal(count(after, 'handle'), 0, 'دستگیره‌ی روکار حذف می‌شود')
+  // بقیه‌ی یراق دست‌نخورده می‌ماند
+  assert.equal(count(after, 'hinge'), hingesBefore)
+  assert.equal(count(after, 'rail'), railsBefore)
+
+  // فقط کابینت زمینی مخفی: دستگیره‌ی هوایی می‌ماند
+  const mixed = {
+    ...layout,
+    placements: layout.placements.map((p) => (p.moduleId === 'base-cabinet' ? { ...p, handleType: 'hidden-l' } : p)),
+  }
+  const mixedHandles = hardwareMarkers(mixed, 18, rules).filter((m) => m.type === 'handle')
+  assert.ok(mixedHandles.length > 0)
+  assert.ok(mixedHandles.every((m) => m.wall === 'front'))
+  // گزینه‌ی پروژه‌ای با هم‌گام‌سازی چیدمان (syncLayout) از بین نمی‌رود
+  assert.equal(syncLayout(hiddenLayout).handleAll, true)
+  assert.equal(syncLayout(hiddenLayout).placements[0].handleType, 'hidden-l')
+})
+
+test('پروفیل دستگیره‌ی مخفی در داده‌ی پیش‌فرض هست و با مقادیر امن نرمال می‌شود', () => {
+  assert.deepEqual(createDefaultData().handleProfile, DEFAULT_HANDLE_PROFILE)
+  assert.deepEqual(handleProfileOf({ baseHeight: '60', projection: 0 }), { ...DEFAULT_HANDLE_PROFILE, baseHeight: 60, projection: 1 })
+  assert.deepEqual(handleProfileOf({ baseDoorReduction: 0, wallDoorReduction: 0 }), { ...DEFAULT_HANDLE_PROFILE, baseDoorReduction: 0, wallDoorReduction: 0 })
+  assert.deepEqual(handleProfileOf(null), DEFAULT_HANDLE_PROFILE)
+  const data = normalizeData({ handleProfile: { baseHeight: 55, thickness: 18 } })
+  assert.equal(data.handleProfile.baseHeight, 55)
+  assert.equal(data.handleProfile.thickness, 18)
+  assert.equal(data.handleProfile.projection, DEFAULT_HANDLE_PROFILE.projection)
+})
+
 test('کد قطعه‌های چیده‌شده به ردیف‌های هم‌اندازه‌ی لیست برش وصل می‌شوند', () => {
   const layout = sampleLayout()
   const parts = partsOf(layout)
@@ -404,6 +541,80 @@ test('کد قطعه‌های چیده‌شده به ردیف‌های هم‌ا�
   aggregated.forEach((row) => assert.ok((codes.get(aggregateKey(row)) || []).length > 0))
   const allCodes = aggregated.flatMap((row) => codes.get(aggregateKey(row)) || [])
   assert.equal(new Set(allCodes).size, placed, 'کدها یکتا هستند و تکرار نمی‌شوند')
+})
+
+// مساحت وجه بالایی یک مش (برای بررسی برش‌های صفحه در نمای خام، بدون ایمپورت three)
+function topFaceArea(mesh) {
+  const pos = mesh.geometry.attributes.position
+  let area = 0
+  for (let i = 0; i < pos.count; i += 3) {
+    const ax = pos.getX(i)
+    const ay = pos.getY(i)
+    const az = pos.getZ(i)
+    const bx = pos.getX(i + 1)
+    const by = pos.getY(i + 1)
+    const bz = pos.getZ(i + 1)
+    const cx = pos.getX(i + 2)
+    const cy = pos.getY(i + 2)
+    const cz = pos.getZ(i + 2)
+    const ux = bx - ax
+    const uy = by - ay
+    const uz = bz - az
+    const vx = cx - ax
+    const vy = cy - ay
+    const vz = cz - az
+    const nx = uy * vz - uz * vy
+    const ny = uz * vx - ux * vz
+    const nz = ux * vy - uy * vx
+    const len = Math.hypot(nx, ny, nz)
+    // فقط مثلث‌های افقی که نرمالشان رو به بالا است (بدنه‌ی صفحه، نه دیواره‌ها)
+    if (len > 1 && ny / len > 0.9) area += len / 2
+  }
+  return area
+}
+
+test('نمای خام صفحه: برش ستون و دیوار جلوآمده روی خود ورق اعمال می‌شود', () => {
+  // ستون روی دیوار روبه‌رو: صفحه‌ی ۱۲۰۰×۶۰۰ باید ۲۰۰×۲۵۰ از لبه‌ی عقب کنده شود
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  layout.room.columns = [{ id: 'c1', wall: 'front', name: 'ستون', offset: 200, width: 200, depth: 250, elevation: 0, height: 2400 }]
+  layout.placements = [
+    { id: 'b1', moduleId: 'base-cabinet', name: 'زمینی', wall: 'front', offset: 0, elevation: 0, width: 1200, height: 720, depth: 560, hasFront: true, hasBack: true },
+  ]
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, { onlyCountertop: true })
+  const tops = []
+  scene.traverse((obj) => {
+    if (obj.isMesh && String(obj.userData.name || '').includes('صفحه')) tops.push(obj)
+  })
+  assert.equal(tops.length, 1)
+  const area = topFaceArea(tops[0])
+  assert.ok(Math.abs(area - (1200 * 600 - 200 * 250)) < 5000, `مساحت رویه با کنده‌ی ستون: ${Math.round(area)}`)
+
+  // دیوار جلوآمده: همان صفحه به دو تکه‌ی ۹۰۰ میلی‌متری با عمق ۶۰۰ شکسته می‌شود
+  const walled = withSyncedWalls({
+    ...createDefaultLayout({ roomHeight: 2700, plinth: 100 }),
+    room: {
+      points: [
+        { id: 'a', x: 0, y: 3000 }, { id: 'b', x: 3000, y: 3000 }, { id: 'c', x: 3000, y: 0 }, { id: 'd', x: 0, y: 0 },
+        { id: 'e', x: 0, y: 1000 }, { id: 'f', x: 200, y: 1000 }, { id: 'g', x: 200, y: 2000 }, { id: 'h', x: 0, y: 2000 },
+      ],
+      walls: [
+        { id: 'front', from: 0, to: 1, thickness: 100 }, { id: 'back', from: 2, to: 3, thickness: 100 },
+        { id: 'right', from: 2, to: 1, thickness: 100 }, { id: 'left', from: 0, to: 3, thickness: 100 },
+        { id: 'obstacle-a', from: 4, to: 5, thickness: 100 }, { id: 'obstacle-b', from: 5, to: 6, thickness: 100 }, { id: 'obstacle-c', from: 6, to: 7, thickness: 100 },
+      ],
+      closed: false,
+      flip: false,
+    },
+    placements: [{ id: 'base-a', moduleId: 'base-cabinet', name: 'زمینی', wall: 'left', offset: 0, elevation: 0, width: 3000, height: 720, depth: 600 }],
+  })
+  const rawScene = buildScene(walled, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, { onlyCountertop: true })
+  const pieces = []
+  rawScene.traverse((obj) => {
+    if (obj.isMesh && String(obj.userData.name || '').includes('صفحه')) pieces.push(obj)
+  })
+  assert.equal(pieces.length, 2)
+  const wallArea = pieces.reduce((sum, mesh) => sum + topFaceArea(mesh), 0)
+  assert.ok(Math.abs(wallArea - 2 * 900 * 600) < 8000, `مساحت دو تکه: ${Math.round(wallArea)}`)
 })
 
 test('نام ماژول در کادر باریک دو خط می‌شود و از عرض کادر بیرون نمی‌زند', () => {
@@ -1160,6 +1371,73 @@ test('تغییر ارتفاع با موس: تراز همسایه/سقف/کف م�
   assert.equal(snapEdgeToBounds(700, 720, adj.tops, 'left', { threshold: 48, release: 28 }), 720)
   // بدون همسایه هم کف/سقف معتبر به‌عنوان تراز باقی می‌مانند
   assert.deepEqual(verticalSnapLevels([], { floor: 0, ceiling: 2400 }), { tops: [2400], bottoms: [0] })
+})
+
+test('شیار ورق پشت: روی بغل‌ها و کف، ابعاد ورق پشت و دیده‌شدن در سه‌بعدی', () => {
+  const layout = sampleLayout()
+  const parts = partsOf(layout)
+  const groove = { at: 20, width: 3, depth: 8 }
+  // بغل سمت چپ و راست و کف: شیار ۲۰ میلی از لبه‌ی عقب
+  assert.deepEqual(parts.find((p) => p.sourceId === 'p1' && p.partName === 'بغل سمت چپ').grooves, [groove])
+  assert.deepEqual(parts.find((p) => p.sourceId === 'p1' && p.partName === 'بغل سمت راست').grooves, [groove])
+  assert.deepEqual(parts.find((p) => p.sourceId === 'p1' && p.partName === 'کف').grooves, [groove])
+  // سقف کابینت هوایی شیار ندارد
+  assert.equal(parts.find((p) => p.sourceId === 'p3' && p.partName === 'سقف').grooves, undefined)
+
+  // ورق پشت ۸ میلی داخل هر بغل و ۸ میلی داخل کف می‌نشیند
+  const backBase = parts.find((p) => p.sourceId === 'p1' && p.partName === 'پشت')
+  assert.equal(Math.round(backBase.length), 600 - 2 * 18 + 2 * 8)
+  assert.equal(Math.round(backBase.width), 720 - 18 + 8)
+  const backWall = parts.find((p) => p.sourceId === 'p3' && p.partName === 'پشت')
+  assert.equal(Math.round(backWall.length), 900 - 2 * 18 + 2 * 8)
+  assert.equal(Math.round(backWall.width), 720 - 2 * 18 + 8)
+
+  // خاموش کردن شیار: ردیف بدون شیار و ورق پشت بدون اضافه
+  const plain = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, { ...DEFAULT_BACK_GROOVE, enabled: false })
+  assert.equal(plain.find((p) => p.sourceId === 'p1' && p.partName === 'بغل سمت چپ').grooves, undefined)
+  assert.equal(Math.round(plain.find((p) => p.sourceId === 'p1' && p.partName === 'پشت').length), 600 - 2 * 18)
+
+  // سه‌بعدی: بغل و کف هر کدام یک قطعه‌ی واحد با شیار کنده‌شده (نه چند تکه/برش) و ضخامت پشت ۳ میلی
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, { backGroove: DEFAULT_BACK_GROOVE })
+  const names = []
+  let sideMesh = null
+  let backDepth = 0
+  scene.traverse((o) => {
+    const name = (o.userData && o.userData.name) || ''
+    if (name.includes('شیار')) names.push(name)
+    if (o.isMesh && name === 'کابینت زمینی ۱ · بغل چپ') sideMesh = o
+    if (name === 'کابینت زمینی ۱ · پشت' && o.geometry && o.geometry.parameters && Number(o.geometry.parameters.depth) > 0) backDepth = o.geometry.parameters.depth
+  })
+  assert.deepEqual(names, [], `هیچ قطعه‌ی جدایی برای شیار نباید ساخته شود: ${names.join(' | ')}`)
+  assert.ok(sideMesh, 'بغل چپ باید یک قطعه‌ی واحد باشد')
+  // مقطع بغل ۸ میلی روی وجه داخلی (x = ۹ − ۸ = ۱) کنده شده، پس شیار دیده می‌شود ولی پنل بریده نیست
+  const pos = sideMesh.geometry.attributes.position
+  let grooveBottom = false
+  let maxX = -Infinity
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i)
+    maxX = Math.max(maxX, x)
+    if (Math.abs(x - 1) < 0.01) grooveBottom = true
+  }
+  assert.ok(grooveBottom, 'کف شیار روی وجه داخلی بغل باید در مقطع باشد')
+  assert.ok(Math.abs(maxX - 9) < 0.01, 'وجه داخلی بغل باید سر جایش (۹) بماند')
+  assert.equal(Math.round(backDepth), 3)
+})
+
+test('نقشه‌ی انفجاری: تکه‌های شیار بغل/کف یک قطعه‌ی واحد می‌مانند', () => {
+  const layout = sampleLayout()
+  const unit = buildExplodedUnit(layout, layout.placements[0], {
+    thickness: 18,
+    gaps: DEFAULT_GAPS,
+    ties: DEFAULT_TIES,
+    backGroove: DEFAULT_BACK_GROOVE,
+  })
+  const names = unit.parts.map((p) => p.name)
+  assert.equal(names.filter((n) => n === 'کابینت زمینی ۱ · بغل چپ').length, 1, names.join(' | '))
+  assert.equal(names.filter((n) => n === 'کابینت زمینی ۱ · کف').length, 1, names.join(' | '))
+  assert.ok(!names.some((n) => n.includes('شیار')), names.join(' | '))
+  // سه تکه‌ی بغل (بیرون + عقب/جلوی شیار) در یک دسته با سه جسم می‌آیند
+  assert.equal(unit.parts.find((p) => p.name === 'کابینت زمینی ۱ · بغل چپ').count, 1)
 })
 
 test('لبه‌ی بیرونی ضخامت دیوارها در گوشه با تقاطع واقعی به هم می‌رسد', () => {

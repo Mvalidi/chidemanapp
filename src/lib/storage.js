@@ -71,15 +71,66 @@ export const DEFAULT_GAPS = {
 }
 
 // قید: نوار بالای یونیت زمینی برای بستن بدنه‌های مجاور به هم.
-// پشت یونیت زمینی ۳ میلی است و پیچ اتصال را نگه نمی‌دارد، پس دو قید (لبه‌ی جلو و لبه‌ی انتهایی)
-// بین دو بغل کار می‌شود: طول = عرض داخلی یونیت، عرض و ضخامت از همین تنظیمات.
+// پشت یونیت زمینی ۳ میلی است و پیچ اتصال را نگه نمی‌دارد، پس سه قید (یکی لبه‌ی جلوی بالا و دو
+// لبه‌ی پشتی بالا و پایین) بین دو بغل کار می‌شود: طول = عرض داخلی یونیت، عرض و ضخامت از همین تنظیمات.
 export const DEFAULT_TIES = {
   enabled: true,
   width: 80, // عرض نوار قید، میلی‌متر
   thickness: 16, // ضخامت قید، میلی‌متر
 }
 
-// لایسنس این دستگاه: آدرس سرور مدیر، کلید و توکن امضاشده‌ی دریافتی
+// شیار ورق پشت: ورق ۳ میلی پشت در شیاری به عمق ۸ و عرض ۳ (برابر ضخامت ورق پشت)
+// در بغل چپ، بغل راست و کف می‌نشیند؛ شیار ۲۰ میلی از لبه‌ی عقب فاصله دارد و
+// ۲۰ میلی عقبِ پنل جای قید پشت است. عرض شیار از ضخامت ورق پشت خوانده می‌شود.
+export const DEFAULT_BACK_GROOVE = {
+  enabled: true,
+  inset: 20, // فاصله‌ی شیار از لبه‌ی عقب پنل (mm)
+  depth: 8, // عمق شیار در ضخامت بغل/کف (mm)
+  width: 3, // عرض شیار = ضخامت ورق پشت (mm)
+}
+
+// دستگیره‌ی مخفی: نوار MDF به شکل L زیر صفحه‌ی کابینت زمینی.
+// نوار عمودی به ارتفاع baseHeight داخل بدنه (نه بین بدنه و صفحه) می‌نشیند، برگشت افقی به
+// اندازه‌ی projection در پایینش به سمت درب می‌آید و درب‌ها از بالا به اندازه‌ی
+// baseDoorReduction کوتاه می‌شوند تا فضای انگشت زیر صفحه باز شود. در کابینت هوایی پروفیل L
+// اجرا نمی‌شود و فقط لبه‌ی پایین درب به اندازه‌ی wallDoorReduction پایین‌تر از کف بدنه می‌آید.
+export const DEFAULT_HANDLE_PROFILE = {
+  baseHeight: 50, // ارتفاع نوار عمودی L زیر صفحه (mm)
+  projection: 20, // بیرون‌زدگی برگشت افقی و عمق فضای انگشت (mm)
+  baseDoorReduction: 30, // کوتاه‌شدن درب کابینت زمینی از لبه‌ی بالا (mm)
+  wallDoorReduction: 20, // پایین‌آمدن لبه‌ی پایین درب کابینت هوایی از کف بدنه (mm)
+  thickness: 16, // ضخامت MDF پروفیل (mm)
+}
+
+// تنظیم پروفیل دستگیره با مقادیر امن؛ عدد نامعتبر یعنی پیش‌فرض (صفر برای برش درب مجاز است)
+export function handleProfileOf(profile) {
+  const src = profile || {}
+  const pick = (key, min, max) => {
+    const n = Math.round(Number(src[key]))
+    if (!Number.isFinite(n)) return DEFAULT_HANDLE_PROFILE[key]
+    return Math.min(max, Math.max(min, n))
+  }
+  return {
+    baseHeight: pick('baseHeight', 10, 300),
+    projection: pick('projection', 1, 300),
+    baseDoorReduction: pick('baseDoorReduction', 0, 300),
+    wallDoorReduction: pick('wallDoorReduction', 0, 300),
+    thickness: pick('thickness', 1, 60),
+  }
+}
+
+// تنظیم شیار با مقادیر امن؛ عدد نامعتبر یعنی پیش‌فرض
+export function backGrooveOf(groove, backThickness = 0) {
+  const src = groove || {}
+  const width = Number(backThickness) > 0 ? Number(backThickness) : Number(src.width)
+  return {
+    enabled: src.enabled !== false,
+    inset: Math.max(1, Math.round(Number(src.inset) || DEFAULT_BACK_GROOVE.inset)),
+    depth: Math.max(1, Math.round(Number(src.depth) || DEFAULT_BACK_GROOVE.depth)),
+    width: Math.max(1, Math.round(width || DEFAULT_BACK_GROOVE.width)),
+  }
+}
+
 
 // پروفایل کارگاه: پیش‌فرض‌هایی که هر پروژه‌ی جدید و هر تنظیمات از آن ارث می‌برد.
 // یک بار پر می‌شود تا لازم نباشد ارتفاع اتاق/پاخور/درز در هر پروژه تکرار شود.
@@ -111,6 +162,8 @@ export function createDefaultData() {
     cnc: { ...DEFAULT_CNC },
     gaps: { ...DEFAULT_GAPS },
     ties: { ...DEFAULT_TIES },
+    backGroove: { ...DEFAULT_BACK_GROOVE },
+    handleProfile: { ...DEFAULT_HANDLE_PROFILE },
     // نوار لبه‌های انبار: هر ردیف { id, name, thickness, pricePerMeter }
     edgeBands: [],
     // الگوهای آماده‌ی ذخیره‌شده‌ی کاربر (و نسخه‌های ویرایش‌شده‌ی الگوهای پیش‌فرض).
@@ -155,6 +208,8 @@ export function normalizeData(parsed) {
     cnc: { ...defaults.cnc, ...(src.cnc || {}) },
     gaps: { ...defaults.gaps, ...(src.gaps || {}) },
     ties: { ...defaults.ties, ...(src.ties || {}) },
+    backGroove: { ...defaults.backGroove, ...(src.backGroove || {}) },
+    handleProfile: handleProfileOf({ ...defaults.handleProfile, ...(src.handleProfile || {}) }),
     edgeBands: Array.isArray(src.edgeBands) ? src.edgeBands : defaults.edgeBands,
     presets: Array.isArray(src.presets) ? src.presets : defaults.presets,
     moduleLibrary: Array.isArray(src.moduleLibrary) ? src.moduleLibrary : defaults.moduleLibrary,

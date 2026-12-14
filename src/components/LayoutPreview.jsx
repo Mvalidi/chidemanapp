@@ -4,7 +4,7 @@ import { isCabinetModule, cabinetPieces, blindInfo, BLIND_SIDES } from '../lib/c
 import { curveInfo, cornerInfo, cornerPiece } from '../lib/curve.js'
 import { MARKER_STYLE, markerHex } from '../lib/hardware.js'
 import { num } from '../lib/format.js'
-import { DEFAULT_GAPS } from '../lib/storage.js'
+import { DEFAULT_GAPS, DEFAULT_HANDLE_PROFILE } from '../lib/storage.js'
 import { isApplianceModule } from '../lib/modules.js'
 import { zoomAt, zoomBy, panBy, isFitted, zoomLevel, viewBoxOf, ZOOM_STEP } from '../lib/zoom.js'
 import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX } from '../lib/snap.js'
@@ -30,10 +30,10 @@ const DRAWER_BOX_KINDS = ['drawerSideLeft', 'drawerSideRight', 'drawerBottom', '
 
 // طبقات، قفسه‌ها، درب‌ها و کشوهای داخلی کابینت به‌صورت خطی روی نمای دیوار
 // x و y مختصات واقعی روی دیوار هستند (همان مبنای ماژول‌ها)
-function interiorShapes(p, left, bodyThickness, plinth, gaps) {
+function interiorShapes(p, left, bodyThickness, plinth, gaps, handleProfile) {
   // plinth در اینجا مقدار خام پاخور است؛ بالا بردن فقط برای کابینت زمینی اعمال می‌شود
   if (!isCabinetModule(p.moduleId)) return []
-  return cabinetPieces(p, bodyThickness, gaps).pieces.filter((pc) => !DRAWER_BOX_KINDS.includes(pc.kind)).map((pc) => ({
+  return cabinetPieces(p, bodyThickness, gaps, handleProfile).pieces.filter((pc) => !DRAWER_BOX_KINDS.includes(pc.kind)).map((pc) => ({
     kind: pc.kind,
     x: left + pc.u[0],
     y: p.elevation + plinthLift(p.moduleId, plinth) + pc.v[0],
@@ -256,6 +256,7 @@ export default function LayoutPreview({
   onPlacementChange = null,
   bodyThickness,
   gaps = DEFAULT_GAPS,
+  handleProfile = DEFAULT_HANDLE_PROFILE,
   showDimensions = true,
 }) {
   const padding = 60
@@ -744,7 +745,7 @@ export default function LayoutPreview({
                     </text>
                   </g>
                 )}
-                {interiorShapes(q, x, bodyThickness, plinth, gaps).map((s, i) => {
+                {interiorShapes(q, x, bodyThickness, plinth, gaps, handleProfile).map((s, i) => {
                   if (s.kind === 'divider' || s.kind === 'shelf') {
                     return <rect key={i} x={s.x} y={s.y} width={s.w} height={s.h} fill={SHELF_COLOR} />
                   }

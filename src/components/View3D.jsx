@@ -8,7 +8,7 @@ import ErrorBoundary from './ErrorBoundary.jsx'
 import { MATERIAL_LABELS } from '../lib/parts.js'
 import { GRAIN_OPTIONS } from '../lib/sheets.js'
 import { downloadDae } from '../lib/exportDae.js'
-import { DEFAULT_GAPS, DEFAULT_TIES } from '../lib/storage.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE } from '../lib/storage.js'
 import { arcDescriptor } from '../lib/curve.js'
 import { bandMeters, canonicalEdges, edgeLabel } from '../lib/nesting.js'
 import { isApplianceModule } from '../lib/modules.js'
@@ -80,7 +80,7 @@ function rebuild(engine, hidden) {
     facade: engine.facadeColor,
     back: engine.backColor,
     sheetColors: engine.sheetColors,
-  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly) })
+  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly), backGroove: engine.backGroove, handleProfile: engine.handleProfile })
   content.name = 'content'
   fadeDoors(content, engine.doorsFaded)
   highlightPlacement(content, engine.picked)
@@ -354,6 +354,8 @@ export default function View3D({
   projectName = '',
   gaps = DEFAULT_GAPS,
   ties = DEFAULT_TIES,
+  backGroove = DEFAULT_BACK_GROOVE,
+  handleProfile = DEFAULT_HANDLE_PROFILE,
   showHardware = true,
   onToggleHardware = () => {},
 }) {
@@ -408,13 +410,15 @@ export default function View3D({
     engine.sheetColors = sheetColors
     engine.gaps = gaps
     engine.ties = ties
+    engine.backGroove = backGroove
+    engine.handleProfile = handleProfile
     engine.sheetOnly = sheetOnly
     engine.camera.position.set(...cam.position)
     engine.controls.target.set(...cam.target)
     engine.controls.update()
     const hidden = fixedWalls ? {} : hiddenWallsOf(cam.position, room)
     rebuild(engine, hidden)
-  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties])
+  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties, backGroove, handleProfile])
 
   // تغییر کارکرد کلیک چپ
   useEffect(() => {
@@ -608,6 +612,7 @@ export default function View3D({
       },
       engine.gaps,
       engine.ties,
+      { backGroove: engine.backGroove, handleProfile: engine.handleProfile },
     )
     const names = Object.fromEntries(engine.layout.placements.map((pl) => [pl.id, pl.name]))
     const size = downloadDae(content, projectName ? `${projectName}-3d` : 'cabinet-3d', {
@@ -768,6 +773,8 @@ export default function View3D({
             bodyThickness={bodyThickness}
             gaps={gaps}
             ties={ties}
+            backGroove={backGroove}
+            handleProfile={handleProfile}
             bodyColor={bodyColor}
             facadeColor={facadeColor}
             backColor={backColor}

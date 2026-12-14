@@ -48,6 +48,10 @@ export default function Inventory({
   onGapsChange,
   ties,
   onTiesChange,
+  backGroove,
+  onBackGrooveChange,
+  handleProfile,
+  onHandleProfileChange,
 }) {
   const [form, setForm] = useState(EMPTY_FORM)
   const [editingId, setEditingId] = useState(null)
@@ -228,7 +232,14 @@ export default function Inventory({
       <HardwareSettings hardware={hardware} onChange={onHardwareChange} />
       <CncSettings cnc={cnc} onChange={onCncChange} />
       <GapSettings gaps={gaps || {}} onChange={onGapsChange} />
-      <TieSettings ties={ties || {}} onChange={onTiesChange} />
+      <TieSettings
+        ties={ties || {}}
+        onChange={onTiesChange}
+        backGroove={backGroove || {}}
+        onBackGrooveChange={onBackGrooveChange}
+        handleProfile={handleProfile || {}}
+        onHandleProfileChange={onHandleProfileChange}
+      />
       <EdgeBandSettings edgeBands={edgeBands || []} onChange={onEdgeBandsChange} />
     </section>
   )

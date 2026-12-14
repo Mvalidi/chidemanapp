@@ -250,6 +250,11 @@ export default function Parts({ parts, bodyThickness, onChange, onRegenerate, ha
                       )}
                       {p.notches?.length > 0 && <span className="hint arc-tag">دوربرش ستون: {p.notches.map((n) => `${num(n.to - n.from)}×${num(n.depthTo - n.depthFrom)} mm`).join('، ')}</span>}
                       {p.holes?.length > 0 && <span className="hint arc-tag">برش صفحه (سینک/گاز): {p.holes.map((h) => `${num(h.x1 - h.x0)}×${num(h.y1 - h.y0)} mm`).join('، ')}</span>}
+                      {p.grooves?.length > 0 && (
+                        <span className="hint arc-tag">
+                          شیار ورق پشت: {p.grooves.map((g) => `${num(g.width)}×${num(g.depth)} mm · ${num(g.at)} mm از لبه‌ی عقب`).join('، ')}
+                        </span>
+                      )}
                       {p.cuts?.length > 0 && (
                         <button
                           type="button"

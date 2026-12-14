@@ -14,10 +14,13 @@ export function toCsv(rows) {
   return `\uFEFF${rows.map((row) => row.map(cell).join(SEP)).join('\r\n')}`
 }
 
+const grooveText = (grooves) =>
+  (grooves || []).map((g) => `${Math.round(Number(g.width) || 0)}×${Math.round(Number(g.depth) || 0)} در ${Math.round(Number(g.at) || 0)}mm از لبه`).join(' | ')
+
 // لیست تجمیعی ابعاد: همان چیزی که اپراتور اره می‌خواند
 export function aggregateCsvRows(aggregated) {
   const rows = [
-    ['ردیف', 'نوع ورق', 'کد قطعه‌ها', 'طول (mm)', 'عرض (mm)', 'تعداد', 'مساحت (m2)', 'نوار', 'متر نوار هر قطعه', 'جمع متر نوار', 'رگه', 'قطعه‌ها', 'ماژول‌ها'],
+    ['ردیف', 'نوع ورق', 'کد قطعه‌ها', 'طول (mm)', 'عرض (mm)', 'تعداد', 'مساحت (m2)', 'نوار', 'متر نوار هر قطعه', 'جمع متر نوار', 'رگه', 'شیار', 'قطعه‌ها', 'ماژول‌ها'],
   ]
   aggregated.forEach((r, i) => {
     rows.push([
@@ -32,6 +35,7 @@ export function aggregateCsvRows(aggregated) {
       r.bandMeters.toFixed(2),
       r.bandTotal.toFixed(2),
       grainLabel(r.grain),
+      grooveText(r.grooves),
       r.labels.join(' | '),
       r.modules.join(' | '),
     ])
@@ -42,7 +46,7 @@ export function aggregateCsvRows(aggregated) {
 // جزئیات قرارگیری هر قطعه روی ورق (کد قطعه برای تطبیق با نقشه و برچسب)
 export function detailCsvRows(nest) {
   const rows = [
-    ['نوع ورق', 'ورق', 'کد قطعه', 'قطعه', 'ماژول', 'طول (mm)', 'عرض (mm)', 'چرخش', 'نوار', 'متر نوار', 'X (mm)', 'Y (mm)'],
+    ['نوع ورق', 'ورق', 'کد قطعه', 'قطعه', 'ماژول', 'طول (mm)', 'عرض (mm)', 'چرخش', 'نوار', 'متر نوار', 'شیار', 'X (mm)', 'Y (mm)'],
   ]
   nest.materials.forEach((m) => {
     m.sheets.forEach((sheet) => {
@@ -58,6 +62,7 @@ export function detailCsvRows(nest) {
           p.rot ? `${p.rot}°` : '—',
           edgeLabel(p.edges),
           p.bandMeters ? p.bandMeters.toFixed(2) : '0',
+          grooveText(p.grooves),
           Math.round(p.x),
           Math.round(p.y),
         ])

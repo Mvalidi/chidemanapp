@@ -238,7 +238,11 @@ async function startupCheck() {
 // ---------------------------------------------------------------- پنجره
 
 function createWindow(startup) {
+  // آیکون پنجره در حالت اجرای مستقیم (ویندوز/لینوکس) از لوگوی رسمی می‌آید؛
+  // در نسخه‌ی بسته‌بندی‌شده، آیکون exe/app را electron-builder از build/icon.png می‌سازد.
+  const windowIcon = path.join(here, '..', 'build', 'icon.png')
   const win = new BrowserWindow({
+    ...(fs.existsSync(windowIcon) ? { icon: windowIcon } : {}),
     width: 1440,
     height: 900,
     minWidth: 1024,

@@ -10,7 +10,7 @@ import ModuleSheets from './ModuleSheets.jsx'
 import BlindCorner from './BlindCorner.jsx'
 import CurveSettings from './CurveSettings.jsx'
 import { isCabinetModule, createFloor } from '../lib/cabinet.js'
-import { DEFAULT_GAPS } from '../lib/storage.js'
+import { DEFAULT_GAPS, DEFAULT_HANDLE_PROFILE } from '../lib/storage.js'
 import { applyTemplate } from '../lib/templates.js'
 import PresetGallery from './PresetGallery.jsx'
 import RoomEditor from './RoomEditor.jsx'
@@ -88,6 +88,8 @@ function placementFromLibrary(layout, item, wall) {
     blindWidth: item.blindWidth,
     // حاشیه‌ی نشیمن ذخیره‌شده در کتابخانه‌ی ماژول (برای سینک/گاز)
     surfaceRim: item.surfaceRim,
+    // انتخاب «دستگیره‌ی مخفی برای همه» در همین پروژه برای ماژول تازه هم اعمال می‌شود
+    handleType: layout.handleAll && isCabinetModule(item.moduleId) ? 'hidden-l' : undefined,
   }
   return { placement, spot: offset }
 }
@@ -102,6 +104,7 @@ export default function Layout({
   inventory = [],
   defaultSheetNames = {},
   gaps = DEFAULT_GAPS,
+  handleProfile = DEFAULT_HANDLE_PROFILE,
   showHardware = true,
   onToggleHardware = () => {},
   onReplaceLayout = null,
@@ -193,6 +196,10 @@ export default function Layout({
   // اعمال یک الگوی آماده (از گالری الگوها) روی همین پروژه
   function usePreset(snapshot) {
     const next = applyTemplate(layout, snapshot)
+    // گزینه‌ی «دستگیره‌ی مخفی برای همه» روی ماژول‌های الگو هم اعمال می‌شود
+    if (next.handleAll) {
+      next.placements = next.placements.map((p) => (isCabinetModule(p.moduleId) ? { ...p, handleType: 'hidden-l' } : p))
+    }
     setSelectedId(null)
     setEditingId(null)
     setStackError('')
@@ -225,6 +232,15 @@ export default function Layout({
     if (!target) return
     setWall(target.wall)
     startEdit(target)
+  }
+
+  // دستگیره‌ی مخفی برای کل پروژه: نوع دستگیره‌ی همه‌ی کابینت‌های زمینی و هوایی یک‌جا عوض می‌شود.
+  // بعد از این هم می‌شود برای یک کابینت خاص از فرم «طبقات و درب» استثنا گذاشت.
+  function setHandleAll(on) {
+    const placements = layout.placements.map((p) =>
+      isCabinetModule(p.moduleId) ? { ...p, handleType: on ? 'hidden-l' : undefined } : p,
+    )
+    update({ handleAll: Boolean(on), placements })
   }
 
   function handleSave(event) {
@@ -261,6 +277,8 @@ export default function Layout({
             ? [createFloor(Number(form.depth) || Number(base.depth) || 1)]
             : undefined,
       doorCount: previous && previous.doorCount ? previous.doorCount : undefined,
+      // نوع دستگیره: انتخاب «مخفی برای همه» پروژه بر فرم ویرایش اولویت دارد، وگرنه مقدار قبلی می‌ماند
+      handleType: layout.handleAll && isCabinetModule(base.id) ? 'hidden-l' : previous ? previous.handleType : undefined,
       // ورق‌های اختصاصی ماژول هنگام ویرایش ابعاد حفظ می‌شوند
       bodySheetId: previous ? previous.bodySheetId : undefined,
       facadeSheetId: previous ? previous.facadeSheetId : undefined,
@@ -388,6 +406,8 @@ export default function Layout({
       hasBack: next.hasBack,
       // ماژول کابینتی تازه: یک طبقه‌ی درب‌دار بدون قفسه (تعداد فضا = تعداد طبقات)
       floors: isCabinetModule(next.id) ? [createFloor(next.depth)] : undefined,
+      // انتخاب «دستگیره‌ی مخفی برای همه» پروژه برای ماژول روی/زیر هم اعمال می‌شود
+      handleType: layout.handleAll && isCabinetModule(next.id) ? 'hidden-l' : undefined,
     }
     const problem = validatePlacement(candidate, layout, null, { blockedSpans, adjacentSpans: adjacentWallSpans })
     if (problem) {
@@ -479,6 +499,15 @@ export default function Layout({
         <input type="checkbox" checked={showDimensions} onChange={(e) => onToggleDimensions(e.target.checked)} />
         نمایش زنجیره‌ی اندازه (عرض هر ماژول و طول دیوار)
       </label>
+      <label className="check">
+        <input type="checkbox" checked={layout.handleAll === true} onChange={(e) => setHandleAll(e.target.checked)} />
+        دستگیره‌ی مخفی برای همه‌ی کابینت‌های زمینی و هوایی این پروژه
+      </label>
+      <p className="hint">
+        با روشن‌بودن این گزینه، همه‌ی کابینت‌های زمینی پروفیل L زیر صفحه می‌گیرند و لبه‌ی پایین درب کابینت‌های
+        هوایی پایین‌تر از کف بدنه می‌آید؛ دستگیره‌ی روکار از یراق‌آلات (لیست و نمای سه‌بعدی) حذف می‌شود. برای استثنا
+        کردن یک کابینت، در فرم «طبقات و درب» همان کابینت نوع دستگیره را عوض کنید.
+      </p>
       <p className="hint">
         «عقب‌نشینی از دیوار» ماژول را داخل اتاق جلو می‌آورد؛ برای جزیره و تی‌وی وال که وسط اتاق می‌نشینند از همین استفاده کنید
         (مثلاً عمق ۹۰۰ و عقب‌نشینی ۱۲۰۰ جزیره را وسط اتاق می‌گذارد). در نقشه‌ی دوبعدی و نمای سه‌بعدی همان‌جا دیده می‌شود.
@@ -512,6 +541,7 @@ export default function Layout({
         selectedId={selectedId}
         onSelect={(id) => startEdit(layout.placements.find((p) => p.id === id))}
         gaps={gaps}
+        handleProfile={handleProfile}
         showDimensions={showDimensions}
       />
         </div>
@@ -602,6 +632,7 @@ export default function Layout({
         <CabinetFloors
           placement={layout.placements.find((p) => p.id === editingId)}
           bodyThickness={bodyThickness}
+          handleProfile={handleProfile}
           onChange={(patch) =>
             update({ placements: layout.placements.map((p) => (p.id === editingId ? { ...p, ...patch } : p)) })
           }

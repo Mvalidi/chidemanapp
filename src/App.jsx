@@ -12,13 +12,14 @@ import Account from './components/Account.jsx'
 import DesktopLock from './components/DesktopLock.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import Icon from './components/Icon.jsx'
+import logoUrl from './assets/logo.png'
 import ThemeSwitch from './components/ThemeSwitch.jsx'
 import Labels from './components/Labels.jsx'
 import DesignPack from './components/DesignPack.jsx'
 import WorkshopProfile from './components/WorkshopProfile.jsx'
 import Backup from './components/Backup.jsx'
 import Dashboard from './components/Dashboard.jsx'
-import { loadData, saveData, createId, getSaveStatus, onSaveStatus, flushSave } from './lib/storage.js'
+import { loadData, saveData, createId, getSaveStatus, onSaveStatus, flushSave, DEFAULT_BACK_GROOVE } from './lib/storage.js'
 import { licenseState, fetchLicenseStatus, verifyToken } from './lib/license.js'
 import { desktopStartup, syncDesktopLicense } from './lib/desktop.js'
 import { createDefaultLayout, renumberPlacements, syncLayout } from './lib/layout.js'
@@ -267,7 +268,7 @@ export default function App() {
   const cncUsage = projectLayout ? cncMeters(projectLayout, bodyThickness) : { arc: 0, bend: 0 }
   // نقاط یراق روی نقشه؛ نمایش آن در دوبعدی و سه‌بعدی جدا خاموش/روشن می‌شود
   const allHardwareMarks = projectLayout
-    ? hardwareMarkers(projectLayout, bodyThickness, data.hardware.rules)
+    ? hardwareMarkers(projectLayout, bodyThickness, data.hardware.rules, data.handleProfile)
     : []
   const planHardwareMarks = data.showHardwareOnPlan !== false ? allHardwareMarks : []
   const marks3d = data.showHardwareIn3d !== false ? allHardwareMarks : []
@@ -283,9 +284,17 @@ export default function App() {
     }))
   }
 
+  // شیار ورق پشت: عرض شیار = ضخامت ورق پشتی که برای همین پروژه انتخاب شده (پیش‌فرض ۳ میلی)
+  function backGrooveFor(project) {
+    const ids = (project && project.sheetIds) || {}
+    const sheet = data.inventory.find((s) => s.id === ids.back)
+    const thickness = Number(sheet && sheet.thickness) || DEFAULT_BACK_GROOVE.width
+    return { ...DEFAULT_BACK_GROOVE, ...(data.backGroove || {}), width: thickness }
+  }
+
   // لیست قطعات از چیدمان فعلی پروژه بازتولید می‌شود (در «پروژه و قطعات» و «لیست برش»)
   function partsFor(layout) {
-    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties)
+    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(selectedProject), data.handleProfile)
     // تنظیمات دستی قطعه‌ها (رگه، وجه نوار، ورق) و ردیف‌های دستی حفظ می‌شوند
     return mergeParts(selectedProject ? selectedProject.parts : [], fresh)
   }
@@ -387,6 +396,8 @@ export default function App() {
           data.crownSheet,
           data.gaps,
           data.ties,
+          backGrooveFor(project),
+          data.handleProfile,
         ),
       )
     }
@@ -509,6 +520,7 @@ export default function App() {
       inventory: data.inventory,
       defaultSheetNames,
       gaps: data.gaps,
+      handleProfile: data.handleProfile,
       // کتابخانه‌ی ماژول‌های کارگاه
       moduleLibrary: data.moduleLibrary,
       onLibraryChange: (list) => update('moduleLibrary', list),
@@ -539,6 +551,8 @@ export default function App() {
       projectName: selectedProject ? selectedProject.name : '',
       gaps: data.gaps,
       ties: data.ties,
+      backGroove: backGrooveFor(selectedProject),
+      handleProfile: data.handleProfile,
     }
   }
 
@@ -596,6 +610,10 @@ export default function App() {
           onGapsChange={(gaps) => update('gaps', gaps)}
           ties={data.ties}
           onTiesChange={(ties) => update('ties', ties)}
+          backGroove={data.backGroove}
+          onBackGrooveChange={(backGroove) => update('backGroove', backGroove)}
+          handleProfile={data.handleProfile}
+          onHandleProfileChange={(handleProfile) => update('handleProfile', handleProfile)}
         />
       )
     }
@@ -631,7 +649,7 @@ export default function App() {
       return renderProjectSection(Parts, {
         parts: selectedProject ? selectedProject.parts : [],
         bodyThickness,
-        hardwareList: selectedProject ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices) : [],
+        hardwareList: selectedProject ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile) : [],
         showHardwareOnPlan: data.showHardwareOnPlan !== false,
         onToggleHardwareOnPlan: (show) => update('showHardwareOnPlan', show),
         onChange: (parts) => updateProject({ parts }),
@@ -660,9 +678,11 @@ export default function App() {
         crownSheet: data.crownSheet,
         gaps: data.gaps,
         ties: data.ties,
+        backGroove: backGrooveFor(selectedProject),
+        handleProfile: data.handleProfile,
         sheetColors,
         hardwareList: selectedProject
-          ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices)
+          ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile)
           : [],
         estimate: data.estimate,
         cnc: data.cnc,
@@ -720,7 +740,7 @@ export default function App() {
         onEdgeBandChange: (group, bandId) =>
           updateProject({ edgeBandIds: { ...((selectedProject && selectedProject.edgeBandIds) || {}), [group]: bandId } }),
         onRegenerate: regenerateParts,
-        hardwareList: hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices),
+        hardwareList: hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile),
         cutListLock: (selectedProject && selectedProject.cutListLock) || null,
         onLockCutList: lockCutList,
         onUnlockCutList: unlockCutList,
@@ -738,7 +758,7 @@ export default function App() {
         countertop: data.countertop,
         plinthSheet: data.plinthSheet,
         crownSheet: data.crownSheet,
-        hardwareList: selectedProject ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices) : [],
+        hardwareList: selectedProject ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile) : [],
         estimate: data.estimate,
         cnc: data.cnc,
         cncUsage,
@@ -774,7 +794,7 @@ export default function App() {
       <aside className={`sidebar${navCollapsed ? ' collapsed' : ''}`}>
         <div className="brand">
           <span className="brand-mark">
-            <Icon name="cabinet" size={21} strokeWidth={1.6} />
+            <img src={logoUrl} alt="چیدمان" />
           </span>
           <span className="brand-text">
             <h1>چیدمان</h1>

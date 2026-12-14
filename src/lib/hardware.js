@@ -1,4 +1,4 @@
-import { cabinetPieces, isCabinetModule, blindInfo } from './cabinet.js'
+import { cabinetPieces, isCabinetModule, blindInfo, handleTypeOf } from './cabinet.js'
 import { wallsOf, leftEdge, plinthLift, isBuiltModule } from './layout.js'
 import { HARDWARE_ITEMS, DEFAULT_HARDWARE_RULES } from './hardwareConfig.js'
 
@@ -45,7 +45,7 @@ export function roomPerimeter(layout) {
 
 // نقاط یراق. x: مختصات روی دیوار (از لبه‌ی چپ دیوار)، y: ارتفاع مطلق از کف،
 // w: عمق از دیوار به سمت اتاق. این نقاط هم در دوبعدی و هم در سه‌بعدی رسم می‌شوند.
-export function hardwareMarkers(layout, t, rulesIn) {
+export function hardwareMarkers(layout, t, rulesIn, profile) {
   const rules = normalizeRules(rulesIn)
   const out = []
   const plinth = layout.plinth || 0
@@ -81,7 +81,10 @@ export function hardwareMarkers(layout, t, rulesIn) {
       return
     }
 
-    cabinetPieces(p, t).pieces.forEach((pc) => {
+    // دستگیره‌ی مخفی (پروفیل L زیر صفحه / لبه‌ی پایین درب هوایی): دستگیره‌ی روکار در یراق‌آلات
+    // حساب نمی‌شود؛ نه در لیست یراق و قطعات و نه در نمای سه‌بعدی/نقشه.
+    const hiddenHandle = handleTypeOf(p) === 'hidden-l'
+    cabinetPieces(p, t, undefined, profile).pieces.forEach((pc) => {
       const frontW = pc.w[1] + 8 // یراق کمی جلوتر از صفحه‌ی درب
       const top = pc.v[1] + lift
       const inset = Math.min(80, (pc.v[1] - pc.v[0]) / 4)
@@ -89,20 +92,22 @@ export function hardwareMarkers(layout, t, rulesIn) {
 
       if (pc.kind === 'front') {
         spread(hingesFor(pc.v[1] - pc.v[0], rules), bottomV, top - inset).forEach((v) => push('hinge', pc.u[0] + 30, v, frontW))
-        spread(rules.handlesPerFront, pc.u[0] + 100, pc.u[1] - 100).forEach((u) => push('handle', u, top - 40, frontW))
+        if (!hiddenHandle) spread(rules.handlesPerFront, pc.u[0] + 100, pc.u[1] - 100).forEach((u) => push('handle', u, top - 40, frontW))
       }
       if (pc.kind === 'frontVertical' || pc.kind === 'drainerFront') {
         spread(rules.gasPerVerticalDoor, pc.u[0] + 80, pc.u[1] - 80).forEach((u) => push('gas', u, top - 40, frontW))
         spread(rules.hingesPerVerticalDoor, pc.u[0] + 30, pc.u[1] - 30).forEach((u) => push('hinge', u, top - 30, frontW))
         // درب لولا عمودی (بالابر) هم مثل بقیه‌ی درب‌ها دستگیره دارد؛ چون از پایین باز می‌شود،
-        // دستگیره نزدیک لبه‌ی پایین درب می‌نشیند.
-        spread(rules.handlesPerFront, pc.u[0] + 100, pc.u[1] - 100).forEach((u) =>
-          push('handle', u, pc.v[0] + lift + 45, frontW),
-        )
+        // دستگیره نزدیک لبه‌ی پایین درب می‌نشیند. با دستگیره‌ی مخفی، دستگیره‌ی روکار حذف می‌شود.
+        if (!hiddenHandle) {
+          spread(rules.handlesPerFront, pc.u[0] + 100, pc.u[1] - 100).forEach((u) =>
+            push('handle', u, pc.v[0] + lift + 45, frontW),
+          )
+        }
       }
       if (pc.kind === 'drawerFront') {
         const mid = (pc.v[0] + pc.v[1]) / 2 + lift
-        spread(rules.handlesPerFront, pc.u[0] + 100, pc.u[1] - 100).forEach((u) => push('handle', u, top - 40, frontW))
+        if (!hiddenHandle) spread(rules.handlesPerFront, pc.u[0] + 100, pc.u[1] - 100).forEach((u) => push('handle', u, top - 40, frontW))
         // ریل روی سمت کنج کور قرار نمی‌گیرد (آنجا پنل پر است)
         const blind = blindInfo(p)
         for (let k = 0; k < rules.railsPerDrawer; k++) {
@@ -116,8 +121,8 @@ export function hardwareMarkers(layout, t, rulesIn) {
 }
 
 // ردیف‌های یراق با تعداد و قیمت. هر جفت ریل دو نقطه دارد؛ ریل آویز بر حسب متر طول کابینت‌های هوایی.
-export function hardwareRows(layout, t, rules, prices) {
-  const markers = hardwareMarkers(layout, t, rules)
+export function hardwareRows(layout, t, rules, prices, profile) {
+  const markers = hardwareMarkers(layout, t, rules, profile)
   const count = (type) => markers.filter((m) => m.type === type).length
   const carcasses = layout.placements.filter((p) => isBuiltModule(p.moduleId)).length
   const wallRailMm = wallsOf(layout).reduce((sum, { id }) => {

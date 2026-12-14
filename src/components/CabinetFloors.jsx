@@ -2,6 +2,7 @@ import {
   DOOR_TYPES,
   DRAWER_HEIGHT_MODES,
   DRAWER_MIN_FRONT,
+  HANDLE_TYPES,
   MAX_FLOORS,
   createFloor,
   doorCountOf,
@@ -11,8 +12,11 @@ import {
   floorStats,
   floorsOf,
   floorModesFor,
+  handleTypeOf,
+  isBaseCabinet,
   shelfCountOf,
 } from '../lib/cabinet.js'
+import { DEFAULT_HANDLE_PROFILE } from '../lib/storage.js'
 import { num } from '../lib/format.js'
 
 // حدود مجاز برای تعداد قفسه و کشو
@@ -49,8 +53,9 @@ function floorSummaryText(f, placement, bandHeight) {
 // تنظیم طبقات یک کابینت زمینی یا هوایی: تعداد طبقات، و برای هر طبقه درب (تک/دو/بدون درب)،
 // کشو، قفسه یا آب‌چکان. هر طبقه دقیقا یک فضای مستقل است و قفسه‌ی پیش‌فرض ندارد.
 // bodyThickness برای محاسبه‌ی ارتفاع فضای هر طبقه لازم است (همان عددی که در ساخت استفاده می‌شود).
-export default function CabinetFloors({ placement, onChange, bodyThickness = 18 }) {
+export default function CabinetFloors({ placement, onChange, bodyThickness = 18, handleProfile = DEFAULT_HANDLE_PROFILE }) {
   const floors = floorsOf(placement)
+  const profile = { ...DEFAULT_HANDLE_PROFILE, ...handleProfile }
   const stats = floorStats(placement)
   const maxDepth = Math.max(1, placement.depth)
   const modes = floorModesFor(placement.moduleId)
@@ -141,6 +146,28 @@ export default function CabinetFloors({ placement, onChange, bodyThickness = 18 
         هر طبقه یک فضای مستقل است و قفسه‌ی پیش‌فرض ندارد، پس تعداد فضاها دقیقا همان تعداد طبقاتی است که انتخاب می‌کنید.
         تعداد درب و نوع درب هم برای هر طبقه جداست؛ طبقه ۱ پایین‌ترین طبقه است.
       </p>
+
+      <label className="module-insert">
+        نوع دستگیره
+        <select value={handleTypeOf(placement)} onChange={(e) => onChange({ handleType: e.target.value })}>
+          {HANDLE_TYPES.map((h) => (
+            <option key={h.id} value={h.id}>
+              {h.id === 'hidden-l'
+                ? isBaseCabinet(placement)
+                  ? 'مخفی L زیر صفحه'
+                  : 'مخفی زیر بدنه (درب کوتاه از پایین)'
+                : h.label}
+            </option>
+          ))}
+        </select>
+        <span className="hint">
+          {handleTypeOf(placement) !== 'hidden-l'
+            ? 'دستگیره‌ی روکار؛ ارتفاع درب‌ها تا لبه‌ی بدنه می‌رسد.'
+            : isBaseCabinet(placement)
+              ? `پروفیل MDF به ارتفاع ${num(profile.baseHeight)} و بیرون‌زدگی ${num(profile.projection)} زیر صفحه می‌نشیند، درب‌ها ${num(profile.baseDoorReduction)} میلی‌متر از بالا کوتاه می‌شوند و سقف ${num(profile.projection + profile.thickness)} میلی‌متر عقب می‌رود.`
+              : `در کابینت هوایی پروفیل L اجرا نمی‌شود؛ لبه‌ی پایین درب ${num(profile.wallDoorReduction)} میلی‌متر پایین‌تر از کف بدنه می‌آید تا دست از زیر آن را بگیرد.`}
+        </span>
+      </label>
 
       <div className="floor-summary">
         <span className="floor-chip">{num(stats.floors)} طبقه</span>

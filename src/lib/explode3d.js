@@ -27,13 +27,19 @@ function unitFrame(placement, layout) {
 // جهت باز شدن قطعه‌هایی که «مرکز» آن‌ها گمراه‌کننده است (مثل پشت جعبه‌ی کشو که نزدیک جلوی
 // یونیت است و با مرکز قطعه روی نمای کشو می‌افتاد). کلید هر قطعه در scene3d همان `piece-N`
 // بر اساس ترتیب خروجی cabinetPieces است، پس راهنما را از همان منبع می‌خوانیم.
-function explodeHints(placement, thickness, gaps) {
+function explodeHints(placement, thickness, gaps, handleProfile) {
   const map = new Map()
   if (!isCabinetModule(placement.moduleId)) return map
-  cabinetPieces(placement, thickness, gaps).pieces.forEach((pc, i) => {
+  cabinetPieces(placement, thickness, gaps, handleProfile).pieces.forEach((pc, i) => {
     if (pc.explode) map.set(`piece-${i}`, pc.explode)
   })
   return map
+}
+
+// تکه‌های «عقب شیار» و «جلوی شیار» بخشی از همان پنل بغل/کف‌اند، نه قطعه‌ی جدا؛
+// اگر جدا بمانند، یک بغل به سه قطعه با جهت‌های مختلف پخش می‌شود و نقشه به‌هم می‌ریزد.
+function panelName(name) {
+  return String(name || '').replace(/ · (?:عقب شیار|جلوی شیار)$/, '')
 }
 
 // قطعه‌های یونیت را دسته می‌کند: هر جسم و لبه‌اش با هم (کلید قطعه)، تکه‌های یک قطعه‌ی خمیده با هم
@@ -41,7 +47,7 @@ function explodeHints(placement, thickness, gaps) {
 function groupPieces(group, placement) {
   const map = new Map()
   group.children.forEach((obj) => {
-    const name = obj.userData.name || placement.name
+    const name = panelName(obj.userData.name || placement.name)
     const key = obj.userData.pieceKey || `name:${name}`
     let piece = map.get(key)
     if (!piece) {
@@ -63,9 +69,9 @@ function groupPieces(group, placement) {
  * parts: [{ index, name, count, origin, direction, at }] — at موقعیت فعلی مرکز قطعه است (برای شماره‌ی روی نقشه)
  */
 export function buildExplodedUnit(layout, placement, opts = {}) {
-  const { thickness = 18, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, colors = {} } = opts
+  const { thickness = 18, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, colors = {}, backGroove, handleProfile } = opts
   const group = new THREE.Group()
-  addPlacement(group, layout, placement, thickness, gaps, ties, colors, { local: true })
+  addPlacement(group, layout, placement, thickness, gaps, ties, colors, { local: true, backGroove, handleProfile })
   group.updateMatrixWorld(true)
 
   const frame = unitFrame(placement, layout)
@@ -73,7 +79,7 @@ export function buildExplodedUnit(layout, placement, opts = {}) {
   const halfH = Math.max(1, placement.height / 2)
   const halfD = Math.max(1, placement.depth / 2)
   const clamp = (v) => Math.max(-1, Math.min(1, v))
-  const hints = explodeHints(placement, thickness, gaps)
+  const hints = explodeHints(placement, thickness, gaps, handleProfile)
 
   const pieces = groupPieces(group, placement)
   pieces.forEach((piece, i) => {

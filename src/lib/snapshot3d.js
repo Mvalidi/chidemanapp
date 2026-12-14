@@ -15,6 +15,8 @@ export function renderLayoutViews({
   colors = {},
   gaps,
   ties,
+  backGroove,
+  handleProfile,
   views = ['iso', 'front'],
   width = 1400,
   height = 900,
@@ -109,6 +111,7 @@ export function renderLayoutViews({
       colors,
       gaps,
       ties,
+      { backGroove, handleProfile },
     )
     scene.add(content)
     renderer.render(scene, camera)
