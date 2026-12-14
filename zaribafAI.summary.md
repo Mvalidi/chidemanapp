@@ -8,6 +8,11 @@
 - سایت معرفی (`../chidemanapp-site`) هم همان لوگو را گرفت: `assets/img/logo.png` در هدر (جای SVG دستی)، `favicon.png`/`apple-touch-icon.png` در ریشه، لینک آیکون در `index.html` و `404.html`، و `site-upload.zip` از نو ساخته شد.
 - بررسی: `npm run build` سبز و `dist/index.html` مسیرهای نسبی و `dist/assets/logo-*.png` را دارد؛ favicon‌ها در `dist` کپی شدند. بازبینی مرورگری انجام نشد.
 
+## انتشار 1.2.1 (انجام شد — 2026-12-14)
+- نسخه در `package.json`/`package-lock.json` به **1.2.1** رفت؛ کامیت `انتشار نسخه 1.2.1` روی `main` و تگ `v1.2.1` push شد → ورک‌فلوی `build-windows` (jobهای build و deploy) **موفق**.
+- روی هاست: `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv/latest.yml` نسخه‌ی `1.2.1` و `Chideman-1.2.1-setup.exe` (۱۲۵٬۱۱۹٬۸۹۷ بایت، sha512 موجود، HTTP 200) قابل دانلود است. آیکون/لوگوی تازه داخل همین بیلد است.
+- مرحله‌ی اختیاری «بررسی فایل آپدیت روی سرور» در ورک‌فلو skip شد چون متغیر `UPDATE_PUBLIC_URL` تعریف نشده؛ بررسی دستی با `curl` انجام شد.
+
 ## هدف
 نرم‌افزار طراحی و تولید کابینت (React + Vite + Three.js، دسکتاپ Electron با لایسنس). نسخه‌ی وب تحویل نمی‌شود؛ خروجی نصبی ویندوز از تگ `v*` ساخته می‌شود.
 
