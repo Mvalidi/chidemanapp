@@ -184,12 +184,28 @@ jobs:
           target="${dir:+$dir/}"
 
           echo "آپلود با ${proto} به ${connected} در مسیر ${dir:-.}"
+          # فایل exe حدود ۱۲۰ مگابایت است و با FTP هاست ممکن است نزدیک ۱۰ دقیقه طول بکشد؛
+          # سقف قبلی (۶۰۰ ثانیه) وسط کار قطع می‌شد (خروجی ۲۸) در حالی که فایل کامل رفته بود.
+          # حالا سقف ۳۰ دقیقه است، اگر سرعت به زیر ۱KB/s برسد (اتصال قفل‌شده) قطع و دوباره تلاش می‌شود.
           for file in artifact/*; do
             name=$(basename "$file")
             echo "→ $name ($(du -h "$file" | cut -f1))"
-            curl -sS --connect-timeout 20 --max-time 600 --ftp-create-dirs ${ssl_args[@]+"${ssl_args[@]}"} \
-              --user "${UPDATE_USER}:${UPDATE_PASS}" -T "$file" "${base_url}/${target}${name}"
-            echo
+            ok=""
+            for attempt in 1 2; do
+              set +e
+              curl -sS --connect-timeout 20 --max-time 1800 --speed-time 120 --speed-limit 1024 --ftp-create-dirs ${ssl_args[@]+"${ssl_args[@]}"} \
+                --user "${UPDATE_USER}:${UPDATE_PASS}" -T "$file" "${base_url}/${target}${name}"
+              status=$?
+              set -e
+              echo
+              if [ "$status" -eq 0 ]; then ok=1; break; fi
+              echo "::warning::آپلود $name موفق نبود (curl exit $status)؛ تلاش دوباره…"
+              sleep 5
+            done
+            if [ -z "$ok" ]; then
+              echo "::error::آپلود $name بعد از دو تلاش انجام نشد."
+              exit 1
+            fi
           done
 
           echo 'محتوای پوشه‌ی آپدیت روی سرور:'
