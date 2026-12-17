@@ -1,8 +1,9 @@
-import { wallLabel, isBuiltModule, hasBottomPanel, boxPanels, countertopRuns, plinthSheetRuns, crownBands, wallCutRects, columnNotches, leftEdge, allFillers, actualBottom } from './layout.js'
+import { wallLabel, isBuiltModule, hasBottomPanel, hasBackSheet, hasFridgeFrame, boxPanels, countertopRuns, plinthSheetRuns, crownBands, wallCutRects, columnNotches, leftEdge, allFillers, actualBottom, TOWER_BOX_IDS, EXTRA_PANEL_IDS } from './layout.js'
 import { createId } from './storage.js'
 import { isCabinetModule, isBaseCabinet, isDrainer, cabinetPartRows, cabinetPieces, handleFit } from './cabinet.js'
 import { frontLength, cornerPiece, curveInfo } from './curve.js'
-import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, backGrooveOf } from './storage.js'
+import { fridgeFramePieces, fridgeFrameCleats } from './fridgeFrame.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, backGrooveOf } from './storage.js'
 
 // ضخامت پیش‌فرض ورق بدنه (mm) وقتی ورق بدنه انتخاب نشده باشد
 export const DEFAULT_BODY_THICKNESS = 18
@@ -43,7 +44,8 @@ export const MATERIAL_LABELS = {
 // - کابینت‌ها: قطعات داخلی و درب/کشو طبقات از cabinet.js
 // - کابینت زمینی: دو قید بالای بدنه (لبه‌ی جلو و لبه‌ی انتهایی) برای اتصال بدنه‌های مجاور
 // - بقیه‌ی ماژول‌ها با جلو: یک درب روی کل جلو
-export function generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE) {
+// - «باکس یخچال با قاب»: همان قطعات باکس یخچال + سه قطعه‌ی «قاب یخچال» (چپ، بالا، راست) با فارسی‌بر ۴۵°
+export function generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, frameProfile = DEFAULT_FRAME_PROFILE) {
   const parts = []
 
   layout.placements.forEach((pm) => {
@@ -72,6 +74,13 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
         ...extra,
       })
 
+    // «بدنه اضافه»: یک تکه ورق ایستاده ۱۶mm هم‌جهت بغل یونیت؛ طول = ارتفاع، عرض = عمق،
+    // ضخامت ثابت ۱۶ (مثل بغل یونیت، بدون بغل/کف/سقف/پشت/درب/قید).
+    if (EXTRA_PANEL_IDS.includes(pm.moduleId)) {
+      row('بدنه اضافه', height, depth, 1, 'body')
+      return
+    }
+
     // هر پنل اصلی با هندسه‌ی دیوارهای جلوآمده به قطعات قابل‌ساخت تقسیم می‌شود.
     const baseLeft = leftEdge(pm, layout.walls[pm.wall])
     const notchInfo = (u0, u1, w0, w1, v0 = actualBottom(pm, layout), v1 = v0 + height) => {
@@ -81,7 +90,8 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     // شیار ورق پشت: روی بغل چپ، بغل راست و کف (سقف شیار ندارد).
     // پنل باید جای کافی داشته باشد: شیار + ورق پشت باید داخل عمق بماند و عمق شیار کمتر از ضخامت پنل باشد.
     const groove = backGrooveOf(backGroove)
-    const grooveOn = groove.enabled && panels.sides !== false && groove.inset + groove.width < depth - 1 && groove.depth < t - 1
+    // ماژول‌هایی که ورق پشت ندارند (باکس یخچال، باکس‌های فر/ظرفشویی/لباسشویی) شیار هم نمی‌خورند
+    const grooveOn = groove.enabled && hasBackSheet(pm.moduleId, pm) && panels.sides !== false && groove.inset + groove.width < depth - 1 && groove.depth < t - 1
     // `at` = فاصله‌ی شیار از لبه‌ی عقبِ همین تکه (بعد از کم‌کردن برش دیوار)
     const grooveOf = (at) => (grooveOn && at >= 0 ? { grooves: [{ at: Math.round(at), width: groove.width, depth: groove.depth }] } : {})
     const panelRows = (partName, u0, u1, w0, w1, material = 'body', extra = {}) => {
@@ -98,10 +108,12 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     }
     // بغل‌ها در صفحه‌ی برش، ارتفاع × عمق هستند؛ برش مانع فقط عمق/بازه‌ی محل را کم می‌کند.
     // شیار ورق پشت روی بغل‌ها هم هست: ۲۰mm از لبه‌ی عقب، به عمق ۸mm در ضخامت بغل.
-    const depthPanelRows = (partName, u0, u1, depth, material = 'body', extra = {}) => {
-      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, depth, { v0: actualBottom(pm, layout), v1: actualBottom(pm, layout) + height, ignoreColumns: true })
-      const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0: 0, w1: depth }]
-      ranges.forEach((cut) => row(partName, height, cut.w1 - cut.w0, 1, material, false, { ...extra, ...grooveOf(groove.inset - cut.w0), ...notchInfo(u0, u1, 0, depth) }))
+    // from = فاصله‌ی لبه‌ی جلوی نوار از دیوار (برای نوار جلوی بغل باکس‌های بین دو ماژول)
+    // v0/len = کف و طول قطعه روی دیوار (ماژول باکس فر بغل‌ها روی کف می‌نشینند: از v0 = کف + ضخامت کف)
+    const depthPanelRows = (partName, u0, u1, depth, material = 'body', extra = {}, from = 0, v0 = actualBottom(pm, layout), len = height) => {
+      const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, from, from + depth, { v0, v1: v0 + len, ignoreColumns: true })
+      const ranges = cuts.length ? cuts : [{ u0: baseLeft + u0, u1: baseLeft + u1, w0: from, w1: from + depth }]
+      ranges.forEach((cut) => row(partName, len, cut.w1 - cut.w0, 1, material, false, { ...extra, ...grooveOf(groove.inset - cut.w0), ...notchInfo(u0, u1, from, from + depth) }))
     }
     const backPanelRows = (partName, u0, u1, panelHeight, panelDepth, material = 'back', extra = {}) => {
       const cuts = wallCutRects(layout, pm.wall, baseLeft + u0, baseLeft + u1, 0, panelDepth, { v0: actualBottom(pm, layout), v1: actualBottom(pm, layout) + panelHeight, ignoreColumns: true })
@@ -109,11 +121,17 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
       ranges.forEach((cut) => row(partName, cut.u1 - cut.u0, panelHeight, 1, material, false, { ...extra, ...notchInfo(u0, u1, 0, panelDepth) }))
     }
 
-    // دو بغل جدا نوشته می‌شوند (یکی چپ، یکی راست) تا در جدول ریز قطعات هر قطعه ردیف خودش را داشته باشد
-    // باکس بین دو کابینت بغل ندارد؛ بغل‌ها همان کابینت‌های همسایه‌اند
+    // دو بغل جدا نوشته می‌شوند (یکی چپ، یکی راست) تا در جدول ریز قطعات هر قطعه ردیف خودش را داشته باشد.
+    // باکس ظرفشویی/لباسشویی بین دو ماژول: به‌جای بغل کامل، نوار جلوی بغل با عمق ۸۰ و ضخامت ۱۶
+    // ماژول باکس فر: کف تمام‌عرض است و بغل‌ها روی کف می‌نشینند (طول قطعه = ارتفاع ماژول − ضخامت کف)
+    const tower = TOWER_BOX_IDS.includes(pm.moduleId)
+    const sideThk = Number(panels.sideThickness) || t
+    const sideDepth = Math.min(depth, Number(panels.sideDepth) || depth)
+    const sideBottom = actualBottom(pm, layout) + (tower ? t : 0)
+    const sideLen = Math.max(1, height - (tower ? t : 0))
     if (panels.sides) {
-      depthPanelRows('بغل سمت چپ', 0, t, depth)
-      depthPanelRows('بغل سمت راست', width - t, width, depth)
+      depthPanelRows('بغل سمت چپ', 0, sideThk, sideDepth, 'body', {}, depth - sideDepth, sideBottom, sideLen)
+      depthPanelRows('بغل سمت راست', width - sideThk, width, sideDepth, 'body', {}, depth - sideDepth, sideBottom, sideLen)
     }
     // کنج گرد: تکه‌ی صاف ۸۰ میلی‌متری روی بغل + تکه‌ی کمان ۹۰ درجه و نوار بیرونی تا دیوار؛
     // اتصالشان فارسی‌بر ۴۵ درجه است و نوار لبه نمی‌خورند.
@@ -133,13 +151,29 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     const topDepth = handle.baseRecess ? Math.max(1, depth - handle.projection - handle.thickness) : depth
     const hasBottom = cab ? cab.bottomInset > 0 : hasBottomPanel(pm.moduleId)
     // طول کف و سقف روی لبه‌ی جلو: برای ماژول خمیده طول کمان جلو، برای بقیه عرض داخلی یونیت
-    // (بدون بغل، کف و سقف تمام‌عرض می‌شوند)
-    if (hasBottom) panelRows('کف', t, width - t, 0, depth, 'body', grooveOn ? grooveOf(groove.inset) : {})
+    // (بدون بغل، کف و سقف تمام‌عرض می‌شوند). ماژول باکس فر: کف تمام‌عرض و بغل‌ها روی آن.
+    if (hasBottom) {
+      if (tower) panelRows('کف', 0, width, 0, depth, 'body', {})
+      else panelRows('کف', t, width - t, 0, depth, 'body', grooveOn ? grooveOf(groove.inset) : {})
+    }
     if (topInset) panelRows('سقف', t, width - t, 0, topDepth)
     // ورق پشت داخل شیار بغل‌ها و کف می‌نشیند، پس به اندازه‌ی عمق شیار بزرگ‌تر بریده می‌شود
     const backSidePad = grooveOn && panels.sides ? groove.depth : 0
     const backBottomPad = grooveOn && hasBottom ? groove.depth : 0
     if (pm.hasBack) backPanelRows('پشت', t - backSidePad, width - t + backSidePad, height - t - topInset * t + backBottomPad, t)
+
+    // قاب نمای «باکس یخچال با قاب»: فریم سه‌طرفه‌ی MDF جلوی باکس (چپ + بالا + راست) با فارسی‌بر ۴۵°.
+    // طول و عرض و محل فارسی‌بر از ابعاد همین باکس و پروفیل قاب حساب می‌شود؛ ورق نما و بدون نوار لبه.
+    if (hasFridgeFrame(pm.moduleId)) {
+      fridgeFramePieces(width, height, frameProfile).forEach((fr) => {
+        row(fr.partName, fr.length, fr.width, fr.quantity, 'facade', false, { edges: 0, miter: fr.miter, miterAt: fr.miterAt })
+      })
+      // تکه‌های مهار داخلی قاب: سه نوار روی وجه داخلی بغل‌ها و سقف با ۱۰۰ اورلب + ۵۰ بیرون از لبه‌ی
+      // جلوی باکس؛ گوشه‌های بالا فارسی‌بر ۴۵° مثل خود قاب
+      fridgeFrameCleats(width, height, depth, frameProfile, t).pieces.forEach((fr) => {
+        row(fr.partName, fr.length, fr.width, fr.quantity, 'facade', false, { edges: 0, miter: fr.miter, miterAt: fr.miterAt })
+      })
+    }
 
     // قید: نوار بین دو بغل، طول = عرض داخلی یونیت، برای جبران پشت ۳ میلی:
     // - کابینت زمینی: ۳ عدد؛ یکی در لبه‌ی جلوی بالا و دو تا در لبه‌ی پشتی (بالا و پایین)
@@ -151,6 +185,14 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
       const tieLen = Math.max(1, width - 2 * t)
       // نوار قید نوار لبه نمی‌خورد: edges = 0 (جلو و عقب‌ها در یک ردیف با تعداد ۳ می‌آیند)
       if (isBaseCabinet(pm)) row('قید', tieLen, tieWidth, 3, 'body', false, { edges: 0 })
+      // ماژول باکس فر روی کابینت زمینی: دو قید بالا (جلو و عقب)؛ ماژول دوطبقه دو قید میانی هم دارد
+      // که کف طبقه‌ی بالا (زیر ماکروویو) است
+      if (pm.moduleId === 'oven-microwave-box') {
+        row('قید میانی (کف طبقه‌ی بالا)', tieLen, tieWidth, 2, 'body', false, { edges: 0 })
+        row('قید بالا (جلو و عقب)', tieLen, tieWidth, 2, 'body', false, { edges: 0 })
+      } else if (pm.moduleId === 'oven-tower-box') {
+        row('قید بالا (جلو و عقب)', tieLen, tieWidth, 2, 'body', false, { edges: 0 })
+      }
       const drainers = (cab ? cab.floors : []).filter(isDrainer).length
       if (drainers > 0) row('قید آب‌چکان', tieLen, tieWidth, drainers, 'body', false, { edges: 0 })
     }

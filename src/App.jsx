@@ -294,7 +294,7 @@ export default function App() {
 
   // لیست قطعات از چیدمان فعلی پروژه بازتولید می‌شود (در «پروژه و قطعات» و «لیست برش»)
   function partsFor(layout) {
-    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(selectedProject), data.handleProfile)
+    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(selectedProject), data.handleProfile, data.frameProfile)
     // تنظیمات دستی قطعه‌ها (رگه، وجه نوار، ورق) و ردیف‌های دستی حفظ می‌شوند
     return mergeParts(selectedProject ? selectedProject.parts : [], fresh)
   }
@@ -398,6 +398,7 @@ export default function App() {
           data.ties,
           backGrooveFor(project),
           data.handleProfile,
+          data.frameProfile,
         ),
       )
     }
@@ -520,7 +521,9 @@ export default function App() {
       inventory: data.inventory,
       defaultSheetNames,
       gaps: data.gaps,
+      ties: data.ties,
       handleProfile: data.handleProfile,
+      frameProfile: data.frameProfile,
       // کتابخانه‌ی ماژول‌های کارگاه
       moduleLibrary: data.moduleLibrary,
       onLibraryChange: (list) => update('moduleLibrary', list),
@@ -553,6 +556,7 @@ export default function App() {
       ties: data.ties,
       backGroove: backGrooveFor(selectedProject),
       handleProfile: data.handleProfile,
+      frameProfile: data.frameProfile,
     }
   }
 
@@ -614,6 +618,8 @@ export default function App() {
           onBackGrooveChange={(backGroove) => update('backGroove', backGroove)}
           handleProfile={data.handleProfile}
           onHandleProfileChange={(handleProfile) => update('handleProfile', handleProfile)}
+          frameProfile={data.frameProfile}
+          onFrameProfileChange={(frameProfile) => update('frameProfile', frameProfile)}
         />
       )
     }
@@ -654,6 +660,23 @@ export default function App() {
         onToggleHardwareOnPlan: (show) => update('showHardwareOnPlan', show),
         onChange: (parts) => updateProject({ parts }),
         onRegenerate: regenerateParts,
+        // کنترل سریع: مقایسه‌ی ردیف‌ها با خروجی تازه‌ی چیدمان و پرچم‌های «ماژول بدون قطعه»/«بدون رگه»
+        layout: selectedProject ? selectedProject.layout : null,
+        sheetMap,
+        freshParts: selectedProject
+          ? generateParts(
+              selectedProject.layout,
+              bodyThickness,
+              data.countertop,
+              data.plinthSheet,
+              data.crownSheet,
+              data.gaps,
+              data.ties,
+              backGrooveFor(selectedProject),
+              data.handleProfile,
+              data.frameProfile,
+            )
+          : [],
       })
     }
     if (activeId === 'labels') {
@@ -680,6 +703,7 @@ export default function App() {
         ties: data.ties,
         backGroove: backGrooveFor(selectedProject),
         handleProfile: data.handleProfile,
+        frameProfile: data.frameProfile,
         sheetColors,
         hardwareList: selectedProject
           ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile)
@@ -748,6 +772,22 @@ export default function App() {
         sheetsDeductedAt: (selectedProject && selectedProject.sheetsDeductedAt) || null,
         projectName: selectedProject ? selectedProject.name : '',
         customerName: selectedProjectCustomer ? selectedProjectCustomer.name : '',
+        // کنترل سریع و وضعیت ردیف‌ها نسبت به چیدمان (مشترک با «پروژه و قطعات»)
+        layout: selectedProject ? selectedProject.layout : null,
+        freshParts: selectedProject
+          ? generateParts(
+              selectedProject.layout,
+              bodyThickness,
+              data.countertop,
+              data.plinthSheet,
+              data.crownSheet,
+              data.gaps,
+              data.ties,
+              backGrooveFor(selectedProject),
+              data.handleProfile,
+              data.frameProfile,
+            )
+          : [],
       })
     }
     if (activeId === 'invoice') {

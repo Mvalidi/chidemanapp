@@ -1,8 +1,9 @@
 import { useId } from 'react'
-import { leftEdge, plinthLift, crownBands, boxPanels, boxInsertShape, isBuiltModule, wallLabel, roomGeometry, placementCorners } from '../lib/layout.js'
+import { leftEdge, plinthLift, crownBands, boxPanels, boxInsertShapes, isBuiltModule, wallLabel, roomGeometry, placementCorners } from '../lib/layout.js'
 import { wallBandPoints } from '../lib/room.js'
 import { isApplianceModule } from '../lib/modules.js'
 import { fitLabel } from '../lib/format.js'
+import { DEFAULT_TIES } from '../lib/storage.js'
 
 // نقشه‌های سند مشتری: نمای هر دیوار با زنجیره‌ی اندازه و نقشه‌ی از بالا.
 // SVG ساده و بدون three.js، تا در چاپ و PDF همیشه درست دربیاید.
@@ -123,7 +124,7 @@ export function WallElevation({ layout, wall, title = null, showDims = true, bod
         const base = (p.elevation || 0) + plinthLift(p.moduleId, plinth)
         const c = styleOf(p)
         const panels = boxPanels(layout, p)
-        const inside = boxInsertShape({ ...p, offset: leftEdge(p, wallLength), walls: layout.walls }, wallLength, bodyThickness, panels)
+        const insides = boxInsertShapes({ ...p, offset: leftEdge(p, wallLength), walls: layout.walls }, wallLength, bodyThickness, panels, DEFAULT_TIES)
         // نام در عرض کادر (یک یا دو خط) و ابعاد زیرش؛ کادر برش، سرریز متن را می‌بندد
         const nameFit = fitLabel(p.name, p.width, smallFont)
         const lineH = nameFit.size * 1.18
@@ -144,8 +145,9 @@ export function WallElevation({ layout, wall, title = null, showDims = true, bod
               strokeWidth={5}
               strokeDasharray={c.dash || undefined}
             />
-            {inside && (
+            {insides.map((inside) => (
               <rect
+                key={`inside-${inside.moduleId}`}
                 x={margin + inside.left}
                 y={Y(inside.bottom + inside.height)}
                 width={inside.width}
@@ -155,7 +157,7 @@ export function WallElevation({ layout, wall, title = null, showDims = true, bod
                 strokeWidth={3}
                 strokeDasharray="16 10"
               />
-            )}
+            ))}
             <g clipPath={`url(#${elClip}-${p.id})`}>
               <text x={cx} y={nameTop} textAnchor="middle" dominantBaseline="middle" fontSize={nameFit.size} fill={COLORS.text} fontFamily={FONT}>
                 {nameFit.lines.map((line, i) => (

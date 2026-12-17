@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { MODULES, boxInsertDef } from '../lib/modules.js'
+import { MODULES, boxInsertDef, boxInsertTopDef } from '../lib/modules.js'
 import { num } from '../lib/format.js'
 
 // جدول ماژول‌ها. با کلیک روی «افزودن روی/زیر» یک انتخابگر زیر همان ردیف باز می‌شود
@@ -41,6 +41,7 @@ export default function ModuleTable({ placements, selectedId, onEdit, onCopy, on
                 <td>
                   {p.name}
                   {boxInsertDef(p) && <span className="inset-tag">{boxInsertDef(p).name}</span>}
+                  {boxInsertTopDef(p) && <span className="inset-tag">{boxInsertTopDef(p).name}</span>}
                 </td>
                 <td>{num(p.offset)}</td>
                 <td>{num(p.elevation)}</td>

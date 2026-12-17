@@ -1,6 +1,7 @@
 // قید: نوار بالای یونیت زمینی برای بستن بدنه‌های مجاور به هم (پشت ۳ میلی استقامت ندارد).
 // یک تنظیم برای کل پروژه: عرض و ضخامت نوار؛ طول خودکار = عرض داخلی هر یونیت (منهای دو بغل).
-import { DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE } from '../lib/storage.js'
+import { DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, frameProfileOf } from '../lib/storage.js'
+import { FRIDGE_FRAME_MITER } from '../lib/fridgeFrame.js'
 
 const FIELDS = [
   { key: 'width', label: 'عرض قید (mm)', hint: 'نوار در لبه‌ی بالای بدنه (جلو) و لبه‌ی پشتی (بالا و پایین)، از لبه به داخل' },
@@ -23,10 +24,40 @@ export default function TieSettings({
   onBackGrooveChange = () => {},
   handleProfile = {},
   onHandleProfileChange = () => {},
+  frameProfile = {},
+  onFrameProfileChange = () => {},
 }) {
   const value = { ...DEFAULT_TIES, ...ties }
   const groove = { ...DEFAULT_BACK_GROOVE, ...backGroove }
   const handle = { ...DEFAULT_HANDLE_PROFILE, ...handleProfile }
+  // قاب یخچال: عرض نوار قاب = اورلب روی لبه‌ی ورق و مهار + بیرون‌زدگی از کادر باکس (۵۰ = ۳۴ + ۱۶)
+  const frame = frameProfileOf({ ...DEFAULT_FRAME_PROFILE, ...frameProfile })
+
+  function setFrame(key, raw) {
+    const cur = frame
+    const n = Math.round(Number(raw))
+    if (!Number.isFinite(n)) return onFrameProfileChange(cur)
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+    if (key === 'thickness') {
+      // با عوض‌شدن ضخامت، اورلب به همان اندازه جابه‌جا می‌شود تا لبه‌ی داخلی نوار روی لبه‌ی داخلی مهار بماند
+      const thickness = clamp(n, 1, 60)
+      const overlap = clamp(cur.overlap + (thickness - cur.thickness), 0, cur.width)
+      return onFrameProfileChange({ ...cur, thickness, overlap, protrusion: cur.width - overlap })
+    }
+    if (key === 'width') {
+      const width = clamp(n, 1, 800)
+      const overlap = Math.min(cur.overlap, width)
+      return onFrameProfileChange({ ...cur, width, overlap, protrusion: width - overlap })
+    }
+    if (key === 'overlap') {
+      const overlap = clamp(n, 0, 800)
+      const width = overlap + cur.protrusion
+      return onFrameProfileChange({ ...cur, width, overlap, protrusion: cur.protrusion })
+    }
+    const protrusion = clamp(n, 0, 800)
+    const width = cur.overlap + protrusion
+    return onFrameProfileChange({ ...cur, width, overlap: cur.overlap, protrusion })
+  }
 
   function setField(key, raw) {
     onChange({ ...value, [key]: Math.max(1, Number(raw) || DEFAULT_TIES[key]) })
@@ -123,6 +154,56 @@ export default function TieSettings({
             <span className="hint">{f.hint}</span>
           </label>
         ))}
+      </div>
+
+      <h3>قاب یخچال (نمای «باکس یخچال با قاب»)</h3>
+      <p className="hint">
+        ماژول «باکس یخچال با قاب» دقیقاً همان «باکس یخچال» است (بدون طبقه، کف و پشت) به‌اضافه‌ی یک قاب نمای
+        MDF سه‌طرفه جلوی باکس: ضلع چپ + ضلع بالا + ضلع راست، با اتصال گوشه‌ها فارسی‌بر {FRIDGE_FRAME_MITER}°
+        (Miter {FRIDGE_FRAME_MITER}°). نوار نمای قاب ۵۰ میلی‌متر عرض دارد: ۳۴ میلی‌متر آن داخل کادر باکس است
+        (۱۶ سرِ مهار داخلی + ۱۸ لبه‌ی ورق بدنه) و ۱۶ میلی‌متر بیرون کادر باکس؛ لبه‌ی داخلی نوار دقیقاً روی
+        لبه‌ی داخلی مهارهای داخلی می‌نشیند.
+        قاب ۵۰ میلی‌متر جلوی لبه‌ی جلوی باکس می‌نشیند و روی سرِ جلویی سه تکه‌ی «مهار داخلی» فیکس می‌شود: سه نوار
+        هم‌ضخامت قاب از داخل باکس روی وجه داخلی بغل چپ، سقف و بغل راست، هر کدام ۱۰۰ میلی‌متر اورلب روی بدنه
+        + ۵۰ میلی‌متر بیرون از لبه‌ی جلوی باکس، با فارسی‌بر ۴۵° در گوشه‌های بالا. برگشت بیرونی + رویه + مهار
+        داخلی مقطع U دور لبه‌ی جلوی ورق باکس می‌سازند. قاب از پشت هم بسته می‌شود: از لبه‌ی بیرونی هر ضلع یک
+        برگشت به ضخامت قاب به سمت عقب می‌رود — دو ضلع چپ و راست تا دیوار و ضلع بالا فقط ۱۰ سانتی‌متر. هر شش
+        قطعه (سه ضلع قاب + سه مهار داخلی) در لیست برش با عنوان «قاب یخچال» و ذکر Miter {FRIDGE_FRAME_MITER}°
+        می‌آیند و در نمای سه‌بعدی رسم می‌شوند.
+      </p>
+      <div className="form-grid">
+        <label>
+          عرض قاب (mm)
+          <input type="number" min="1" step="5" value={frame.width} onChange={(e) => setFrame('width', e.target.value)} />
+          <span className="hint">عرض نوار نمای قاب (اورلب + بیرون‌زدگی)؛ پیش‌فرض ۵۰</span>
+        </label>
+        <label>
+          اورلب داخل باکس (mm)
+          <input type="number" min="0" step="5" value={frame.overlap} onChange={(e) => setFrame('overlap', e.target.value)} />
+          <span className="hint">بخشی از نوار که داخل کادر باکس است: ۱۶ سرِ مهار + ۱۸ لبه‌ی ورق؛ پیش‌فرض ۳۴</span>
+        </label>
+        <label>
+          بیرون‌زدگی از باکس (mm)
+          <input
+            type="number"
+            min="0"
+            step="5"
+            value={frame.protrusion}
+            onChange={(e) => setFrame('protrusion', e.target.value)}
+          />
+          <span className="hint">بخش بیرون کادر باکس، هم‌عرض برگشت بیرونی قاب؛ پیش‌فرض ۱۶ (با تغییر آن عرض قاب هم عوض می‌شود)</span>
+        </label>
+        <label>
+          ضخامت MDF قاب (mm)
+          <input
+            type="number"
+            min="1"
+            step="1"
+            value={frame.thickness}
+            onChange={(e) => setFrame('thickness', e.target.value)}
+          />
+          <span className="hint">ضخامت ورق قاب؛ پیش‌فرض ۱۶</span>
+        </label>
       </div>
     </div>
   )

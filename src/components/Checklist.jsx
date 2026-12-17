@@ -3,9 +3,9 @@ import { designChecklist, checklistSummary } from '../lib/checklist.js'
 import Icon from './Icon.jsx'
 
 // چک‌لیست طراحی: خطا/هشدارهای طرح فعلی. کلیک روی هر ردیف ماژول مربوطه را برای ویرایش باز می‌کند.
-export default function Checklist({ layout, bodyThickness, countertop, gaps, onFocus = () => {} }) {
+export default function Checklist({ layout, bodyThickness, countertop, gaps, ties = null, onFocus = () => {} }) {
   const [open, setOpen] = useState(false)
-  const items = designChecklist(layout, { bodyThickness, countertop, gaps })
+  const items = designChecklist(layout, { bodyThickness, countertop, gaps, ties })
   const sum = checklistSummary(items)
   const worst = sum.errors ? 'error' : sum.warns ? 'warn' : 'ok'
 

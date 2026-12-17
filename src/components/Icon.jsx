@@ -165,10 +165,34 @@ const PATHS = {
       <path d="M3 21.4h18" stroke-dasharray="2 2.6" />
     </>
   ),
+  fridgeFrame: (
+    <>
+      <rect x="6.4" y="4.4" width="11.2" height="16.4" rx="1.4" />
+      <path d="M3.6 21.4V7.2h2.8M20.4 21.4V7.2h-2.8M3.6 7.2h16.8" />
+      <path d="M9 9.4v2M15 9.4v2" />
+      <path d="M6.4 20.8h11.2" stroke-dasharray="2 2.6" />
+    </>
+  ),
   ovenBox: (
     <>
       <rect x="4.6" y="6.4" width="14.8" height="12.4" rx="1.8" />
       <path d="M4.6 12.4h14.8M8 9.4h3M15 9.4h1.2M3 19.4h18" stroke-dasharray="2 2.6" />
+    </>
+  ),
+  ovenMicrowaveBox: (
+    <>
+      <rect x="4.6" y="7.4" width="14.8" height="13.4" rx="1.8" />
+      <path d="M4.6 12h14.8M4.6 13.6h14.8M7.8 9.6h4M14.8 9.6h1.6M7.8 15.2h9" />
+      <path d="M8 16.8h3.4" stroke-dasharray="1.6 1.8" />
+      <path d="M3 20.8h18" />
+    </>
+  ),
+  ovenTowerBox: (
+    <>
+      <rect x="4.6" y="6.4" width="14.8" height="12.4" rx="1.8" />
+      <path d="M4.6 9h14.8M8 11h8M9 14.4h6" />
+      <path d="M7 16.4h10" stroke-dasharray="1.6 1.8" />
+      <path d="M3 19.4h18" />
     </>
   ),
   cabinetBase: (
@@ -236,6 +260,13 @@ const PATHS = {
       <rect x="3.6" y="3.4" width="16.8" height="17.2" rx="2" />
       <circle cx="12" cy="12.2" r="4.4" strokeDasharray="3.4 2.6" />
       <path d="M3.6 7.2h16.8" />
+    </>
+  ),
+  extraPanel: (
+    <>
+      <rect x="9.8" y="2.8" width="4.4" height="18.4" rx="1.2" />
+      <path d="M12 7v10" strokeDasharray="1.8 2.4" />
+      <path d="M5.6 5.4h2M5.6 12h2M5.6 18.6h2M16.4 5.4h2M16.4 12h2M16.4 18.6h2" />
     </>
   ),
   washer: (

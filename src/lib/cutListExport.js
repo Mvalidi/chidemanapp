@@ -85,6 +85,72 @@ export function cutSequenceCsvRows(nest) {
   return rows
 }
 
+// برگ کنترل کارگاه: خلاصه‌ی اعداد لیست برش + پرچم‌های «کنترل سریع» + فهرست موارد نیازمند بررسی.
+// ورودی: { projectName, customerName, date, nest, flags, flagged, oversized, hardwareList }
+// flagged = خروجی flaggedRows(review, parts)؛ oversized = خروجی review.oversized
+export function controlSummaryCsvRows({
+  projectName = '',
+  customerName = '',
+  date = '',
+  nest,
+  flags = [],
+  flagged = [],
+  oversized = [],
+  hardwareList = [],
+}) {
+  const rows = [
+    ['برگ کنترل لیست برش'],
+    ['پروژه', projectName || '—', 'مشتری', customerName || '—', 'تاریخ', date || ''],
+    [],
+    ['نوع ورق', 'تعداد قطعه', 'تعداد ورق', 'مساحت قطعات (m2)', 'مساحت ورق (m2)', 'ضایعات ٪'],
+  ]
+  ;((nest && nest.materials) || []).forEach((m) =>
+    rows.push([m.label, m.partCount, m.sheetCount, m.usedArea.toFixed(2), m.sheetArea.toFixed(2), m.wastePercent.toFixed(1)]),
+  )
+  const totals = (nest && nest.totals) || {}
+  rows.push([
+    'جمع',
+    totals.partCount || 0,
+    totals.sheetCount || 0,
+    (totals.usedArea || 0).toFixed(2),
+    (totals.sheetArea || 0).toFixed(2),
+    (totals.wastePercent || 0).toFixed(1),
+  ])
+  rows.push([])
+  rows.push(['کنترل', 'تعداد', 'توضیح'])
+  if (!flags.length) rows.push(['بدون مورد', 0, 'لیست با چیدمان و ورق‌ها هم‌خوان است'])
+  flags.forEach((f) =>
+    rows.push([f.label, f.count, f.names && f.names.length ? f.names.join(' | ') : f.hint || '']),
+  )
+  if (hardwareList.length) {
+    rows.push([])
+    rows.push(['یراق', 'تعداد', 'واحد'])
+    hardwareList.forEach((h) => rows.push([h.name, h.quantity, h.unit]))
+  }
+  rows.push([])
+  rows.push(['#', 'ماژول', 'قطعه', 'طول (mm)', 'عرض (mm)', 'تعداد', 'نوع ورق', 'علت'])
+  let index = 0
+  flagged.forEach((r) => {
+    index += 1
+    const p = r.part
+    rows.push([
+      index,
+      p.moduleName || '',
+      p.partName || '',
+      p.length,
+      p.width,
+      p.quantity,
+      MATERIAL_LABELS[p.material] || p.material,
+      r.flagLabel || '',
+    ])
+  })
+  oversized.forEach((o) => {
+    index += 1
+    rows.push([index, o.moduleName || '', o.label || '', o.length, o.width, 1, o.materialLabel || '', o.reason || ''])
+  })
+  return rows
+}
+
 // باقی‌مانده‌های قابل نگهداری هر ورق
 export function leftoversCsvRows(nest) {
   const rows = [['نوع ورق', 'ورق', 'محل', 'طول (mm)', 'عرض (mm)']]

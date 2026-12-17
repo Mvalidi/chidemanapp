@@ -3,7 +3,9 @@ import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage
 import { MATERIAL_LABELS } from '../lib/parts.js'
 import { DEFAULT_SHEET_COLOR, grainLabel } from '../lib/sheets.js'
 import { num, dimText, todayStamp, todayText, dateTimeText } from '../lib/format.js'
-import { aggregateCsvRows, cutSequenceCsvRows, detailCsvRows, leftoversCsvRows, toCsv } from '../lib/cutListExport.js'
+import { aggregateCsvRows, controlSummaryCsvRows, cutSequenceCsvRows, detailCsvRows, leftoversCsvRows, toCsv } from '../lib/cutListExport.js'
+import { flaggedRows, reviewParts } from '../lib/review.js'
+import ReviewCard from './ReviewCard.jsx'
 import Icon from './Icon.jsx'
 
 const COLORS = {
@@ -119,8 +121,10 @@ function seamsOf(sheet, size) {
 
 // یک ورق با قطعات چیده‌شده، شماره‌ی قطعه، خطوط برش و نوار مقیاس.
 // مختصات همان میلی‌متر واقعی است؛ حاشیه‌ی ۷۰ میلی‌متری فقط برای نوار مقیاس است.
-function SheetSvg({ sheet, size, material }) {
+function SheetSvg({ sheet, size, material, activeCodes = null, onPickPiece = null }) {
   const color = COLORS[material] || COLORS.body
+  // هایلایت دوطرفه: کدهای انتخاب‌شده در جدول، روی نقشه پررنگ می‌شوند و بقیه کم‌رنگ
+  const hasActive = Boolean(activeCodes && activeCodes.size > 0)
   const trim = trimOffset(size)
   const innerW = Math.max(0, size.length - 2 * trim)
   const innerH = Math.max(0, size.width - 2 * trim)
@@ -153,12 +157,39 @@ function SheetSvg({ sheet, size, material }) {
         const holes = holesOf(p)
         const grooves = groovesOf(p)
         const badge = Math.max(26, Math.min(46, Math.min(p.w, p.h) / 5))
+        const active = hasActive && activeCodes.has(p.code)
+        const dimmed = hasActive && !active
+        const pieceStroke = active ? '#0b1220' : color.stroke
         return (
-          <g key={i}>
+          <g
+            key={i}
+            opacity={dimmed ? 0.3 : 1}
+            className={onPickPiece ? 'piece-click' : undefined}
+            onClick={onPickPiece ? () => onPickPiece(p.code || '') : undefined}
+          >
+            {active && (
+              <title>{`${p.code || ''} · ${p.label} · ${p.dims}`}</title>
+            )}
             {pts ? (
-              <polygon className="piece" points={pts} fill={color.fill} stroke={color.stroke} strokeWidth={4} strokeLinejoin="round" />
+              <polygon
+                className="piece"
+                points={pts}
+                fill={color.fill}
+                stroke={pieceStroke}
+                strokeWidth={active ? 11 : 4}
+                strokeLinejoin="round"
+              />
             ) : (
-              <rect className="piece" x={p.x} y={p.y} width={p.w} height={p.h} fill={color.fill} stroke={color.stroke} strokeWidth={4} />
+              <rect
+                className="piece"
+                x={p.x}
+                y={p.y}
+                width={p.w}
+                height={p.h}
+                fill={color.fill}
+                stroke={pieceStroke}
+                strokeWidth={active ? 11 : 4}
+              />
             )}
             {holes.map((h) => (
               <rect
@@ -282,9 +313,14 @@ export default function CutList({
   sheetsDeductedAt = null,
   projectName = '',
   customerName = '',
+  layout = null,
+  freshParts = [],
 }) {
   const [message, setMessage] = useState('')
   const [showDetails, setShowDetails] = useState(false)
+  // پرچم فعال «کنترل سریع» و کدهای انتخاب‌شده برای هایلایت دوطرفه‌ی جدول ↔ نقشه‌ی ورق
+  const [activeFlag, setActiveFlag] = useState('')
+  const [pick, setPick] = useState({ codes: [] })
   // تاریخ یک بار هنگام باز شدن بخش حساب می‌شود (برای نام فایل و سرصفحه‌ی چاپ)
   const [stamp] = useState(() => todayStamp())
   const [printedAt] = useState(() => todayText())
@@ -297,6 +333,20 @@ export default function CutList({
     const codes = codesByAggregateKey(nest)
     return aggregated.map((r) => ({ ...r, codes: codes.get(aggregateKey(r)) || [] }))
   }, [aggregated, nest])
+  // کنترل سریع مشترک با «پروژه و قطعات» + هایلایت دوطرفه‌ی کد قطعه بین جدول‌ها و نقشه‌ی ورق‌ها
+  const review = useMemo(() => reviewParts(parts, { freshParts, layout, sheetMap, nest }), [parts, freshParts, layout, sheetMap, nest])
+  const flagged = useMemo(() => flaggedRows(review, parts), [review, parts])
+  const activeFlagObj = activeFlag ? review.flags.find((f) => f.id === activeFlag) : null
+  const activeCodes = useMemo(() => new Set(pick.codes || []), [pick])
+  const isRowActive = (r) => (r.codes || []).some((code) => activeCodes.has(code))
+  function toggleRow(r) {
+    if (!(r.codes || []).length) return
+    setPick(isRowActive(r) ? { codes: [] } : { codes: r.codes })
+  }
+  function pickCode(code) {
+    if (!code) return
+    setPick(pick.codes && pick.codes.length === 1 && pick.codes[0] === code ? { codes: [] } : { codes: [code] })
+  }
   const bandStats = bandUsage(nest, edgeBands, edgeBandIds, cutRules.bandWastePercent)
   const bandTotal = {
     edges: bandStats.reduce((s, r) => s + r.edges, 0),
@@ -390,6 +440,49 @@ export default function CutList({
         </p>
       </div>
 
+      {/* برگ کنترل کارگاه: فقط روی کاغذ، بالای لیست؛ کارگاه/آنالیست بعد از کنترل تیک می‌زند */}
+      <div className="print-only print-check">
+        <h3>برگ کنترل کارگاه</h3>
+        <table className="control-table">
+          <tbody>
+            <tr>
+              <th>☐ تعداد ورق‌ها</th>
+              <td>
+                {num(nest.totals.sheetCount)} ورق ({nest.materials.map((m) => `${m.label} ${num(m.sheetCount)}`).join(' · ')})
+              </td>
+            </tr>
+            <tr>
+              <th>☐ تعداد قطعات</th>
+              <td>{num(nest.totals.partCount)} قطعه</td>
+            </tr>
+            <tr>
+              <th>☐ ضایعات</th>
+              <td>
+                {nest.totals.wastePercent.toFixed(1)}٪ · مساحت قطعات {nest.totals.usedArea.toFixed(2)} از{' '}
+                {nest.totals.sheetArea.toFixed(2)} m²
+              </td>
+            </tr>
+            <tr>
+              <th>☐ نوار لبه</th>
+              <td>
+                {bandTotal.meters.toFixed(2)} متر واقعی · {bandTotal.purchase.toFixed(2)} متر خرید · {num(bandTotal.edges)} لبه
+              </td>
+            </tr>
+            <tr>
+              <th>☐ قطعات جا نشده</th>
+              <td>{num(nest.totals.oversized)}</td>
+            </tr>
+            <tr>
+              <th>☐ موارد کنترل سریع</th>
+              <td>
+                {review.flags.length ? review.flags.map((f) => `${f.label}: ${num(f.count)}`).join(' · ') : 'بدون مورد'}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div className="print-sign">کنترل‌شده توسط: ...................... &nbsp;&nbsp;&nbsp; تاریخ: ...................</div>
+      </div>
+
       <h2 className="no-print">لیست برش کارگاه</h2>
       <p className="hint no-print">
         عرض برش {num(cutRules.kerf)} میلی‌متر · حاشیه‌ی ضایعات هر لبه {num(cutRules.wasteMargin)} میلی‌متر. شماره‌ی هر قطعه
@@ -418,6 +511,27 @@ export default function CutList({
           <Icon name="download" size={15} />
           خروجی CSV باقی‌مانده‌ها
         </button>
+        <button
+          type="button"
+          onClick={() =>
+            downloadCsv(
+              `cutlist-control-${stamp}.csv`,
+              controlSummaryCsvRows({
+                projectName,
+                customerName,
+                date: printedAt,
+                nest,
+                flags: review.flags,
+                flagged,
+                oversized: review.oversized,
+                hardwareList,
+              }),
+            )
+          }
+        >
+          <Icon name="download" size={15} />
+          خروجی CSV برگ کنترل
+        </button>
         <button type="button" onClick={regenerate} disabled={Boolean(cutListLock)}>
           <Icon name="refresh" size={15} />
           تولید مجدد لیست از چیدمان
@@ -428,6 +542,70 @@ export default function CutList({
         </button>
       </div>
       {message && <p className="success no-print">{message}</p>}
+
+      <ReviewCard totals={review.totals} flags={review.flags} active={activeFlag} onPick={setActiveFlag}>
+        {activeFlagObj && activeFlag === 'oversized' && (
+          <div className="table-wrap review-detail">
+            <table className="review-list">
+              <thead>
+                <tr>
+                  <th>ماژول</th>
+                  <th>قطعه</th>
+                  <th>ابعاد (mm)</th>
+                  <th>نوع ورق</th>
+                  <th>علت</th>
+                </tr>
+              </thead>
+              <tbody>
+                {review.oversized.map((o, i) => (
+                  <tr key={`${o.label}-${i}`}>
+                    <td>{o.moduleName || '—'}</td>
+                    <td>{o.label}</td>
+                    <td>{dimText(o.length, o.width)}</td>
+                    <td>{o.materialLabel}</td>
+                    <td>{o.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {activeFlagObj && activeFlag === 'module-missing-parts' && (
+          <p className="hint review-detail">ماژول‌های بدون ردیف: {(activeFlagObj.names || []).join('، ') || '—'}</p>
+        )}
+        {activeFlagObj && activeFlag !== 'oversized' && activeFlag !== 'module-missing-parts' && (
+          <div className="table-wrap review-detail">
+            <table className="review-list">
+              <thead>
+                <tr>
+                  <th>ماژول</th>
+                  <th>قطعه</th>
+                  <th>طول (mm)</th>
+                  <th>عرض (mm)</th>
+                  <th>تعداد</th>
+                  <th>نوع ورق</th>
+                  <th>علت</th>
+                </tr>
+              </thead>
+              <tbody>
+                {flagged
+                  .filter((r) => r.flagId === activeFlag)
+                  .map((r) => (
+                    <tr key={`${r.part.id}-${r.flagId}`}>
+                      <td>{r.part.moduleName || '—'}</td>
+                      <td>{r.part.partName}</td>
+                      <td>{num(r.part.length)}</td>
+                      <td>{num(r.part.width)}</td>
+                      <td>{num(r.part.quantity)}</td>
+                      <td>{MATERIAL_LABELS[r.part.material]}</td>
+                      <td>{r.flagLabel}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </ReviewCard>
 
       {cutListLock && (
         <div className="card lock-line">
@@ -574,8 +752,16 @@ export default function CutList({
           <h3>لیست ابعاد تجمیعی (برای اره)</h3>
           <p className="hint">
             {num(aggregated.length)} اندازه · جمع {num(aggregated.reduce((s, r) => s + r.count, 0))} قطعه · مرتب از بلندترین.
-            قطعه‌های هم‌اندازه با هم جمع شده‌اند؛ جزئیات هر قرارگیری روی ورق در انتهای همین صفحه است.
+            قطعه‌های هم‌اندازه با هم جمع شده‌اند؛ جزئیات هر قرارگیری روی ورق در انتهای همین صفحه است. روی هر ردیف بزنید
+            تا کدهایش در نقشه‌ی ورق‌ها و جدول جزئیات هایلایت شود؛ روی هر قطعه در نقشه هم بزنید تا ردیفش پیدا شود.
           </p>
+          {activeCodes.size > 0 && (
+            <p className="hint no-print">
+              انتخاب‌شده: {[...activeCodes].slice(0, 8).join('، ')}
+              {activeCodes.size > 8 ? ` +${num(activeCodes.size - 8)}` : ''} — روی نقشه‌ی ورق‌ها و جدول‌ها هایلایت شد.{' '}
+              <button type="button" onClick={() => setPick({ codes: [] })}>پاک کردن انتخاب</button>
+            </p>
+          )}
           <div className="card table-wrap">
             <table>
               <thead>
@@ -595,7 +781,11 @@ export default function CutList({
               </thead>
               <tbody>
                 {aggregatedWithCodes.map((r, i) => (
-                  <tr key={r.key}>
+                  <tr
+                    key={r.key}
+                    className={`cutlist-click${isRowActive(r) ? ' cutlist-active' : ''}`}
+                    onClick={() => toggleRow(r)}
+                  >
                     <td>{num(i + 1)}</td>
                     <td>{MATERIAL_LABELS[r.material]}</td>
                     <td className="code-cell">
@@ -772,7 +962,13 @@ export default function CutList({
                     <h4>
                       ورق {num(sheet.index)} · {num(sheet.placements.length)} قطعه · ضایعات {sheet.wastePercent.toFixed(1)}٪
                     </h4>
-                    <SheetSvg sheet={sheet} size={m.sheet} material={m.material} />
+                    <SheetSvg
+                      sheet={sheet}
+                      size={m.sheet}
+                      material={m.material}
+                      activeCodes={activeCodes}
+                      onPickPiece={pickCode}
+                    />
                   </div>
                 ))}
               </div>
@@ -888,7 +1084,11 @@ export default function CutList({
                   {nest.materials.flatMap((m) =>
                     m.sheets.flatMap((s) =>
                       s.placements.map((p, i) => (
-                        <tr key={`${m.key}-${s.index}-${i}`}>
+                        <tr
+                          key={`${m.key}-${s.index}-${i}`}
+                          className={`cutlist-click${activeCodes.has(p.code) ? ' cutlist-active' : ''}`}
+                          onClick={() => pickCode(p.code || '')}
+                        >
                           <td>{p.code || '—'}</td>
                           <td>
                             {num(s.index)} · {m.label}

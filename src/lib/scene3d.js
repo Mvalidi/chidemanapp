@@ -1,9 +1,10 @@
 import * as THREE from 'three'
-import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, plinthLift, plinthSheetRuns, crownSheetRuns, countertopRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShape, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation } from './layout.js'
+import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, hasBackSheet, hasFridgeFrame, plinthLift, plinthSheetRuns, crownSheetRuns, countertopRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShapes, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS } from './layout.js'
 import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf, handleFit } from './cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece, bowOfPlacement, CORNER_FLAP } from './curve.js'
 import { MARKER_STYLE } from './hardware.js'
-import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, backGrooveOf } from './storage.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, backGrooveOf } from './storage.js'
+import { fridgeFrameOutlines, fridgeFrameReturns, fridgeFrameCleats, FRIDGE_FRAME_TITLE, FRIDGE_FRAME_CLEAT_TITLE } from './fridgeFrame.js'
 import { isApplianceModule } from './modules.js'
 import { roomGeometry } from './room.js'
 import { buildAppliance } from './appliances3d.js'
@@ -474,19 +475,73 @@ function backPanelBox(box, p, W, H, D, t, color, g, sidesOn, bottomOn, topOn) {
   box(u0, u1, v0, v1, w0, w0 + thickness, color, { name: `${p.name} · پشت`, offset: DEPTH_BACK })
 }
 
+// ماژول‌های باکس فر روی کابینت زمینی: دو بغل سرتاسری، کف (طبقه‌ی پایین)، قید میانی (فقط ماژول
+// دوطبقه، جلو و عقب) و دو قید بالا (جلو و عقب) برای استحکام؛ بدون سقف و پشت.
+function addTowerBox(group, p, wallLength, space, colors, t, ties = DEFAULT_TIES, layout = null) {
+  const { width: W, height: H, depth: D } = p
+  const box = writeBox(group, p, wallLength, space, layout)
+  const comp = towerCompartments(p, t, ties)
+  // قیدها خوابیده‌اند: عرض نوار (۸۰) در امتداد عمق، ضخامت (۱۶) در امتداد ارتفاع
+  const tieDepth = Math.min(comp.tieWidth, D)
+  const tieT = comp.tieThickness
+  const tieLen = Math.max(1, W - 2 * t)
+  const tie = (v0, v1, labelFront, labelBack) => {
+    box(t, t + tieLen, v0, v1, D - tieDepth, D, TIE_COLOR, { offset: DEPTH_TIE, name: `${p.name} · ${labelFront}` })
+    box(t, t + tieLen, v0, v1, 0, tieDepth, TIE_COLOR, { offset: DEPTH_TIE, name: `${p.name} · ${labelBack}` })
+  }
+  // کف تمام‌عرض و بغل‌ها روی کف می‌نشینند (نه کنارش)
+  bodyPanel(box, p, 0, W, 0, t, 0, D, colors.body, 'کف')
+  bodyPanel(box, p, 0, t, t, H, 0, D, colors.body, 'بغل چپ')
+  bodyPanel(box, p, W - t, W, t, H, 0, D, colors.body, 'بغل راست')
+  // قید بالا: رویه‌ی بالا ۱۸mm زیر لبه‌ی بالای ماژول (همان جای قبلی، ولی خوابیده)
+  const topFrom = H - t - tieT
+  if (topFrom > t + 1) tie(topFrom, topFrom + tieT, 'قید بالا جلو', 'قید بالا عقب')
+  // ماژول دوطبقه: دو قید میانی (جلو و عقب) که ماکروویو روی آن‌ها می‌نشیند (رویه‌ی بالا = split)
+  if (p.moduleId === 'oven-microwave-box') {
+    const mid = comp.split - tieT
+    if (mid > t + 1 && mid + tieT < topFrom + 1) tie(mid, mid + tieT, 'قید میانی جلو', 'قید میانی عقب')
+  }
+}
+
+// «بدنه اضافه»: یک ورق ایستاده ۱۶mm هم‌جهت بغل یونیت (ضخامت در امتداد دیوار)؛
+// یک تکه‌ی یک‌دست بدون بغل/کف/سقف/درب/پشت.
+function addExtraPanel(group, p, wallLength, space, colors, layout = null) {
+  const box = writeBox(group, p, wallLength, space, layout)
+  box(0, p.width, 0, p.height, 0, Math.max(1, p.depth), colors.body, { name: p.name })
+}
+
 // بغل، کف، سقف و پشت ورقی؛ کمدها یک نمای سراسری هم دارند ولی باکس‌ها نه (لوازم داخلشان دیده می‌شود).
-function addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove = DEFAULT_BACK_GROOVE) {
+function addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove = DEFAULT_BACK_GROOVE, panels = null, ties = DEFAULT_TIES) {
+  if (EXTRA_PANEL_IDS.includes(p.moduleId)) {
+    addExtraPanel(group, p, wallLength, space, colors, layout)
+    return
+  }
+  if (TOWER_BOX_IDS.includes(p.moduleId)) {
+    addTowerBox(group, p, wallLength, space, colors, t, ties, layout)
+    return
+  }
   const { width: W, height: H, depth: D } = p
   const box = writeBox(group, p, wallLength, space, layout)
   const part = (label, extra = {}) => ({ name: `${p.name} · ${label}`, ...extra })
-  const topOn = hasTopPanel(p.moduleId)
-  const bottomOn = hasBottomPanel(p.moduleId)
-  const g = backGrooveFit(backGroove, D, t)
-  bodyPanel(box, p, 0, t, 0, H, 0, D, colors.body, 'بغل چپ', g.on ? sideGrooveSpec(g, 'max') : null)
-  bodyPanel(box, p, W - t, W, 0, H, 0, D, colors.body, 'بغل راست', g.on ? sideGrooveSpec(g, 'min') : null)
+  // پنل‌ها از boxPanels می‌آید: باکس ظرفشویی/لباسشویی بین دو ماژول بغل کامل ندارد و به‌جای آن
+  // دو نوار جلوی بغل (عمق ۸۰، ضخامت ۱۶، هم‌ارتفاع باکس) در دو طرف جلوی باکس رسم می‌شود
+  const use = panels || { sides: true, top: hasTopPanel(p.moduleId), bottom: hasBottomPanel(p.moduleId) }
+  const topOn = use.top !== false
+  const bottomOn = use.bottom !== false
+  const sidesOn = use.sides !== false
+  const sideThk = Number(use.sideThickness) || t
+  const sideDepth = Math.min(D, Number(use.sideDepth) || D)
+  const strip = sideDepth < D - 1
+  // نوار جلوی بغل لبه‌ی عقب ندارد، پس شیار ورق پشت هم ندارد
+  const g = sidesOn && !strip ? backGrooveFit(backGroove, D, t) : { ...backGrooveOf(backGroove), on: false }
+  if (sidesOn) {
+    bodyPanel(box, p, 0, sideThk, 0, H, D - sideDepth, D, colors.body, 'بغل چپ', g.on ? sideGrooveSpec(g, 'max') : null)
+    bodyPanel(box, p, W - sideThk, W, 0, H, D - sideDepth, D, colors.body, 'بغل راست', g.on ? sideGrooveSpec(g, 'min') : null)
+  }
   if (bottomOn) bodyPanel(box, p, t, W - t, 0, t, 0, D, colors.body, 'کف', g.on ? bottomGrooveSpec(g) : null, { uShape: true })
   if (topOn) box(t, W - t, H - t, H, 0, D, colors.body, part('سقف'))
-  backPanelBox(box, p, W, H, D, t, colors.back, g, true, bottomOn, topOn)
+  // باکس‌های بدون پشت (یخچال، فر، ظرفشویی، لباسشویی) ورق پشت ندارند
+  if (hasBackSheet(p.moduleId, p)) backPanelBox(box, p, W, H, D, t, colors.back, g, true, bottomOn, topOn)
   if (hasFrontFacade(p.moduleId)) box(0, W, 0, H, D, D + t, colors.facade, part('نما', { offset: DEPTH_FACADE, isDoor: true }))
 }
 
@@ -512,6 +567,113 @@ function addHiddenHandle(group, p, wallLength, space, color, handle, D, W, H, t)
   return addPrism(group, size, center, profile, 'u', color, {
     name: `${p.name} · دستگیره مخفی L`,
     offset: DEPTH_TIE,
+  })
+}
+
+// حجم بسته‌ی یک ضلع قاب: مقطع چهارضلعی در صفحه‌ی (طول روی دیوار، ارتفاع) در بازه‌ی عمق
+// [from, to] اکسترود می‌شود. چون از ExtrudeGeometry استفاده می‌شود، رو، پشت، لبه‌ی بیرونی،
+// لبه‌ی داخلی و وجه فارسی‌بر همه ساخته می‌شوند و قطعه یک Solid واقعی است.
+// رویه‌ی قاب: from = D + ۵۰ (سرِ مهار داخلی) تا + thickness؛ برگشت بیرونی: from/to تا انتهای عمق باکس.
+function addFramePrism(group, p, wallLength, space, points, color, name, opts = {}) {
+  const left = leftEdge(p, wallLength)
+  const sw = space && space.sw ? space.sw : 1
+  const lift = (Number(p.elevation) || 0) + plinthLift(p.moduleId, space && space.plinth)
+  const setback = Math.max(0, Number(p.setback) || 0)
+  const from = Math.max(0, Number(opts.from) || 0) + setback
+  const to = Math.max(from + 1, (Number(opts.to) || 0) + setback)
+  const span = to - from
+  const verts = points.map(([u, v]) => new THREE.Vector2(left + u, v + lift))
+  // پادساعتگرد تا نرمال وجه‌ها رو به بیرون بماند
+  const shape = new THREE.Shape(THREE.ShapeUtils.isClockWise(verts) ? [...verts].reverse() : verts)
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: span, bevelEnabled: false, curveSegments: 1 })
+  const material = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.78,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: DEPTH_FACADE,
+    polygonOffsetUnits: DEPTH_FACADE,
+  })
+  const mesh = new THREE.Mesh(geometry, material)
+  // مختصات z گروه دیوار با sw قرینه می‌شود؛ عمق اکسترود همیشه ۰..span است
+  mesh.position.set(0, 0, sw > 0 ? from : -to)
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  if (opts.placementId) mesh.userData.placementId = opts.placementId
+  if (opts.pieceKey) mesh.userData.pieceKey = opts.pieceKey
+  mesh.userData.name = name
+  group.add(mesh)
+  const edges = addEdges(geometry)
+  edges.position.copy(mesh.position)
+  edges.userData = { ...mesh.userData }
+  group.add(edges)
+  return mesh
+}
+
+// قاب نمای «باکس یخچال با قاب»: فریم سه‌طرفه‌ی MDF (چپ + بالا + راست) جلوی باکس با فارسی‌بر
+// واقعی ۴۵° در دو گوشه‌ی بالا. مقاطع از fridgeFrameOutlines می‌آیند: دو ضلع عمودی سرِ بالایشان
+// با خط ۴۵° بریده شده و ضلع بالا دو سر ۴۵° دارد؛ لبه‌ی فارسی‌بر هر گوشه بین دو ضلع مشترک است،
+// پس قاب دهانه‌ی باکس را دور می‌زند و در گوشه‌ها بسته می‌شود.
+// بسته‌شدن از پشت: هر ضلع از لبه‌ی بیرونی‌اش یک برگشت به ضخامت قاب دارد که به سمت عقب می‌رود —
+// دو ضلع چپ و راست تا دیوار و ضلع بالا فقط ۱۰ سانتی‌متر؛ همین برگشت‌ها حجم قاب را از پشت می‌بندند.
+// مهار داخلی: رویه‌ی قاب ۵۰ میلی‌متر جلوی لبه‌ی جلوی باکس، روی سرِ جلویی سه تکه‌ی مهار داخلی
+// (fridgeFrameCleats: روی وجه داخلی بغل چپ/سقف/بغل راست، ۱۰۰ اورلب + ۵۰ بیرون) فیکس می‌شود؛
+// برگشت بیرونی + رویه + مهار داخلی مقطع U دور لبه‌ی جلوی ورق باکس می‌سازند.
+function addFridgeFrame(group, p, wallLength, space, colors, frameProfile = DEFAULT_FRAME_PROFILE, t = 18) {
+  const g = fridgeFrameOutlines(p.width, p.height, frameProfile)
+  if (!(g.band > 1) || !(g.outerWidth > 1) || !(g.outerHeight > 1)) return
+  const D = p.depth
+  const sides = [
+    ['left', 'چپ'],
+    ['top', 'بالا'],
+    ['right', 'راست'],
+  ]
+  const back = fridgeFrameReturns(p.width, p.height, D, frameProfile)
+  // رویه‌ی قاب: سه ضلع فارسی‌برخورده‌ی ۵۰ میلی‌متری (۳۴ روی لبه‌ی ورق و سرِ مهار + ۱۶ بیرون کادر
+  // باکس)، ۵۰ میلی‌متر جلوی لبه‌ی جلوی باکس روی سرِ تکه‌های مهار داخلی
+  sides.forEach(([key, label]) => {
+    addFramePrism(
+      group,
+      p,
+      wallLength,
+      space,
+      g.polygons[key],
+      colors.facade,
+      `${p.name} · ${FRIDGE_FRAME_TITLE} ${label}`,
+      { from: back.band.from, to: back.band.to, placementId: p.id, pieceKey: `frame-${key}` },
+    )
+  })
+  // برگشت‌های بیرونی پشت قاب: بستن قاب از پشت (کنارها تا دیوار، بالا ۱۰ سانتی‌متر)
+  back.returns.forEach((r) => {
+    if (!(r.to - r.from > 1)) return
+    const label = sides.find(([key]) => key === r.side)?.[1] || r.side
+    addFramePrism(
+      group,
+      p,
+      wallLength,
+      space,
+      r.polygon,
+      colors.facade,
+      `${p.name} · ${FRIDGE_FRAME_TITLE} ${label} (برگشت)`,
+      { from: r.from, to: r.to, placementId: p.id, pieceKey: `frame-${r.side}` },
+    )
+  })
+  // تکه‌های مهار داخلی: از داخل باکس روی وجه داخلی بغل چپ/سقف/بغل راست، با ۵۰ میلی‌متر بیرون‌زدگی
+  // از لبه‌ی جلوی باکس — هم‌گروه با همان ضلع قاب می‌مانند تا نقشه‌ی انفجاری سه قطعه‌ی قاب را جدا نکند
+  const cleats = fridgeFrameCleats(p.width, p.height, D, frameProfile, t)
+  cleats.cleats.forEach((c) => {
+    if (!(c.to - c.from > 1)) return
+    const label = sides.find(([key]) => key === c.side)?.[1] || c.side
+    addFramePrism(
+      group,
+      p,
+      wallLength,
+      space,
+      c.polygon,
+      colors.facade,
+      `${p.name} · ${FRIDGE_FRAME_TITLE} ${FRIDGE_FRAME_CLEAT_TITLE} ${label}`,
+      { from: c.from, to: c.to, placementId: p.id, pieceKey: `frame-${c.side}` },
+    )
   })
 }
 
@@ -542,8 +704,9 @@ function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_
   const topOn = use.top !== false
   if (bottomOn) bodyPanel(box, p, t, W - t, 0, t, 0, D, colors.body, 'کف', g.on ? bottomGrooveSpec(g) : null, { uShape: true })
   if (topOn) box(t, W - t, H - t, H, 0, topDepth, colors.body, part('سقف'))
-  // پشت‌بند داخل شیار بغل‌ها و کف (یا بین بغل‌ها وقتی شیار خاموش است)
-  backPanelBox(box, p, W, H, D, t, colors.back, g, sidesOn, bottomOn, topOn)
+  // پشت‌بند داخل شیار بغل‌ها و کف (یا بین بغل‌ها وقتی شیار خاموش است) — باکس‌های بدون پشت (یخچال، فر،
+  // ظرفشویی، لباسشویی) پشت ندارند و فقط ورق‌های بالا، راست و چپ‌شان رسم می‌شود
+  if (hasBackSheet(p.moduleId, p)) backPanelBox(box, p, W, H, D, t, colors.back, g, sidesOn, bottomOn, topOn)
 
   // قطعات داخلی از cabinet.js (قفسه، تقسیم، بدنه‌ی کشو، نمای کشو، درب آب‌چکان).
   // کلید هر قطعه `piece-i` است تا نقشه‌ی انفجاری همان قطعه را بشناسد.
@@ -645,7 +808,7 @@ function addCornerPieces(group, p, wallLength, space, colors, t) {
 
 // انتخاب مسیر ساخت: خمیده / صاف + قطعات گوشه‌ی گرد
 function addCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE) {
-  if (!isCabinetModule(p.moduleId)) addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove)
+  if (!isCabinetModule(p.moduleId)) addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove, panels, ties)
   else if (curveInfo(p).on) addCurvedCarcass(group, p, wallLength, space, colors, t, gaps, layout, backGroove, handleProfile)
   else addPlainCarcass(group, p, wallLength, space, colors, t, gaps, ties, panels, layout, backGroove, handleProfile)
   if (cornerInfo(p).on) addCornerPieces(group, p, wallLength, space, colors, t)
@@ -827,10 +990,12 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
     // باکس ظرفشویی/لباسشویی بین دو کابینت: بغل و سقف از همسایه‌ها و صفحه‌ی کابینتی
     const panels = boxPanels(layout, p)
     addCarcass(group, p, wallLength, space, moduleColors(p, colors), t, gaps, ties, panels, layout, opts.backGroove, opts.handleProfile)
-    // لوازم داخل باکس (یخچال/فر/ظرفشویی): با همان ابعاد فضای داخلی باکس رسم می‌شود.
+    // قاب نمای «باکس یخچال با قاب» (چپ + بالا + راست) جلوی باکس؛ «باکس یخچال» ساده قابی ندارد
+    if (hasFridgeFrame(p.moduleId)) addFridgeFrame(group, p, wallLength, space, moduleColors(p, colors), opts.frameProfile, t)
+    // لوازم داخل باکس (یخچال/فر/ظرفشویی/ماکروویو): با همان ابعاد فضای داخلی باکس رسم می‌شود.
+    // ماژول دوطبقه‌ی باکس فر دو لوازم دارد (فر پایین، ماکروویو بالا)، پس چند شکل می‌آید.
     // Placement جداگانه‌ای ندارد، پس قطعه‌ی ورقی هم تولید نمی‌کند؛ کلیک روی آن همان باکس را انتخاب می‌کند.
-    const inside = boxInsertShape(p, wallLength, t, panels)
-    if (inside) {
+    boxInsertShapes(p, wallLength, t, panels, ties).forEach((inside) => {
       const virtual = {
         ...p,
         moduleId: inside.moduleId,
@@ -843,7 +1008,7 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
         offset: offsetForLeft(inside.left, p.wall, wallLength, inside.width),
       }
       buildAppliance(inside.moduleId, applianceTools(group, virtual, wallLength, space))
-    }
+    })
     return true
   }
   // لوازم خانگی پیکر اختصاصی دارند (یخچال، گاز، سینک، هود، فر، ظرفشویی، لباسشویی)
@@ -903,7 +1068,7 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
       // (نه این‌که از ارتفاع ثبت‌شده به بالا شناور بماند).
       const surfaceTop = surfaceTops.get(p.id)
       const placed = surfaceTop === undefined ? p : { ...p, elevation: surfaceApplianceElevation(p, surfaceTop) }
-      addPlacement(group, layout, placed, t, gaps, ties, colors, { backGroove: opts.backGroove, handleProfile: opts.handleProfile })
+      addPlacement(group, layout, placed, t, gaps, ties, colors, { backGroove: opts.backGroove, handleProfile: opts.handleProfile, frameProfile: opts.frameProfile })
     })
 
     ;((layout.room && layout.room.columns) || []).forEach((column) => {

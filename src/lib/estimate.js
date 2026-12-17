@@ -1,4 +1,4 @@
-import { isBuiltModule, countertopRuns } from './layout.js'
+import { isBuiltModule, countertopRuns, EXTRA_PANEL_IDS } from './layout.js'
 import { sumAreaByMaterial } from './parts.js'
 import { nestParts, bandUsage } from './nesting.js'
 import { num } from './format.js'
@@ -7,7 +7,8 @@ const round2 = (x) => Math.round(x * 100) / 100
 
 // متراژ پروژه بر حسب متر: طول کابینت‌های زمینی، هوایی، بقیه و جمع، و طول صفحه‌ی کابینتی
 export function projectMeters(layout, countertop) {
-  const built = layout.placements.filter((p) => isBuiltModule(p.moduleId))
+  // «بدنه اضافه» ورق است ولی بدنه‌ی کابینت نیست؛ در متراژ بدنه‌ها شمرده نمی‌شود
+  const built = layout.placements.filter((p) => isBuiltModule(p.moduleId) && !EXTRA_PANEL_IDS.includes(p.moduleId))
   const sum = (list) => list.reduce((s, p) => s + p.width, 0) / 1000
   const base = sum(built.filter((p) => p.moduleId === 'base-cabinet'))
   const wall = sum(built.filter((p) => p.moduleId === 'wall-cabinet'))

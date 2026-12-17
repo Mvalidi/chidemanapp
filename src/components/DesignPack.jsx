@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { WallElevation, FloorPlan } from './PlanViews.jsx'
 import { wallsOf, isBuiltModule } from '../lib/layout.js'
-import { nestParts, bandUsage } from '../lib/nesting.js'
+import { nestParts, bandUsage, aggregateParts } from '../lib/nesting.js'
+import { MATERIAL_LABELS } from '../lib/parts.js'
+import { grainLabel } from '../lib/sheets.js'
 import { estimateRows, projectMeters } from '../lib/estimate.js'
-import { num, todayText } from '../lib/format.js'
+import { num, dimText, todayText } from '../lib/format.js'
 import { savePagePdf } from '../lib/storage.js'
 import { readImageAsDataUrl } from '../lib/imageFile.js'
 import Icon from './Icon.jsx'
@@ -25,6 +27,7 @@ export default function DesignPack({
   ties,
   backGroove,
   handleProfile,
+  frameProfile,
   sheetColors,
   hardwareList,
   estimate,
@@ -72,6 +75,7 @@ export default function DesignPack({
     })
     return {
       nest,
+      aggregated: aggregateParts(parts),
       meters,
       built: built.length,
       appliances: layout.placements.filter((p) => !isBuiltModule(p.moduleId)).length,
@@ -114,6 +118,7 @@ export default function DesignPack({
           ties,
           backGroove,
           handleProfile,
+          frameProfile,
           views: need,
           frontPad: frontPad > 0 ? frontPad : null,
         })
@@ -127,7 +132,7 @@ export default function DesignPack({
     return () => {
       cancelled = true
     }
-  }, [layout, bodyThickness, countertop, plinthSheet, crownSheet, sheetColors, gaps, ties, backGroove, handleProfile, customIso, customFront, frontPad])
+  }, [layout, bodyThickness, countertop, plinthSheet, crownSheet, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, customIso, customFront, frontPad])
 
   // انتخاب عکس از فایل: کوچک و فشرده می‌شود تا در داده‌ی پروژه بماند
   async function pickShot(slot, event) {
@@ -289,9 +294,82 @@ export default function DesignPack({
           </table>
         </div>
 
+        {/* متریال به تفکیک نوع ورق — همان اعداد «لیست برش کارگاه» */}
+        <div className="table-wrap">
+          <table className="doc-table">
+            <thead>
+              <tr>
+                <th>نوع ورق</th>
+                <th>تعداد قطعه</th>
+                <th>تعداد ورق</th>
+                <th>مساحت قطعات (m²)</th>
+                <th>مساحت ورق‌ها (m²)</th>
+                <th>ضایعات</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.nest.materials.map((m) => (
+                <tr key={m.key}>
+                  <td>{m.label}</td>
+                  <td>{num(m.partCount)}</td>
+                  <td>{num(m.sheetCount)}</td>
+                  <td>{m.usedArea.toFixed(2)}</td>
+                  <td>{m.sheetArea.toFixed(2)}</td>
+                  <td>{m.wastePercent.toFixed(1)}٪</td>
+                </tr>
+              ))}
+              <tr>
+                <td><strong>جمع</strong></td>
+                <td>{num(summary.nest.totals.partCount)}</td>
+                <td>{num(summary.nest.totals.sheetCount)}</td>
+                <td>{summary.nest.totals.usedArea.toFixed(2)}</td>
+                <td>{summary.nest.totals.sheetArea.toFixed(2)}</td>
+                <td>{summary.nest.totals.wastePercent.toFixed(1)}٪</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>۵. ریز قطعات (خلاصه‌ی ابعاد)</h3>
+        <p className="doc-caption">
+          همان قطعه‌های «پروژه و قطعات» و «لیست برش کارگاه»؛ {num(summary.aggregated.length)} اندازه · جمع{' '}
+          {num(summary.aggregated.reduce((s, r) => s + r.count, 0))} قطعه.
+        </p>
+        <div className="table-wrap">
+          <table className="doc-table">
+            <thead>
+              <tr>
+                <th>نوع ورق</th>
+                <th>ابعاد (mm)</th>
+                <th>تعداد</th>
+                <th>وجه نوار</th>
+                <th>رگه</th>
+                <th>قطعه‌ها</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.aggregated.map((r) => (
+                <tr key={r.key}>
+                  <td>{MATERIAL_LABELS[r.material] || r.material}</td>
+                  <td>{dimText(r.length, r.width)}</td>
+                  <td>{num(r.count)}</td>
+                  <td>{r.edgeText}</td>
+                  <td>{grainLabel(r.grain)}</td>
+                  <td>{[...r.labels].slice(0, 3).join(' · ')}{r.labels.length > 3 ? ' …' : ''}</td>
+                </tr>
+              ))}
+              {summary.aggregated.length === 0 && (
+                <tr>
+                  <td colSpan={6}>قطعه‌ای در لیست نیست.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
         {summary.hardware.length > 0 && (
           <>
-            <h3>۵. یراق‌آلات</h3>
+            <h3>۶. یراق‌آلات</h3>
             <div className="table-wrap">
               <table className="doc-table">
                 <thead>

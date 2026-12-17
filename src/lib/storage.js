@@ -119,6 +119,42 @@ export function handleProfileOf(profile) {
   }
 }
 
+// قاب نمای «باکس یخچال با قاب»: فریم سه‌طرفه‌ی MDF (چپ + بالا + راست) جلوی باکس یخچال با
+// فارسی‌بر ۴۵ درجه. رویه‌ی قاب ۵۰ میلی‌متر عرض دارد و لبه‌ی داخلی‌اش دقیقاً روی لبه‌ی داخلی مهارهای
+// داخلی می‌نشیند: ۳۴ میلی‌متر آن داخل کادر باکس است (۱۶ سرِ مهار + ۱۸ لبه‌ی ورق بدنه) و
+// ۱۶ میلی‌متر بیرون کادر باکس. پس همیشه width = overlap + protrusion.
+export const DEFAULT_FRAME_PROFILE = {
+  width: 50, // عرض نوار نمای قاب (mm)
+  overlap: 34, // بخش داخل کادر باکس = ضخامت مهار (۱۶) + ضخامت ورق بدنه (۱۸) (mm)
+  protrusion: 16, // بیرون‌زدگی از کادر باکس، هم‌تراز با برگشت بیرونی قاب (mm)
+  thickness: 16, // ضخامت MDF قاب (mm)
+}
+
+// پروفیل قاب با مقادیر امن؛ بیرون‌زدگی همیشه از «عرض − اورلب» حساب می‌شود تا هر دو با هم بخوانند
+export function frameProfileOf(profile) {
+  const src = profile || {}
+  // داده‌ی نسخه‌های قبلی (نوار ۱۵۰ = ۱۰۰ اورلب + ۵۰ بیرون، یا تقسیم قدیمی‌تر ۵۰ + ۱۰۰) یک بار با
+  // تقسیم تازه (نوار ۵۰ = ۳۴ روی لبه‌ی ورق و مهار + ۱۶ بیرون) خوانده می‌شود
+  if (
+    Math.round(Number(src.width)) === 150 &&
+    Math.round(Number(src.thickness)) === 16 &&
+    ((Math.round(Number(src.overlap)) === 50 && Math.round(Number(src.protrusion)) === 100) ||
+      (Math.round(Number(src.overlap)) === 100 && Math.round(Number(src.protrusion)) === 50))
+  ) {
+    return { ...DEFAULT_FRAME_PROFILE }
+  }
+  const pick = (key, min, max) => {
+    const n = Math.round(Number(src[key]))
+    if (!Number.isFinite(n)) return DEFAULT_FRAME_PROFILE[key]
+    return Math.min(max, Math.max(min, n))
+  }
+  const width = pick('width', 1, 800)
+  const thickness = pick('thickness', 1, 60)
+  const rawOverlap = Math.round(Number(src.overlap))
+  const overlap = Math.min(width, Math.max(0, Number.isFinite(rawOverlap) ? rawOverlap : DEFAULT_FRAME_PROFILE.overlap))
+  return { width, overlap, protrusion: Math.max(0, width - overlap), thickness }
+}
+
 // تنظیم شیار با مقادیر امن؛ عدد نامعتبر یعنی پیش‌فرض
 export function backGrooveOf(groove, backThickness = 0) {
   const src = groove || {}
@@ -164,6 +200,7 @@ export function createDefaultData() {
     ties: { ...DEFAULT_TIES },
     backGroove: { ...DEFAULT_BACK_GROOVE },
     handleProfile: { ...DEFAULT_HANDLE_PROFILE },
+    frameProfile: { ...DEFAULT_FRAME_PROFILE },
     // نوار لبه‌های انبار: هر ردیف { id, name, thickness, pricePerMeter }
     edgeBands: [],
     // الگوهای آماده‌ی ذخیره‌شده‌ی کاربر (و نسخه‌های ویرایش‌شده‌ی الگوهای پیش‌فرض).
@@ -210,6 +247,7 @@ export function normalizeData(parsed) {
     ties: { ...defaults.ties, ...(src.ties || {}) },
     backGroove: { ...defaults.backGroove, ...(src.backGroove || {}) },
     handleProfile: handleProfileOf({ ...defaults.handleProfile, ...(src.handleProfile || {}) }),
+    frameProfile: frameProfileOf({ ...defaults.frameProfile, ...(src.frameProfile || {}) }),
     edgeBands: Array.isArray(src.edgeBands) ? src.edgeBands : defaults.edgeBands,
     presets: Array.isArray(src.presets) ? src.presets : defaults.presets,
     moduleLibrary: Array.isArray(src.moduleLibrary) ? src.moduleLibrary : defaults.moduleLibrary,

@@ -1,8 +1,8 @@
 // چک‌لیست طراحی: هشدارهایی که یک طراح باتجربه پیش از تحویل نقشه نگاه می‌کند.
 // خطا = چیزی که باید درست شود (مثل بیرون‌زدگی از دیوار)؛ هشدار = چیزی که ممکن است اشتباه باشد.
 // این تابع فقط می‌خواند و هیچ‌چیز را تغییر نمی‌دهد.
-import { wallsOf, wallLabel as labelOfWall, crossWallClashes, roomGeometry, leftEdge, actualBottom, validatePlacement, isBuiltModule, boxPanels, wallBlockedSpans, adjacentSpans } from './layout.js'
-import { boxInsertDef } from './modules.js'
+import { wallsOf, wallLabel as labelOfWall, crossWallClashes, roomGeometry, leftEdge, actualBottom, validatePlacement, isBuiltModule, boxPanels, wallBlockedSpans, adjacentSpans, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS } from './layout.js'
+import { boxInsertDef, boxInsertTopDef } from './modules.js'
 import { cabinetPieces, isCabinetModule } from './cabinet.js'
 
 const mm = (v) => Math.round(Number(v) || 0)
@@ -11,7 +11,7 @@ const mm = (v) => Math.round(Number(v) || 0)
 const HOOD_CLEARANCE_MIN = 650
 const DRAWER_PULL = 450
 
-export function designChecklist(layout, { bodyThickness = 18, countertop = null, gaps } = {}) {
+export function designChecklist(layout, { bodyThickness = 18, countertop = null, gaps, ties = null } = {}) {
   const out = []
   const placements = Array.isArray(layout && layout.placements) ? layout.placements : []
   const wallLabel = (id) => labelOfWall(layout, id)
@@ -86,31 +86,47 @@ export function designChecklist(layout, { bodyThickness = 18, countertop = null,
     }
   })
 
-  // لوازم داخل باکس باید جا شوند
+  // لوازم داخل باکس باید جا شوند. ماژول دوطبقه‌ی باکس فر دو لوازم دارد: فر در طبقه‌ی پایین و
+  // ماکروویو در طبقه‌ی بالا؛ ارتفاع هر طبقه از قیدهای همان ماژول حساب می‌شود.
   placements.forEach((p) => {
-    const insert = boxInsertDef(p)
-    if (!insert) return
-    const insideWidth = p.width - (boxPanels(layout, p).sides ? 2 * bodyThickness : 0)
-    if (insert.width > insideWidth + 1) {
-      out.push({
-        level: 'warn',
-        key: `insert-width-${p.id}`,
-        moduleId: p.id,
-        text: `${p.name}: عرض ${insert.name} (${mm(insert.width)}) از فضای داخلی باکس (${mm(insideWidth)}) بیشتر است.`,
-      })
-    }
-    if (insert.height > p.height + 1) {
-      out.push({
-        level: 'warn',
-        key: `insert-height-${p.id}`,
-        moduleId: p.id,
-        text: `${p.name}: ارتفاع ${insert.name} (${mm(insert.height)}) از ارتفاع باکس (${mm(p.height)}) بیشتر است.`,
-      })
-    }
+    const pn = boxPanels(layout, p)
+    const insideWidth = p.width - (pn.sides ? 2 * (Number(pn.sideThickness) || bodyThickness) : 0)
+    const areas = TOWER_BOX_IDS.includes(p.moduleId)
+      ? (() => {
+          const comp = towerCompartments(p, bodyThickness, ties)
+          return [
+            { insert: boxInsertDef(p), height: comp.lower.height, where: 'طبقه‌ی پایین' },
+            { insert: boxInsertTopDef(p), height: comp.upper.height, where: 'طبقه‌ی بالا' },
+          ]
+        })()
+      : [{ insert: boxInsertDef(p), height: p.height, where: '' }]
+    areas.forEach(({ insert, height, where }) => {
+      if (!insert) return
+      const suffix = where ? `-${where}` : ''
+      const place = where ? ` (${where})` : ''
+      if (insert.width > insideWidth + 1) {
+        out.push({
+          level: 'warn',
+          key: `insert-width-${p.id}${suffix}`,
+          moduleId: p.id,
+          text: `${p.name}${place}: عرض ${insert.name} (${mm(insert.width)}) از فضای داخلی باکس (${mm(insideWidth)}) بیشتر است.`,
+        })
+      }
+      if (insert.height > height + 1) {
+        out.push({
+          level: 'warn',
+          key: `insert-height-${p.id}${suffix}`,
+          moduleId: p.id,
+          text: `${p.name}${place}: ارتفاع ${insert.name} (${mm(insert.height)}) از ارتفاع فضای ${where ? 'همین طبقه' : 'باکس'} (${mm(height)}) بیشتر است.`,
+        })
+      }
+    })
   })
 
   // صفحه‌ی کابینتی باید دست‌کم به اندازه‌ی عمق کابینت زمینی باشد
-  const baseDepths = placements.filter((p) => isBuiltModule(p.moduleId) && p.moduleId !== 'wall-cabinet').map((p) => p.depth)
+  const baseDepths = placements
+    .filter((p) => isBuiltModule(p.moduleId) && p.moduleId !== 'wall-cabinet' && !EXTRA_PANEL_IDS.includes(p.moduleId))
+    .map((p) => p.depth)
   if (countertop && baseDepths.length) {
     const deepest = Math.max(...baseDepths)
     if (countertop.depth + 1 < deepest) {

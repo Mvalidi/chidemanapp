@@ -52,6 +52,8 @@ export default function Inventory({
   onBackGrooveChange,
   handleProfile,
   onHandleProfileChange,
+  frameProfile,
+  onFrameProfileChange,
 }) {
   const [form, setForm] = useState(EMPTY_FORM)
   const [editingId, setEditingId] = useState(null)
@@ -239,6 +241,8 @@ export default function Inventory({
         onBackGrooveChange={onBackGrooveChange}
         handleProfile={handleProfile || {}}
         onHandleProfileChange={onHandleProfileChange}
+        frameProfile={frameProfile || {}}
+        onFrameProfileChange={onFrameProfileChange}
       />
       <EdgeBandSettings edgeBands={edgeBands || []} onChange={onEdgeBandsChange} />
     </section>

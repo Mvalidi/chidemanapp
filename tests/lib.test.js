@@ -17,14 +17,17 @@ import {
   DEFAULT_TIES,
   DEFAULT_BACK_GROOVE,
   DEFAULT_HANDLE_PROFILE,
+  DEFAULT_FRAME_PROFILE,
   DEFAULT_PROFILE,
   handleProfileOf,
+  frameProfileOf,
 } from '../src/lib/storage.js'
-import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, withSyncedWalls, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf } from '../src/lib/layout.js'
+import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, withSyncedWalls, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf, hasFridgeFrame, hasTopPanel, hasBottomPanel, hasBackSheet, boxPanels, boxInsertShape, boxInsertShapes, towerCompartments, towerCountertopSpans, isTowerBox, TOWER_BOX_IDS, TOWER_DEPTH_CUTOFF, TOWER_SPLIT_DEFAULT, SIDELESS_BOX_SIDE_STRIP, SIDELESS_BOX_SIDE_THICKNESS, isExtraPanel, EXTRA_PANEL_IDS, EXTRA_PANEL_THICKNESS } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall, connectedWalls, resizeAttachedWall, addColumn, updateColumn, removeColumn } from '../src/lib/room.js'
 import { jalaliOf, isoOfJalali, jalaliMonthGrid } from '../src/lib/jalali.js'
 import { generateParts, sumAreaByMaterial, mergeParts } from '../src/lib/parts.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
+import { fridgeFrameGeometry, fridgeFrameOutlines, fridgeFrameReturns, fridgeFramePieces, fridgeFrameCleats, FRIDGE_FRAME_TITLE, FRIDGE_FRAME_MITER, FRIDGE_FRAME_CLEAT_TITLE } from '../src/lib/fridgeFrame.js'
 import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage } from '../src/lib/nesting.js'
 import { designChecklist } from '../src/lib/checklist.js'
 import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
@@ -32,6 +35,8 @@ import { buildScene, cameraFor, roomSize, wallSpace } from '../src/lib/scene3d.j
 import { cabinetPieces, createFloor, drawerFrontHeights, floorBands, floorsOf, normalizeFloor } from '../src/lib/cabinet.js'
 import { buildExplodedUnit } from '../src/lib/explode3d.js'
 import { hardwareMarkers } from '../src/lib/hardware.js'
+import { partStates, revertPart, reviewParts, flaggedRows } from '../src/lib/review.js'
+import { controlSummaryCsvRows } from '../src/lib/cutListExport.js'
 import { DEFAULT_HARDWARE_RULES } from '../src/lib/hardwareConfig.js'
 import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX } from '../src/lib/snap.js'
 import { fitLabel } from '../src/lib/format.js'
@@ -1645,3 +1650,753 @@ test('همگام‌سازی قطعات، ردیف هم‌ابعاد قبلی ر�
   // ردیف اضافی قبلی حذف می‌شود
   assert.equal(merged.filter((p) => p.sourceId === 'p1' && p.partName === 'کف').length, 1)
 })
+
+// ---------------------------------------------------------------- باکس یخچال با قاب
+// چیدمان نمونه: «باکس یخچال» ساده (f0) و «باکس یخچال با قاب» (f1) با ابعاد یکسان ۶۰۰×۱۸۰۰×۶۰۰
+function fridgeLayout() {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  layout.placements = [
+    { id: 'f0', moduleId: 'fridge-box', name: 'باکس یخچال', wall: 'front', offset: 0, elevation: 0, width: 600, height: 1800, depth: 600, hasFront: false, hasBack: false },
+    { id: 'f1', moduleId: 'fridge-box-frame', name: 'باکس یخچال با قاب', wall: 'front', offset: 900, elevation: 0, width: 600, height: 1800, depth: 600, hasFront: false, hasBack: false },
+  ]
+  return layout
+}
+
+test('قاب یخچال: هندسه و سه قطعه از پروفیل پیش‌فرض (نوار ۵۰ = ۳۴ اورلب + ۱۶ بیرون‌زدگی)', () => {
+  const g = fridgeFrameGeometry(600, 1800, DEFAULT_FRAME_PROFILE)
+  assert.equal(g.width, 50)
+  assert.equal(g.overlap, 34) // ۱۶ سرِ مهار داخلی + ۱۸ ضخامت ورق بدنه
+  assert.equal(g.protrusion, 16)
+  assert.equal(g.thickness, 16)
+  assert.equal(g.outerWidth, 632) // ۶۰۰ + ۲×۱۶
+  assert.equal(g.outerHeight, 1816) // 1800 + ۱۶
+  assert.equal(g.innerWidth, 532) // ۶۳۲ − ۲×۵۰ = دهانه‌ی داخلی مهارها (۶۰۰ − ۲×۳۴)
+  assert.equal(g.innerHeight, 1766) // ۱۸۱۶ − ۵۰ = لبه‌ی داخلی مهار بالای باکس
+  assert.equal(g.miter, 45)
+
+  const pieces = fridgeFramePieces(600, 1800, DEFAULT_FRAME_PROFILE)
+  assert.deepEqual(pieces.map((p) => p.side), ['left', 'top', 'right'])
+  // چپ و راست: یک سر فارسی‌بر، طول = ارتفاع باکس + بیرون‌زدگی، عرض = عرض نوار قاب
+  pieces
+    .filter((p) => p.side !== 'top')
+    .forEach((p) => {
+      assert.equal(p.length, 1816)
+      assert.equal(p.width, 50)
+      assert.equal(p.miter, FRIDGE_FRAME_MITER)
+      assert.equal(p.miterAt, 1766) // برش ۴۵° در ۵۰mm انتهایی
+      assert.ok(p.partName.includes('Miter 45°'))
+    })
+  // بالا: دو سر فارسی‌بر، طول = عرض باکس + ۲×بیرون‌زدگی
+  const top = pieces.find((p) => p.side === 'top')
+  assert.equal(top.length, 632)
+  assert.equal(top.width, 50)
+  assert.equal(top.miterAt, 50)
+  assert.deepEqual(top.miterSides, ['left', 'right'])
+
+  // پروفیل دلخواه: عرض ۱۸۰ و اورلب ۶۰ → بیرون‌زدگی ۱۲۰ و همه‌ی ابعاد خودکار عوض می‌شوند
+  const custom = fridgeFramePieces(900, 2000, { width: 180, overlap: 60, thickness: 18 })
+  assert.equal(custom[0].length, 2000 + 120)
+  assert.equal(custom[1].length, 900 + 2 * 120)
+  assert.equal(custom[0].width, 180)
+  assert.ok(custom[0].partName.includes('MDF 18mm'))
+})
+
+test('مهار داخلی قاب یخچال: سه نوار روی وجه داخلی بغل‌ها و سقف با ۱۰۰ اورلب + ۵۰ بیرون‌زدگی', () => {
+  const c = fridgeFrameCleats(600, 1800, 600, DEFAULT_FRAME_PROFILE, 18)
+  // عمق هر تکه ۱۰۰ میلی‌متر داخل باکس (اورلب روی بدنه) + ۵۰ میلی‌متر بیرون از لبه‌ی جلوی باکس
+  assert.deepEqual(c.cleatDepth, { from: 500, to: 650 })
+  assert.deepEqual(
+    c.cleats.map((k) => [k.side, k.from, k.to]),
+    [
+      ['left', 500, 650],
+      ['top', 500, 650],
+      ['right', 500, 650],
+    ],
+  )
+  // مقاطع روی وجه داخلی ورق بدنه (۱۸) با ضخامت ۱۶؛ لبه‌ی بیرونی بلندتر است (۱۷۸۲ در برابر ۱۷۶۶)
+  assert.deepEqual(c.cleats[0].polygon, [[18, 0], [34, 0], [34, 1766], [18, 1782]])
+  assert.deepEqual(c.cleats[1].polygon, [[18, 1782], [34, 1766], [566, 1766], [582, 1782]])
+  assert.deepEqual(c.cleats[2].polygon, [[566, 0], [582, 0], [582, 1782], [566, 1766]])
+  // ابعاد برش: کنارها ۱۷۸۲ (ارتفاع باکس − ضخامت سقف)، بالا ۵۶۴ (بین دو بغل)، عرض ۱۵۰ = عمق، هر سه Miter 45°
+  assert.deepEqual(
+    c.pieces.map((k) => [k.side, k.length, k.width, k.miterAt]),
+    [
+      ['left', 1782, 150, 1766],
+      ['top', 564, 150, 16],
+      ['right', 1782, 150, 1766],
+    ],
+  )
+  assert.ok(c.pieces.every((k) => k.partName.includes('قاب یخچال') && k.partName.includes('مهار داخلی')))
+  assert.ok(c.pieces.every((k) => k.partName.includes('Miter 45°') && k.partName.includes('MDF 16mm')))
+  // باکس خیلی کوچک یا ضخامت ورق صفر: هندسه‌ی نامعتبر ساخته نمی‌شود
+  assert.equal(fridgeFrameCleats(60, 80, 600, DEFAULT_FRAME_PROFILE, 18).cleats.length, 0)
+  assert.equal(fridgeFrameCleats(600, 1800, 600, DEFAULT_FRAME_PROFILE, 0).cleats.length, 0)
+  // ضخامت ورق بدنه‌ی دیگر (۲۵): تکه‌ها به همان وجه داخلی می‌چسبند
+  assert.deepEqual(fridgeFrameCleats(600, 1800, 600, DEFAULT_FRAME_PROFILE, 25).cleats[0].polygon, [
+    [25, 0],
+    [41, 0],
+    [41, 1759],
+    [25, 1775],
+  ])
+})
+
+test('باکس یخچال با قاب: بدنه همان باکس یخچال است و قاب سه ردیف جدا با عنوان قاب یخچال می‌آید', () => {
+  const layout = fridgeLayout()
+  const parts = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES)
+  const plain = parts.filter((p) => p.sourceId === 'f0')
+  const framed = parts.filter((p) => p.sourceId === 'f1')
+  const frameRows = framed.filter((p) => p.partName.startsWith(FRIDGE_FRAME_TITLE) && p.partName.includes('ضلع'))
+  const cleatRows = framed.filter((p) => p.partName.startsWith(FRIDGE_FRAME_TITLE) && p.partName.includes(FRIDGE_FRAME_CLEAT_TITLE))
+  const bodyRows = framed.filter((p) => !p.partName.startsWith(FRIDGE_FRAME_TITLE))
+
+  // باکس یخچال فعلی: بغل چپ، بغل راست، سقف — بدون کف، پشت و طبقه؛ نه قاب
+  const expectedBody = ['بغل سمت چپ', 'بغل سمت راست', 'سقف'].sort()
+  assert.deepEqual(plain.map((p) => p.partName).sort(), expectedBody)
+  assert.deepEqual(
+    bodyRows.map((p) => p.partName).sort(),
+    plain.map((p) => p.partName).sort(),
+  )
+  // قاب: چپ + بالا + راست، هر سه با عنوان «قاب یخچال» و ذکر اتصال Miter 45°
+  assert.equal(frameRows.length, 3)
+  assert.deepEqual(
+    frameRows.map((p) => p.partName.match(/ضلع (\S+)/)[1]),
+    ['چپ', 'بالا', 'راست'],
+  )
+  frameRows.forEach((p) => {
+    assert.ok(p.partName.startsWith('قاب یخچال'))
+    assert.ok(p.partName.includes('Miter 45°'))
+    assert.equal(p.material, 'facade')
+    assert.equal(p.quantity, 1)
+    assert.equal(p.width, 50)
+  })
+  assert.deepEqual(
+    frameRows.map((p) => p.length),
+    [1816, 632, 1816],
+  )
+
+  // در لیست تجمیعی، دو ضلع عمودی هم‌اندازه یک ردیف ۲ عددی با هر دو نام می‌شوند
+  const aggregated = aggregateParts(frameRows)
+  const stiles = aggregated.find((r) => r.length === 1816)
+  assert.equal(stiles.count, 2)
+  assert.equal(stiles.labels.length, 2)
+  assert.equal(aggregated.find((r) => r.length === 632).count, 1)
+
+  // تکه‌های مهار داخلی قاب: سه ردیف جدا، ۱۰۰ اورلب روی بدنه + ۵۰ بیرون از لبه‌ی جلوی باکس = عرض ۱۵۰
+  assert.equal(cleatRows.length, 3)
+  assert.deepEqual(
+    cleatRows.map((p) => p.partName.match(/مهار داخلی (\S+)/)[1]),
+    ['چپ', 'بالا', 'راست'],
+  )
+  cleatRows.forEach((p) => {
+    assert.ok(p.partName.startsWith('قاب یخچال'))
+    assert.ok(p.partName.includes('Miter 45°'))
+    assert.equal(p.width, 150)
+    assert.equal(p.quantity, 1)
+    assert.equal(p.material, 'facade')
+  })
+  // کنارها ۱۷۸۲ = ارتفاع باکس − ضخامت سقف (تا زیر سقف) و بالا ۵۶۴ = عرض بین دو بغل
+  assert.deepEqual(
+    cleatRows.map((p) => [p.length, p.miterAt]),
+    [
+      [1782, 1766],
+      [564, 16],
+      [1782, 1766],
+    ],
+  )
+
+  // پروفیل قاب هم به generateParts داده می‌شود
+  const wider = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, { ...DEFAULT_FRAME_PROFILE, width: 200, overlap: 50 })
+  const widerRows = wider.filter((p) => p.sourceId === 'f1' && p.partName.startsWith(FRIDGE_FRAME_TITLE) && p.partName.includes('ضلع'))
+  assert.deepEqual(
+    widerRows.map((p) => p.length),
+    [1950, 900, 1950],
+  )
+  // مهار داخلی مستقل از پروفیل نوار رویه است: همیشه ۱۰۰ اورلب + ۵۰ بیرون = عرض ۱۵۰
+  const widerCleats = wider.filter((p) => p.sourceId === 'f1' && p.partName.includes(FRIDGE_FRAME_CLEAT_TITLE))
+  assert.deepEqual(
+    widerCleats.map((p) => [p.length, p.width]),
+    [
+      [1782, 150],
+      [564, 150],
+      [1782, 150],
+    ],
+  )
+})
+
+
+test('باکس یخچال با قاب: پرچم ماژول، پنل‌ها و رسم در سه‌بعدی و نقشه‌ی انفجاری', () => {
+  // فقط نسخه‌ی «با قاب» قاب دارد؛ هر دو کف ندارند و سقف و بغل دارند
+  assert.equal(hasFridgeFrame('fridge-box'), false)
+  assert.equal(hasFridgeFrame('fridge-box-frame'), true)
+  assert.equal(hasBottomPanel('fridge-box'), false)
+  assert.equal(hasBottomPanel('fridge-box-frame'), false)
+  const layout = fridgeLayout()
+  assert.deepEqual(boxPanels(layout, layout.placements[1]), { sides: true, top: true, bottom: false })
+
+  // مقطع‌ها: لبه‌ی فارسی‌بر ضلع چپ و ضلع بالا دو نقطه‌ی مشترک دارند (خط ۴۵° یکی است)
+  // عرض نوار ۵۰ = ۳۴ اورلب (روی لبه‌ی ورق و سرِ مهار، تا لبه‌ی داخلی مهار) + ۱۶ بیرون‌زدگی
+  const outlines = fridgeFrameOutlines(600, 1800, DEFAULT_FRAME_PROFILE)
+  assert.deepEqual(outlines.polygons.left.slice(2), [
+    [34, 1766],
+    [-16, 1816],
+  ])
+  assert.deepEqual(outlines.polygons.top.slice(0, 2), [
+    [-16, 1816],
+    [34, 1766],
+  ])
+  assert.deepEqual(outlines.polygons.right.slice(2), [
+    [616, 1816],
+    [566, 1766],
+  ])
+  assert.deepEqual(outlines.polygons.top.slice(2), [
+    [566, 1766],
+    [616, 1816],
+  ])
+  // لبه‌ی داخلی رویه دقیقاً روی لبه‌ی داخلی مهارها می‌افتد (۳۴ = ۱۸ ورق + ۱۶ مهار)
+  assert.equal(outlines.innerWidth, 600 - 2 * 34)
+  assert.equal(outlines.innerHeight, 1800 - 34)
+
+  // برگشت‌های بیرونی پشت قاب: رویه ۵۰ میلی‌متر جلوی لبه‌ی باکس (w=650..666)، پس کنارها تا ۶۵۰ و بالا ۱۰۰
+  const back = fridgeFrameReturns(600, 1800, 600, DEFAULT_FRAME_PROFILE)
+  assert.deepEqual(back.band, { from: 650, to: 666 })
+  assert.deepEqual(
+    back.returns.map((r) => [r.side, r.from, r.to]),
+    [
+      ['left', 0, 650],
+      ['right', 0, 650],
+      ['top', 550, 650],
+    ],
+  )
+
+  // سه‌بعدی: سه Solid بسته‌ی رویه + سه برگشت بیرونی + سه تکه‌ی مهار داخلی برای ماژول با قاب
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, { frameProfile: DEFAULT_FRAME_PROFILE })
+  const frameMeshes = []
+  const backNames = []
+  scene.traverse((o) => {
+    const name = (o.userData && o.userData.name) || ''
+    if (o.isMesh && name.includes(FRIDGE_FRAME_TITLE)) frameMeshes.push({ name, geo: o.geometry, mesh: o })
+    // باکس یخچال (با قاب یا ساده، با لوازم داخل یا خالی) ورق پشت ندارد — فقط بالا، راست و چپ
+    if (o.isMesh && name.endsWith(' · پشت')) backNames.push(name)
+  })
+  assert.deepEqual(backNames, [], `باکس یخچال نباید ورق پشت داشته باشد: ${backNames.join(' | ')}`)
+  assert.equal(frameMeshes.length, 9)
+  assert.ok(frameMeshes.every((m) => m.name.startsWith('باکس یخچال با قاب')))
+  const cleatMeshes = frameMeshes.filter((m) => m.name.includes(FRIDGE_FRAME_CLEAT_TITLE))
+  const backs = frameMeshes.filter((m) => m.name.includes('برگشت'))
+  const bands = frameMeshes.filter((m) => !m.name.includes('برگشت') && !m.name.includes(FRIDGE_FRAME_CLEAT_TITLE))
+  assert.equal(bands.length, 3)
+  assert.equal(backs.length, 3)
+  assert.equal(cleatMeshes.length, 3)
+  const left = bands.find((m) => m.name.endsWith('چپ'))
+  const right = bands.find((m) => m.name.endsWith('راست'))
+  const top = bands.find((m) => m.name.endsWith('بالا'))
+  const backLeft = backs.find((m) => m.name.includes('چپ'))
+  const backRight = backs.find((m) => m.name.includes('راست'))
+  const backTop = backs.find((m) => m.name.includes('بالا'))
+  const cleatLeft = cleatMeshes.find((m) => m.name.endsWith('چپ'))
+  const cleatRight = cleatMeshes.find((m) => m.name.endsWith('راست'))
+  const cleatTop = cleatMeshes.find((m) => m.name.endsWith('بالا'))
+
+  // ابعاد حجم‌ها: عرض نوار 50، طول ضلع‌ها 1816/632 و ضخامت 16 (Solid واقعی، نه صفحه‌ی تخت)
+  const sizeOf = (geo) => {
+    geo.computeBoundingBox()
+    const b = geo.boundingBox
+    return { w: b.max.x - b.min.x, h: b.max.y - b.min.y, d: b.max.z - b.min.z, box: b }
+  }
+  const ls = sizeOf(left.geo)
+  assert.equal(Math.round(ls.w), 50)
+  assert.equal(Math.round(ls.h), 1816)
+  assert.equal(Math.round(ls.d), 16)
+  assert.equal(Math.round(sizeOf(right.geo).w), 50)
+  assert.equal(Math.round(sizeOf(right.geo).h), 1816)
+  const ts = sizeOf(top.geo)
+  assert.equal(Math.round(ts.w), 632)
+  assert.equal(Math.round(ts.h), 50)
+  assert.equal(Math.round(ts.d), 16)
+
+  // برگشت‌ها: نوار ۱۶ میلی ضخامت در لبه‌ی بیرونی — کنارها تا دیوار (۶۵۰)، بالا ۱۰۰ عمق
+  const bl = sizeOf(backLeft.geo)
+  assert.equal(Math.round(bl.w), 16)
+  assert.equal(Math.round(bl.h), 1816)
+  assert.equal(Math.round(bl.d), 650)
+  assert.equal(Math.round(backLeft.mesh.position.z), 0) // از دیوار (w=0) تا پشت رویه‌ی قاب
+  const bt = sizeOf(backTop.geo)
+  assert.equal(Math.round(bt.w), 632)
+  assert.equal(Math.round(bt.h), 16)
+  assert.equal(Math.round(bt.d), 100)
+  assert.equal(Math.round(backTop.mesh.position.z), 550) // ۱۰ سانتی‌متر آخر جلوی باکس، چسبیده به پشت رویه
+  assert.equal(Math.round(sizeOf(backRight.geo).w), 16)
+  assert.equal(Math.round(sizeOf(backRight.geo).d), 650)
+
+  // رویه‌ی قاب ۵۰ میلی‌متر جلوی لبه‌ی جلوی باکس (w=650..666) روی سرِ تکه‌های مهار داخلی
+  assert.equal(Math.round(left.mesh.position.z), 650)
+  assert.equal(Math.round(top.mesh.position.z), 650)
+
+  // تکه‌های مهار داخلی: ۱۶ ضخامت × ۱۵۰ عمق (۱۰۰ اورلب داخل باکس + ۵۰ بیرون)، کنارها ۱۷۸۲ و بالا ۵۶۴
+  const cl = sizeOf(cleatLeft.geo)
+  assert.equal(Math.round(cl.w), 16)
+  assert.equal(Math.round(cl.h), 1782)
+  assert.equal(Math.round(cl.d), 150)
+  assert.equal(Math.round(cleatLeft.mesh.position.z), 500) // از ۵۰ سانت داخل باکس تا ۵۰ سانت بیرون لبه‌ی جلویی
+  const cr = sizeOf(cleatRight.geo)
+  assert.equal(Math.round(cr.w), 16)
+  assert.equal(Math.round(cr.h), 1782)
+  assert.equal(Math.round(cr.d), 150)
+  const ct = sizeOf(cleatTop.geo)
+  assert.equal(Math.round(ct.w), 564) // عرض بین دو بغل
+  assert.equal(Math.round(ct.h), 16)
+  assert.equal(Math.round(ct.d), 150)
+  assert.equal(Math.round(cleatTop.mesh.position.z), 500)
+  // لبه‌ی پایین مهار بالا کوتاه‌تر از لبه‌ی بالایش است (دو سر فارسی‌بر ۴۵° مثل قاب)
+  const cleatRailBottom = (() => {
+    const b = sizeOf(cleatTop.geo).box
+    const pos = cleatTop.geo.attributes.position
+    const xs = []
+    for (let i = 0; i < pos.count; i += 1) if (Math.abs(pos.getY(i) - b.min.y) < 0.6) xs.push(pos.getX(i))
+    return { min: Math.min(...xs), max: Math.max(...xs), minX: b.min.x, maxX: b.max.x }
+  })()
+  assert.equal(Math.round(cleatRailBottom.min - cleatRailBottom.minX), 16)
+  assert.equal(Math.round(cleatRailBottom.maxX - cleatRailBottom.max), 16)
+  // لبه‌ی بالای مهار کنار فقط در لبه‌ی بیرونی (چسبیده به ورق بغل) تمام می‌شود
+
+  // رو و پشت هر قطعه و لبه‌ی بیرونی/داخلی‌اش وجود دارد (حجم بسته)
+  const rowOf = (geo, axis, edge) => {
+    const pos = geo.attributes.position
+    const values = []
+    for (let i = 0; i < pos.count; i += 1) {
+      const v = axis === 'x' ? pos.getX(i) : axis === 'y' ? pos.getY(i) : pos.getZ(i)
+      if (Math.abs(v - edge) < 0.01) values.push(i)
+    }
+    return values
+  }
+  ;[left, top, right].forEach((m) => {
+    assert.ok(rowOf(m.geo, 'z', 0).length > 0, 'وجه پشت (چسبیده به باکس) باید وجود داشته باشد')
+    assert.ok(rowOf(m.geo, 'z', 16).length > 0, 'وجه رو (نمایان) باید وجود داشته باشد')
+  })
+
+  // فارسی‌بر واقعی ۴۵°: سرِ بالای دو ضلع عمودی فقط در لبه‌ی بیرونی تمام می‌شود، نه یک لبه‌ی صاف ۱۵۰ میلی
+  const edgeXs = (geo, edgeY, sign) => {
+    const b = sizeOf(geo).box
+    const pos = geo.attributes.position
+    const xs = []
+    for (let i = 0; i < pos.count; i += 1) {
+      const y = pos.getY(i)
+      if (Math.abs(y - edgeY(b)) < 0.6) xs.push(pos.getX(i))
+    }
+    const outer = sign < 0 ? b.min.x : b.max.x
+    assert.ok(xs.length > 0, 'رأس‌های لبه‌ی بالا پیدا نشدند')
+    assert.ok(xs.every((x) => Math.abs(x - outer) < 0.6), 'فارسی‌بر باید سرِ ضلع را به گوشه‌ی بیرونی برساند')
+  }
+  edgeXs(left.geo, (b) => b.max.y, -1)
+  edgeXs(right.geo, (b) => b.max.y, 1)
+  // مهار داخلی هم گوشه‌های بالا فارسی‌بر ۴۵° مثل خود قاب دارد
+  edgeXs(cleatLeft.geo, (b) => b.max.y, -1)
+  edgeXs(cleatRight.geo, (b) => b.max.y, 1)
+
+  // ضلع بالا دو سر ۴۵° دارد: لبه‌ی پایین ۵۳۲ (۶۳۲ − ۲×۵۰) و لبه‌ی بالا تمام‌عرض ۶۳۲ است
+  const railBottom = (() => {
+    const b = sizeOf(top.geo).box
+    const pos = top.geo.attributes.position
+    const xs = []
+    for (let i = 0; i < pos.count; i += 1) if (Math.abs(pos.getY(i) - b.min.y) < 0.6) xs.push(pos.getX(i))
+    return { min: Math.min(...xs), max: Math.max(...xs), minX: b.min.x, maxX: b.max.x }
+  })()
+  assert.equal(Math.round(railBottom.min - railBottom.minX), 50)
+  assert.equal(Math.round(railBottom.maxX - railBottom.max), 50)
+
+  // نقشه‌ی انفجاری هم سه قطعه‌ی قاب را جدا می‌بیند (مهار داخلی هم‌گروه همان ضلع است)
+  const unit = buildExplodedUnit(layout, layout.placements[1], { thickness: 18, frameProfile: DEFAULT_FRAME_PROFILE })
+  assert.equal(unit.parts.filter((p) => p.name.includes(FRIDGE_FRAME_TITLE)).length, 3)
+  // در انفجاری باکس یخچال هیچ قطعه‌ی «پشت» ندارد
+  assert.equal(unit.parts.filter((p) => p.name.endsWith(' · پشت')).length, 0)
+  unit.dispose()
+})
+
+test('ورق پشت: باکس یخچال (ساده و با قاب، با لوازم داخل یا خالی) و باکس‌های بدون بدنه پشت ندارند', () => {
+  // پرچم ماژول/جای‌گیری: هر دو باکس یخچال و باکس‌های بدون بدنه‌ی مستقل پشت ندارند
+  assert.equal(hasBackSheet('fridge-box', { hasBack: false }), false)
+  assert.equal(hasBackSheet('fridge-box-frame', { hasBack: false }), false)
+  assert.equal(hasBackSheet('oven-box', { hasBack: false }), false)
+  assert.equal(hasBackSheet('dishwasher-box', { hasBack: false }), false)
+  assert.equal(hasBackSheet('washing-machine-box', { hasBack: false }), false)
+  // جای‌گیری‌های قدیمی بدون پرچم hasBack: باکس یخچال باز هم پشت ندارد، کابینت معمولی دارد
+  assert.equal(hasBackSheet('fridge-box', {}), false)
+  assert.equal(hasBackSheet('fridge-box-frame'), false)
+  assert.equal(hasBackSheet('base-cabinet', { hasBack: true }), true)
+  assert.equal(hasBackSheet('base-cabinet', {}), true)
+
+  // در سه‌بعدی: باکس یخچال با قابِ خالی و با یخچال داخلش هر دو فقط بغل چپ/راست + سقف (+ قاب) دارند
+  const layout = fridgeLayout()
+  layout.placements[1].insert = 'single-fridge'
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, { frameProfile: DEFAULT_FRAME_PROFILE })
+  const names = []
+  scene.traverse((o) => {
+    const name = (o.userData && o.userData.name) || ''
+    if (o.isMesh && name.startsWith('باکس یخچال')) names.push(name)
+  })
+  assert.equal(names.filter((n) => n.endsWith(' · پشت')).length, 0)
+  // ورق‌های بدنه‌ی باکس ساده (بدون قاب) همان سه ورق چپ/راست/سقف است
+  assert.deepEqual(
+    names.filter((n) => n.startsWith('باکس یخچال · ')).sort(),
+    ['باکس یخچال · بغل چپ', 'باکس یخچال · بغل راست', 'باکس یخچال · سقف'].sort(),
+  )
+})
+
+test('باکس ظرفشویی/لباسشویی بین دو ماژول: به‌جای بغل کامل، دو نوار جلوی بغل ۸۰×۱۶ هم‌ارتفاع باکس', () => {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  const cab = (id, name, offset) => ({ id, moduleId: 'base-cabinet', name, wall: 'front', offset, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true, floors: [createFloor(560)] })
+  layout.placements = [
+    cab('c1', 'کابینت ۱', 0),
+    { id: 'dw', moduleId: 'dishwasher-box', name: 'باکس ظرفشویی', wall: 'front', offset: 600, elevation: 0, width: 600, height: 820, depth: 560, hasFront: false, hasBack: false, insert: 'dishwasher' },
+    cab('c2', 'کابینت ۲', 1200),
+  ]
+  const box = layout.placements[1]
+  assert.deepEqual(boxPanels(layout, box), {
+    sides: true,
+    top: false,
+    bottom: false,
+    sideDepth: SIDELESS_BOX_SIDE_STRIP,
+    sideThickness: SIDELESS_BOX_SIDE_THICKNESS,
+  })
+  assert.equal(SIDELESS_BOX_SIDE_STRIP, 80)
+  assert.equal(SIDELESS_BOX_SIDE_THICKNESS, 16)
+
+  // ریز قطعات/لیست برش: دو ردیف نوار جلوی بغل با عرض ۸۰ (نه عمق کامل ۵۶۰)
+  const rows = generateParts(layout, 18, false, '', '').filter((r) => r.sourceId === 'dw')
+  assert.deepEqual(
+    rows.map((r) => [r.partName, r.length, r.width, r.material]),
+    [
+      ['بغل سمت چپ', 820, 80, 'body'],
+      ['بغل سمت راست', 820, 80, 'body'],
+    ],
+  )
+
+  // سه‌بعدی: همان دو نوار با ضخامت ۱۶ و عمق ۸۰ در دو طرف باکس (بدون بغل کامل ۵۶۰)
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  const strips = []
+  scene.traverse((o) => {
+    const name = (o.userData && o.userData.name) || ''
+    if (!o.isMesh || !name.startsWith('باکس ظرفشویی · بغل')) return
+    o.geometry.computeBoundingBox()
+    const b = o.geometry.boundingBox
+    const size = [Math.round(b.max.x - b.min.x), Math.round(b.max.y - b.min.y), Math.round(b.max.z - b.min.z)].sort((a, b2) => a - b2)
+    strips.push({ name, size })
+  })
+  assert.deepEqual(strips.map((s) => s.name).sort(), ['باکس ظرفشویی · بغل چپ', 'باکس ظرفشویی · بغل راست'].sort())
+  strips.forEach((s) => assert.deepEqual(s.size, [16, 80, 820]))
+
+  // فضای داخلی باکس: ۶۰۰ − ۲×۱۶ = ۵۶۸ (مدل داخل باکس هم به همان اندازه جا می‌شود)
+  const inside = boxInsertShape(box, layout.walls.front, 18, boxPanels(layout, box))
+  assert.equal(Math.round(inside.width), 600 - 2 * SIDELESS_BOX_SIDE_THICKNESS - 10)
+
+  // یک طرف آزاد: بغل کامل با ضخامت ورق بدنه و عمق کامل برمی‌گردد
+  layout.placements[2] = cab('c2', 'کابینت ۲', 2400)
+  assert.deepEqual(boxPanels(layout, box), { sides: true, top: false, bottom: false })
+  const freeRows = generateParts(layout, 18, false, '', '').filter((r) => r.sourceId === 'dw')
+  assert.deepEqual(
+    freeRows.map((r) => [r.partName, r.length, r.width]),
+    [
+      ['بغل سمت چپ', 820, 560],
+      ['بغل سمت راست', 820, 560],
+    ],
+  )
+})
+
+// ---------------------------------------------------------------- ماژول‌های باکس فر روی کابینت زمینی
+test('ماژول باکس فر و مایکروفر: دو طبقه (کف + بغل + قید میانی و بالا)، عمق از کابینت زمینی منهای ۱۰۰', () => {
+  assert.deepEqual(TOWER_BOX_IDS, ['oven-microwave-box', 'oven-tower-box'])
+  assert.equal(TOWER_DEPTH_CUTOFF, 100)
+  assert.equal(TOWER_SPLIT_DEFAULT, 710)
+  assert.equal(isTowerBox('oven-microwave-box'), true)
+  assert.equal(isTowerBox('oven-box'), false)
+  assert.equal(hasTopPanel('oven-microwave-box'), false)
+  assert.equal(hasTopPanel('oven-tower-box'), false)
+  assert.equal(hasBackSheet('oven-microwave-box', {}), false)
+  assert.equal(hasBackSheet('oven-tower-box', {}), false)
+
+  const layout = createDefaultLayout({ roomHeight: 2800, plinth: 100 })
+  layout.placements = [
+    { id: 'b1', moduleId: 'base-cabinet', name: 'کابینت زمینی', wall: 'front', offset: 0, elevation: 0, width: 650, height: 720, depth: 560, hasFront: true, hasBack: true, floors: [createFloor(560)] },
+    { id: 't1', moduleId: 'oven-microwave-box', name: 'ماژول باکس فر و مایکروفر', wall: 'front', offset: 0, elevation: 820, width: 650, height: 1120, depth: 460, hasFront: false, hasBack: false, insert: 'oven', insertTop: 'microwave' },
+  ]
+  const synced = syncLayout(layout)
+  const tower = synced.placements[1]
+  // عمق = عمق کابینت زمینی زیرش − ۱۰۰ و جلو هم‌تراز جلوی کابینت (۱۰۰ از دیوار عقب‌تر)
+  assert.equal(tower.depth, 460)
+  assert.equal(tower.setback, 100)
+  // با عوض شدن عمق کابینت، ماژول هم خودکار هم‌گام می‌شود
+  const deeper = syncLayout({ ...synced, placements: synced.placements.map((p) => (p.id === 'b1' ? { ...p, depth: 600 } : p)) })
+  assert.equal(deeper.placements[1].depth, 500)
+  assert.equal(deeper.placements[1].setback, 100)
+  // بدون کابینت زمینی زیرش: عمق دستی خودش می‌ماند
+  const alone = syncLayout({ ...layout, placements: [layout.placements[1]] })
+  assert.equal(alone.placements[0].depth, 460)
+  assert.equal(alone.placements[0].setback, undefined)
+
+  // پنل‌ها: دو بغل و کف؛ سقف و پشت ندارد
+  assert.deepEqual(boxPanels(synced, tower), { sides: true, top: false, bottom: true })
+
+  // طبقه‌ها: قیدها خوابیده‌اند (ضخامت ۱۶ عمودی)؛ پایین ۷۱۰ − ۱۶ − ۱۸ = ۶۷۶ و بالا ۱۱۲۰ − ۱۸ − ۱۶ − ۷۱۰ = ۳۷۶
+  const comp = towerCompartments(tower, 18, DEFAULT_TIES)
+  assert.equal(comp.split, 710)
+  assert.equal(comp.tieWidth, 80)
+  assert.equal(comp.tieThickness, 16)
+  assert.deepEqual([comp.lower.bottom, comp.lower.height, comp.lower.width, comp.lower.depth], [838, 676, 614, 460])
+  assert.deepEqual([comp.upper.bottom, comp.upper.height], [1530, 376])
+  // لوازم: فر در طبقه‌ی پایین و ماکروویو در طبقه‌ی بالا
+  const shapes = boxInsertShapes(tower, synced.walls.front, 18, null, DEFAULT_TIES)
+  assert.deepEqual(
+    shapes.map((s) => [s.moduleId, s.bottom, s.height, s.width]),
+    [
+      ['oven', 838, 666, 604],
+      ['microwave', 1530, 366, 604],
+    ],
+  )
+
+  // ریز قطعات/لیست برش: کف تمام‌عرض ۶۵۰×۴۶۰ و بغل‌ها روی کف ۱۱۰۲×۴۶۰ (۱۱۲۰ − ۱۸)؛ قیدها ۶۱۴×۸۰ (۲+۲ عدد)
+  const rows = partsOf(synced).filter((r) => r.sourceId === 't1')
+  assert.deepEqual(
+    rows.map((r) => [r.partName, r.length, r.width, r.quantity]),
+    [
+      ['بغل سمت چپ', 1102, 460, 1],
+      ['بغل سمت راست', 1102, 460, 1],
+      ['کف', 650, 460, 1],
+      ['قید میانی (کف طبقه‌ی بالا)', 614, 80, 2],
+      ['قید بالا (جلو و عقب)', 614, 80, 2],
+    ],
+  )
+  assert.ok(rows.every((r) => !r.grooves), 'ماژول بدون ورق پشت شیار هم ندارد')
+  assert.ok(rows.every((r) => r.material === 'body'))
+})
+
+test('ماژول باکس فر: یک طبقه (کف + دو بغل + دو قید بالا)؛ سه‌بعدی و بریده شدن صفحه‌ی کابینتی', () => {
+  const layout = createDefaultLayout({ roomHeight: 2800, plinth: 100 })
+  layout.placements = [
+    { id: 'b1', moduleId: 'base-cabinet', name: 'کابینت زمینی ۱', wall: 'front', offset: 0, elevation: 0, width: 650, height: 720, depth: 560, hasFront: true, hasBack: true, floors: [createFloor(560)] },
+    { id: 'b2', moduleId: 'base-cabinet', name: 'کابینت زمینی ۲', wall: 'front', offset: 650, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true, floors: [createFloor(560)] },
+    { id: 't2', moduleId: 'oven-tower-box', name: 'ماژول باکس فر', wall: 'front', offset: 0, elevation: 820, width: 650, height: 730, depth: 460, hasFront: false, hasBack: false, insert: 'oven' },
+  ]
+  const synced = syncLayout(layout)
+  const tower = synced.placements[2]
+  assert.equal(tower.depth, 460)
+  assert.equal(tower.setback, 100)
+
+  // یک طبقه: بدون قید میانی؛ فضای داخلی ۷۳۰ − ۱۸ − ۱۶ − ۱۸ = ۶۷۸ (قید بالا خوابیده، ۱۶ عمودی)
+  const comp = towerCompartments(tower, 18, DEFAULT_TIES)
+  assert.deepEqual([comp.lower.bottom, comp.lower.height], [838, 678])
+  assert.equal(comp.upper.height, 0)
+  const shapes = boxInsertShapes(tower, synced.walls.front, 18, null, DEFAULT_TIES)
+  assert.deepEqual(
+    shapes.map((s) => [s.moduleId, s.bottom, s.height, s.width]),
+    [['oven', 838, 668, 604]],
+  )
+  const rows = partsOf(synced).filter((r) => r.sourceId === 't2')
+  assert.deepEqual(
+    rows.map((r) => [r.partName, r.length, r.width, r.quantity]),
+    [
+      ['بغل سمت چپ', 712, 460, 1],
+      ['بغل سمت راست', 712, 460, 1],
+      ['کف', 650, 460, 1],
+      ['قید بالا (جلو و عقب)', 614, 80, 2],
+    ],
+  )
+
+  // صفحه‌ی کابینتی زیر ماژول بریده می‌شود: ران ۰..۱۲۵۰ دو تکه می‌شود و فقط ۶۵۰..۱۲۵۰ می‌ماند
+  assert.deepEqual(towerCountertopSpans(synced, 'front', 820), [{ from: 0, to: 650 }])
+  const runs = countertopRuns(synced, DEFAULT_COUNTERTOP)
+  assert.deepEqual(runs.map((r) => [Math.round(r.left), Math.round(r.length)]), [[650, 600]])
+  const visual = countertopVisualRuns(synced, DEFAULT_COUNTERTOP)
+  assert.deepEqual(visual.map((r) => [Math.round(r.left), Math.round(r.length)]), [[650, 600]])
+
+  // سه‌بعدی: دو بغل، کف، دو قید بالا؛ بدون سقف/پشت/قید میانی
+  const scene = buildScene(synced, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES)
+  const meshes = []
+  scene.traverse((o) => {
+    const name = (o.userData && o.userData.name) || ''
+    if (!o.isMesh || !name.startsWith('ماژول باکس فر · ')) return
+    o.geometry.computeBoundingBox()
+    const b = o.geometry.boundingBox
+    meshes.push([name.replace('ماژول باکس فر · ', ''), [Math.round(b.max.x - b.min.x), Math.round(b.max.y - b.min.y), Math.round(b.max.z - b.min.z)].join('×')])
+  })
+  const byName = Object.fromEntries(meshes)
+  assert.deepEqual(meshes.map((m) => m[0]).sort(), ['بغل چپ', 'بغل راست', 'قید بالا عقب', 'قید بالا جلو', 'کف'].sort())
+  assert.equal(byName['بغل چپ'], '18×712×460')
+  assert.equal(byName['بغل راست'], '18×712×460')
+  assert.equal(byName['کف'], '650×18×460')
+  // قیدها خوابیده‌اند: ۱۶ ارتفاع × ۸۰ عمق
+  assert.equal(byName['قید بالا جلو'], '614×16×80')
+  assert.equal(byName['قید بالا عقب'], '614×16×80')
+
+  // نقشه‌ی انفجاری همین پنج قطعه را جدا می‌بیند
+  const unit = buildExplodedUnit(synced, tower)
+  const names = unit.parts.map((p) => p.name)
+  assert.deepEqual(
+    names.filter((n) => n.startsWith('ماژول باکس فر · ')).sort(),
+    ['ماژول باکس فر · بغل چپ', 'ماژول باکس فر · بغل راست', 'ماژول باکس فر · قید بالا جلو', 'ماژول باکس فر · قید بالا عقب', 'ماژول باکس فر · کف'].sort(),
+  )
+  unit.dispose()
+})
+
+test('بدنه اضافه: یک ورق ۱۶mm هم‌جهت بغل یونیت (عرض ثابت ۱۶)؛ یک ردیف قطعه و یک تکه در سه‌بعدی/انفجاری', () => {
+  assert.deepEqual(EXTRA_PANEL_IDS, ['extra-panel'])
+  assert.equal(EXTRA_PANEL_THICKNESS, 16)
+  assert.equal(isExtraPanel('extra-panel'), true)
+  assert.equal(isExtraPanel('base-cabinet'), false)
+  // فقط یک ورق است: بغل/کف/سقف/پشت ندارد
+  assert.equal(hasTopPanel('extra-panel'), false)
+  assert.equal(hasBottomPanel('extra-panel'), false)
+  assert.equal(hasBackSheet('extra-panel', {}), false)
+
+  const layout = createDefaultLayout({ roomHeight: 2800, plinth: 100 })
+  layout.placements = [
+    { id: 'b1', moduleId: 'base-cabinet', name: 'کابینت زمینی', wall: 'front', offset: 0, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true, floors: [createFloor(560)] },
+    // عرض ذخیره‌شده هر چه باشد، هم‌گام‌سازی آن را به ۱۶mm برمی‌گرداند
+    { id: 'p1', moduleId: 'extra-panel', name: 'بدنه اضافه', wall: 'front', offset: 600, elevation: 0, width: 40, height: 720, depth: 560, hasFront: false, hasBack: false },
+  ]
+  const synced = syncLayout(layout)
+  const panel = synced.placements[1]
+  assert.equal(panel.width, 16)
+  assert.deepEqual(boxPanels(synced, panel), { sides: false, top: false, bottom: false })
+  assert.equal(validatePlacement(panel, synced, 'p1'), null)
+
+  // ریز قطعات: یک ردیف «بدنه اضافه» با طول = ارتفاع و عرض = عمق و جنس بدنه
+  const rows = partsOf(synced).filter((r) => r.sourceId === 'p1')
+  assert.deepEqual(
+    rows.map((r) => [r.partName, r.length, r.width, r.quantity, r.material]),
+    [['بدنه اضافه', 720, 560, 1, 'body']],
+  )
+
+  // سه‌بعدی: یک تکه ورق ۱۶×۷۲۰×۵۶۰
+  const scene = buildScene(synced, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES)
+  const meshes = []
+  scene.traverse((o) => {
+    if (!o.isMesh || o.userData.placementId !== 'p1') return
+    o.geometry.computeBoundingBox()
+    const b = o.geometry.boundingBox
+    meshes.push([o.userData.name, [Math.round(b.max.x - b.min.x), Math.round(b.max.y - b.min.y), Math.round(b.max.z - b.min.z)].join('×')])
+  })
+  assert.deepEqual(meshes, [['بدنه اضافه', '16×720×560']])
+
+  // نقشه‌ی انفجاری: یک قطعه
+  const unit = buildExplodedUnit(synced, panel)
+  assert.deepEqual(unit.parts.map((p) => p.name), ['بدنه اضافه'])
+  unit.dispose()
+
+  // چک‌لیست چیزی به آن ایراد نمی‌گیرد و در شمارش بدنه/متراژ کابینت‌ها شمرده نمی‌شود
+  assert.deepEqual(designChecklist(synced, {}), [])
+})
+
+test('پروفیل قاب یخچال در داده‌ی پیش‌فرض هست و با مقادیر امن نرمال می‌شود', () => {
+  assert.deepEqual(createDefaultData().frameProfile, DEFAULT_FRAME_PROFILE)
+  assert.deepEqual(frameProfileOf(null), DEFAULT_FRAME_PROFILE)
+  // داده‌ی نسخه‌های قبلی (نوار ۱۵۰ با هر دو تقسیم ۵۰+۱۰۰ و ۱۰۰+۵۰) یک بار با تقسیم تازه ۳۴+۱۶ خوانده می‌شود
+  assert.deepEqual(frameProfileOf({ width: 150, overlap: 50, protrusion: 100, thickness: 16 }), DEFAULT_FRAME_PROFILE)
+  assert.deepEqual(frameProfileOf({ width: 150, overlap: 100, protrusion: 50, thickness: 16 }), DEFAULT_FRAME_PROFILE)
+  assert.equal(DEFAULT_FRAME_PROFILE.width, 50)
+  assert.equal(DEFAULT_FRAME_PROFILE.overlap, 34)
+  assert.equal(DEFAULT_FRAME_PROFILE.protrusion, 16)
+  // بیرون‌زدگی همیشه از عرض − اورلب حساب می‌شود
+  assert.deepEqual(frameProfileOf({ width: '180', overlap: '60', thickness: '18' }), { width: 180, overlap: 60, protrusion: 120, thickness: 18 })
+  assert.deepEqual(frameProfileOf({ width: 150, overlap: 200 }), { width: 150, overlap: 150, protrusion: 0, thickness: 16 })
+  const data = normalizeData({ frameProfile: { thickness: 18, overlap: 40 } })
+  assert.equal(data.frameProfile.thickness, 18)
+  assert.equal(data.frameProfile.overlap, 40)
+  assert.equal(data.frameProfile.width, DEFAULT_FRAME_PROFILE.width)
+  assert.equal(data.frameProfile.protrusion, DEFAULT_FRAME_PROFILE.width - 40)
+})
+
+test('کنترل سریع: وضعیت ردیف (تولیدشده/ویرایش دستی/دستی)، پرچم‌ها و برگ کنترل CSV', () => {
+  const rules = DEFAULT_CUT_RULES
+  const inventory = [
+    { id: 's-body', name: 'MDF بدنه', length: 2440, width: 1220, thickness: 18, quantity: 5, patterned: false, grain: 'length', unitPrice: 0, color: '#d6b98c' },
+  ]
+  const sheetMap = buildSheetMap(inventory, { body: 's-body' }, rules)
+  const layout = createDefaultLayout({ roomHeight: 2800, plinth: 100 })
+  layout.placements = [
+    { id: 'b1', moduleId: 'base-cabinet', name: 'کابینت زمینی', wall: 'front', offset: 0, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true, floors: [createFloor(560)] },
+  ]
+  const fresh = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE)
+  assert.ok(fresh.length > 2)
+
+  // ردیف اول: رگه و نوار دستی عوض شده؛ ردیف‌های دستی، یتیم، تکراری و بزرگ‌تر از ورق هم اضافه می‌شوند
+  const parts = mergeParts([], fresh).map((p, i) => (i === 0 ? { ...p, grain: 'length', edges: 'TBLR' } : p))
+  parts.push(
+    { id: 'm1', moduleName: 'دستی', partName: 'قطعه‌ی دستی', length: 300, width: 200, quantity: 1, material: 'body', grain: 'none', edges: '' },
+    { id: 'm2', moduleName: 'دستی', partName: 'قطعه‌ی دستی', length: 300, width: 200, quantity: 1, material: 'body', grain: 'none', edges: '' },
+    { id: 'g1', moduleName: 'ماژول قدیمی', sourceId: 'ghost', partName: 'بغل سمت چپ', length: 720, width: 560, quantity: 1, material: 'body', grain: 'none' },
+    { id: 'f1', moduleName: 'دستی', partName: 'درب بدون نوار', length: 500, width: 300, quantity: 1, material: 'facade', grain: 'none', edges: '' },
+    { id: 'big', moduleName: 'دستی', partName: 'قطعه‌ی بزرگ', length: 5000, width: 600, quantity: 1, material: 'body', grain: 'none', edges: 'T' },
+  )
+
+  // وضعیت ردیف‌ها نسبت به خروجی تازه‌ی چیدمان
+  const states = partStates(parts, fresh)
+  const first = states.get(parts[0].id)
+  assert.equal(first.state, 'edited')
+  assert.deepEqual(first.changes.sort(), ['edges', 'grain'])
+  assert.equal(states.get(parts[1].id).state, 'generated')
+  assert.equal(states.get('m1').state, 'manual')
+  assert.equal(states.get('g1').state, 'manual')
+  // بازگشت به چیدمان: همان شناسه‌ی ردیف، با رگه و نوار تولیدشده
+  const back = revertPart(parts[0], first.fresh)
+  assert.equal(back.id, parts[0].id)
+  assert.equal(back.grain, fresh[0].grain)
+  assert.equal(back.edges, fresh[0].edges)
+
+  // چیدمان یک ماژول دیگر هم دارد که ردیفی در لیست ندارد → «ماژول بدون قطعه»
+  const layout2 = {
+    ...layout,
+    placements: [
+      ...layout.placements,
+      { id: 'b2', moduleId: 'base-cabinet', name: 'کابینت دوم', wall: 'front', offset: 600, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true, floors: [createFloor(560)] },
+    ],
+  }
+  const nest = nestParts(parts, sheetMap)
+  const review = reviewParts(parts, { freshParts: fresh, layout: layout2, sheetMap, nest })
+  const count = (id) => (review.flags.find((f) => f.id === id) || { count: 0 }).count
+  assert.equal(count('edited'), 1)
+  assert.equal(count('manual'), 5) // m1، m2، g1، f1، big
+  assert.equal(count('no-edge'), 1) // f1: نمای بدون نوار
+  assert.equal(count('duplicate'), 2) // m1 و m2
+  assert.equal(count('orphan-part'), 1) // g1
+  assert.equal(count('module-missing-parts'), 1)
+  assert.deepEqual(review.flags.find((f) => f.id === 'module-missing-parts').names, ['کابینت دوم'])
+  assert.equal(count('oversized'), 1) // قطعه‌ی ۵۰۰۰ میلی‌متری روی ورق ۲۴۴۰ جا نمی‌شود
+  assert.equal(review.oversized[0].reason, 'ابعاد بزرگ‌تر از ورق است')
+  // ردیف‌های نیازمند بررسی با علت هر کدام
+  const flagged = flaggedRows(review, parts)
+  assert.ok(flagged.some((r) => r.part.id === 'f1' && r.flagId === 'no-edge'))
+  assert.ok(!flagged.some((r) => r.part.id === 'm1' && r.flagId === 'no-edge'))
+  assert.ok(flagged.every((r) => r.flagId !== 'oversized'))
+  assert.equal(review.totals.rows, parts.length)
+  assert.equal(review.totals.pieces, parts.reduce((s, p) => s + Math.max(1, Math.round(p.quantity || 1)), 0))
+
+  // ورق طرح‌دار: هر قطعه‌ی «آزاد» بدنه پرچم «بدون رگه» می‌خورد
+  const patterned = buildSheetMap([{ ...inventory[0], id: 's-pat', patterned: true }], { body: 's-pat' }, rules)
+  const grainReview = reviewParts(parts, { freshParts: fresh, layout, sheetMap: patterned })
+  const patternedNone = parts.filter((p) => p.material === 'body' && (p.grain || 'none') === 'none').length
+  assert.ok(patternedNone > 0)
+  assert.equal(grainReview.flags.find((f) => f.id === 'no-grain').count, patternedNone)
+
+  // برگ کنترل CSV: خلاصه‌ی ورق‌ها، پرچم‌ها، یراق و فهرست موارد
+  const rows = controlSummaryCsvRows({
+    projectName: 'پروژه‌ی تست',
+    customerName: 'مشتری تست',
+    date: '۱۴۰۴/۰۹/۲۶',
+    nest,
+    flags: review.flags,
+    flagged,
+    oversized: review.oversized,
+    hardwareList: [{ name: 'لولا', quantity: 4, unit: 'عدد' }],
+  })
+  assert.deepEqual(rows[0], ['برگ کنترل لیست برش'])
+  assert.equal(rows[1][1], 'پروژه‌ی تست')
+  assert.ok(rows.some((r) => r[0] === 'نوع ورق' && r[1] === 'تعداد قطعه'))
+  assert.ok(rows.some((r) => r[0] === 'جمع'))
+  assert.ok(rows.some((r) => r[0] === 'ویرایش دستی' && r[1] === 1))
+  assert.ok(rows.some((r) => r[0] === 'لولا' && r[1] === 4))
+  const head = rows.findIndex((r) => r[0] === '#' && r[1] === 'ماژول')
+  assert.ok(head > 0)
+  assert.equal(rows.length - head - 1, flagged.length + review.oversized.length)
+  assert.ok(rows.slice(head + 1).some((r) => r[2] === 'قطعه‌ی بزرگ' && r[7] === 'ابعاد بزرگ‌تر از ورق است'))
+})
+

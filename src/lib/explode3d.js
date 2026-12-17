@@ -69,9 +69,9 @@ function groupPieces(group, placement) {
  * parts: [{ index, name, count, origin, direction, at }] — at موقعیت فعلی مرکز قطعه است (برای شماره‌ی روی نقشه)
  */
 export function buildExplodedUnit(layout, placement, opts = {}) {
-  const { thickness = 18, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, colors = {}, backGroove, handleProfile } = opts
+  const { thickness = 18, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, colors = {}, backGroove, handleProfile, frameProfile } = opts
   const group = new THREE.Group()
-  addPlacement(group, layout, placement, thickness, gaps, ties, colors, { local: true, backGroove, handleProfile })
+  addPlacement(group, layout, placement, thickness, gaps, ties, colors, { local: true, backGroove, handleProfile, frameProfile })
   group.updateMatrixWorld(true)
 
   const frame = unitFrame(placement, layout)

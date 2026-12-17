@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { leftEdge, isFromRight, plinthLift, offsetForLeft, actualBottom, validatePlacement, boxInsertShape, boxPanels } from '../lib/layout.js'
+import { leftEdge, isFromRight, plinthLift, offsetForLeft, actualBottom, validatePlacement, boxInsertShapes, boxPanels, hasFridgeFrame, isExtraPanel } from '../lib/layout.js'
 import { isCabinetModule, cabinetPieces, blindInfo, BLIND_SIDES } from '../lib/cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece } from '../lib/curve.js'
 import { MARKER_STYLE, markerHex } from '../lib/hardware.js'
 import { num } from '../lib/format.js'
-import { DEFAULT_GAPS, DEFAULT_HANDLE_PROFILE } from '../lib/storage.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE } from '../lib/storage.js'
+import { fridgeFrameGeometry, FRIDGE_FRAME_TITLE } from '../lib/fridgeFrame.js'
 import { isApplianceModule } from '../lib/modules.js'
 import { zoomAt, zoomBy, panBy, isFitted, zoomLevel, viewBoxOf, ZOOM_STEP } from '../lib/zoom.js'
 import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX } from '../lib/snap.js'
@@ -256,7 +257,9 @@ export default function LayoutPreview({
   onPlacementChange = null,
   bodyThickness,
   gaps = DEFAULT_GAPS,
+  ties = DEFAULT_TIES,
   handleProfile = DEFAULT_HANDLE_PROFILE,
+  frameProfile = DEFAULT_FRAME_PROFILE,
   showDimensions = true,
 }) {
   const padding = 60
@@ -655,7 +658,10 @@ export default function LayoutPreview({
             const shapeBox = { ...q, offset: offsetForLeft(x, wall, wallLength, q.width) }
             // باکس ظرفشویی/لباسشویی بین دو کابینت بغل و سقف ندارد، پس فضای داخلی تمام‌عرض است
             const panels = boxPanels({ walls: { [wall]: wallLength }, placements }, shapeBox)
-            const inside = boxInsertShape(shapeBox, wallLength, bodyThickness, panels)
+            // لوازم داخل باکس: ماژول دوطبقه‌ی باکس فر دو تکه دارد (فر پایین، ماکروویو بالا)
+            const insides = boxInsertShapes(shapeBox, wallLength, bodyThickness, panels, ties)
+            // قاب نمای «باکس یخچال با قاب»: همان فریم سه‌طرفه‌ی سه‌بعدی در نمای روبه‌رو
+            const frame = hasFridgeFrame(q.moduleId) ? fridgeFrameGeometry(q.width, q.height, frameProfile) : null
             // نمایش قوس خمیدگی و کنج گرد در نمای دوبعدی
             const bulge = Math.max(10, Math.min(curve.bulge, q.width / 2, q.height / 2))
             const curvePath =
@@ -695,6 +701,41 @@ export default function LayoutPreview({
                   />
                 )}
                 {curve.on && <path d={curvePath} fill="none" stroke="#c084fc" strokeWidth={10} strokeDasharray="26 14" />}
+                {frame && (
+                  <g pointerEvents="none" fill="none" stroke="#fbbf24" strokeWidth={8}>
+                    {/* سه ضلع قاب: چپ، بالا، راست؛ نوار ۵۰mm که لبه‌ی داخلی‌اش روی لبه‌ی داخلی مهارهاست */}
+                    <rect x={x - frame.protrusion} y={base} width={frame.width} height={frame.outerHeight}>
+                      <title>{`${FRIDGE_FRAME_TITLE} — ضلع چپ · Miter ${frame.miter}°`}</title>
+                    </rect>
+                    <rect
+                      x={x + q.width - frame.overlap}
+                      y={base}
+                      width={frame.width}
+                      height={frame.outerHeight}
+                    >
+                      <title>{`${FRIDGE_FRAME_TITLE} — ضلع راست · Miter ${frame.miter}°`}</title>
+                    </rect>
+                    <rect
+                      x={x - frame.protrusion}
+                      y={base + q.height - frame.overlap}
+                      width={frame.outerWidth}
+                      height={frame.width}
+                    >
+                      <title>{`${FRIDGE_FRAME_TITLE} — ضلع بالا · Miter ${frame.miter}° دو سر`}</title>
+                    </rect>
+                    {/* خط فارسی‌بر ۴۵° در دو گوشه‌ی بالا */}
+                    <path
+                      d={`M ${x - frame.protrusion} ${base + q.height + frame.protrusion} L ${x - frame.protrusion + frame.width} ${base + q.height + frame.protrusion - frame.width}`}
+                      stroke="#f59e0b"
+                      strokeWidth={6}
+                    />
+                    <path
+                      d={`M ${x + q.width + frame.protrusion} ${base + q.height + frame.protrusion} L ${x + q.width + frame.protrusion - frame.width} ${base + q.height + frame.protrusion - frame.width}`}
+                      stroke="#f59e0b"
+                      strokeWidth={6}
+                    />
+                  </g>
+                )}
                 {corner.on &&
                   [-1, 1].map((sign) => {
                     const cp = cornerPiece(q, bodyThickness)
@@ -716,8 +757,8 @@ export default function LayoutPreview({
                       </rect>
                     )
                   })}
-                {inside && (
-                  <g pointerEvents="none">
+                {insides.map((inside) => (
+                  <g key={`inside-${inside.moduleId}`} pointerEvents="none">
                     <rect
                       x={inside.left}
                       y={inside.bottom}
@@ -744,7 +785,7 @@ export default function LayoutPreview({
                       {inside.name}
                     </text>
                   </g>
-                )}
+                ))}
                 {interiorShapes(q, x, bodyThickness, plinth, gaps, handleProfile).map((s, i) => {
                   if (s.kind === 'divider' || s.kind === 'shelf') {
                     return <rect key={i} x={s.x} y={s.y} width={s.w} height={s.h} fill={SHELF_COLOR} />
@@ -769,10 +810,10 @@ export default function LayoutPreview({
                 <text
                   x={0}
                   y={0}
-                  transform={`translate(${cx}, ${inside ? base + q.height + Math.max(70, q.height * 0.05) : cy}) scale(1, -1)`}
+                  transform={`translate(${cx}, ${insides.length ? base + q.height + Math.max(70, q.height * 0.05) : cy}) scale(1, -1)`}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fontSize={inside ? Math.max(40, Math.min(q.width, q.height) / 10) : Math.max(40, Math.min(q.width, q.height) / 8)}
+                  fontSize={insides.length ? Math.max(40, Math.min(q.width, q.height) / 10) : Math.max(40, Math.min(q.width, q.height) / 8)}
                   fill="#f1f5f9"
                   fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
                 >
@@ -799,34 +840,39 @@ export default function LayoutPreview({
                 )}
                 {selected && !dragging && onPlacementChange && (
                   <g>
-                    <rect
-                      x={x}
-                      y={base + q.height * 0.3}
-                      width={handle}
-                      height={Math.max(20, q.height * 0.4)}
-                      fill="#60a5fa"
-                      fillOpacity={0.5}
-                      stroke="#dbeafe"
-                      strokeWidth={4}
-                      style={{ cursor: 'ew-resize' }}
-                      onPointerDown={(event) => startDrag(event, p, 'left', x, base)}
-                    >
-                      <title>کشیدن برای تغییر عرض از لبه‌ی چپ</title>
-                    </rect>
-                    <rect
-                      x={x + q.width - handle}
-                      y={base + q.height * 0.3}
-                      width={handle}
-                      height={Math.max(20, q.height * 0.4)}
-                      fill="#60a5fa"
-                      fillOpacity={0.5}
-                      stroke="#dbeafe"
-                      strokeWidth={4}
-                      style={{ cursor: 'ew-resize' }}
-                      onPointerDown={(event) => startDrag(event, p, 'right', x, base)}
-                    >
-                      <title>کشیدن برای تغییر عرض از لبه‌ی راست</title>
-                    </rect>
+                    {/* «بدنه اضافه» عرضش ثابت ۱۶mm است؛ دسته‌ی تغییر عرض ندارد */}
+                    {!isExtraPanel(q.moduleId) && (
+                      <>
+                        <rect
+                          x={x}
+                          y={base + q.height * 0.3}
+                          width={handle}
+                          height={Math.max(20, q.height * 0.4)}
+                          fill="#60a5fa"
+                          fillOpacity={0.5}
+                          stroke="#dbeafe"
+                          strokeWidth={4}
+                          style={{ cursor: 'ew-resize' }}
+                          onPointerDown={(event) => startDrag(event, p, 'left', x, base)}
+                        >
+                          <title>کشیدن برای تغییر عرض از لبه‌ی چپ</title>
+                        </rect>
+                        <rect
+                          x={x + q.width - handle}
+                          y={base + q.height * 0.3}
+                          width={handle}
+                          height={Math.max(20, q.height * 0.4)}
+                          fill="#60a5fa"
+                          fillOpacity={0.5}
+                          stroke="#dbeafe"
+                          strokeWidth={4}
+                          style={{ cursor: 'ew-resize' }}
+                          onPointerDown={(event) => startDrag(event, p, 'right', x, base)}
+                        >
+                          <title>کشیدن برای تغییر عرض از لبه‌ی راست</title>
+                        </rect>
+                      </>
+                    )}
                     {/* دسته‌ی تغییر ارتفاع از لبه‌ی بالا (کف ثابت) */}
                     <rect
                       x={x + q.width / 2 - Math.max(20, q.width * 0.2)}

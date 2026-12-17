@@ -8,11 +8,10 @@ import ErrorBoundary from './ErrorBoundary.jsx'
 import { MATERIAL_LABELS } from '../lib/parts.js'
 import { GRAIN_OPTIONS } from '../lib/sheets.js'
 import { downloadDae } from '../lib/exportDae.js'
-import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE } from '../lib/storage.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE } from '../lib/storage.js'
 import { arcDescriptor } from '../lib/curve.js'
 import { bandMeters, canonicalEdges, edgeLabel } from '../lib/nesting.js'
 import { isApplianceModule } from '../lib/modules.js'
-import { boxPanels } from '../lib/layout.js'
 import EdgePicker from './EdgePicker.jsx'
 import ExplodedView from './ExplodedView.jsx'
 import Icon from './Icon.jsx'
@@ -80,7 +79,7 @@ function rebuild(engine, hidden) {
     facade: engine.facadeColor,
     back: engine.backColor,
     sheetColors: engine.sheetColors,
-  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly), backGroove: engine.backGroove, handleProfile: engine.handleProfile })
+  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly), backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile })
   content.name = 'content'
   fadeDoors(content, engine.doorsFaded)
   highlightPlacement(content, engine.picked)
@@ -206,7 +205,7 @@ function NumberCell({ value, onCommit, min = 1, max = null }) {
 
 // ریز قطعات یونیت انتخاب‌شده. ستون‌ها همان ستون‌های جدول «پروژه و قطعات» است و
 // طول، عرض، نوع ورق و رگه همان‌جا قابل ویرایش‌اند و روی قطعه‌های پروژه ذخیره می‌شوند.
-function UnitParts({ layout, placement, parts, onPartUpdate, onPartRemove }) {
+function UnitParts({ placement, parts, onPartUpdate, onPartRemove }) {
   // داده‌ی قدیمی ممکن است ردیف ناقص داشته باشد؛ همان ردیف‌ها نباید کل بخش را از کار بیندازند
   const rows = (Array.isArray(parts) ? parts : []).filter((p) => p && p.sourceId === placement.id)
   const totalArea = rows.reduce((s, p) => s + (p.length * p.width * p.quantity) / 1e6, 0)
@@ -226,9 +225,7 @@ function UnitParts({ layout, placement, parts, onPartUpdate, onPartRemove }) {
         <p className="hint">
           {isApplianceModule(placement.moduleId)
             ? 'این ماژول لوازم خانگی است (یخچال، گاز، سینک، هود، فر، ظرفشویی یا لباسشویی)؛ قطعه‌ی ورقی ندارد و در لیست برش نمی‌آید. فقط ابعاد و جای آن در چیدمان اثر دارد.'
-            : boxPanels(layout, placement).sides
-              ? 'برای این یونیت قطعه‌ای ثبت نشده است. در بخش «پروژه و قطعات» لیست را از چیدمان بازتولید کنید.'
-              : 'این باکس بین دو کابینت قرار گرفته است؛ بغل‌ها از کابینت‌های همسایه و سقفش از صفحه‌ی کابینتی تأمین می‌شود، پس خودش قطعه‌ی ورقی ندارد. اگر یک طرفش آزاد شد، بغل و سقف خودکار برمی‌گردد.'}
+            : 'برای این یونیت قطعه‌ای ثبت نشده است. در بخش «پروژه و قطعات» لیست را از چیدمان بازتولید کنید.'}
         </p>
       ) : (
         <>
@@ -356,6 +353,7 @@ export default function View3D({
   ties = DEFAULT_TIES,
   backGroove = DEFAULT_BACK_GROOVE,
   handleProfile = DEFAULT_HANDLE_PROFILE,
+  frameProfile = DEFAULT_FRAME_PROFILE,
   showHardware = true,
   onToggleHardware = () => {},
 }) {
@@ -412,13 +410,14 @@ export default function View3D({
     engine.ties = ties
     engine.backGroove = backGroove
     engine.handleProfile = handleProfile
+    engine.frameProfile = frameProfile
     engine.sheetOnly = sheetOnly
     engine.camera.position.set(...cam.position)
     engine.controls.target.set(...cam.target)
     engine.controls.update()
     const hidden = fixedWalls ? {} : hiddenWallsOf(cam.position, room)
     rebuild(engine, hidden)
-  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties, backGroove, handleProfile])
+  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile])
 
   // تغییر کارکرد کلیک چپ
   useEffect(() => {
@@ -612,7 +611,7 @@ export default function View3D({
       },
       engine.gaps,
       engine.ties,
-      { backGroove: engine.backGroove, handleProfile: engine.handleProfile },
+      { backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile },
     )
     const names = Object.fromEntries(engine.layout.placements.map((pl) => [pl.id, pl.name]))
     const size = downloadDae(content, projectName ? `${projectName}-3d` : 'cabinet-3d', {
@@ -775,6 +774,7 @@ export default function View3D({
             ties={ties}
             backGroove={backGroove}
             handleProfile={handleProfile}
+            frameProfile={frameProfile}
             bodyColor={bodyColor}
             facadeColor={facadeColor}
             backColor={backColor}
@@ -785,7 +785,6 @@ export default function View3D({
       {pickedPlacement && partsId === pickedPlacement.id && (
         <ErrorBoundary key={pickedPlacement.id} title={`ریز قطعات «${pickedPlacement.name}» نمایش داده نشد`}>
           <UnitParts
-            layout={layout}
             placement={pickedPlacement}
             parts={parts}
             onPartUpdate={updatePart}

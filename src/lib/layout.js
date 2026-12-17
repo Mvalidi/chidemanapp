@@ -1,5 +1,6 @@
-import { MODULES, boxInsertDef } from './modules.js'
+import { MODULES, boxInsertDef, boxInsertTopDef } from './modules.js'
 import { curveInfo } from './curve.js'
+import { DEFAULT_TIES } from './storage.js'
 import {
   wallsOf,
   wallFrame,
@@ -72,7 +73,7 @@ export function fitReturnCabinetSpans(layout) {
 // کابینت‌های برگشتی هم اعمال می‌شود. هر تغییر چیدمان/اتاق باید از این عبور کند،
 // وگرنه نقشه‌ی دوبعدی و محاسبه‌های وابسته به طول دیوار با هندسه‌ی تازه هم‌خوان نمی‌شوند.
 export function syncLayout(layout) {
-  return fitReturnCabinetSpans(withSyncedWalls(layout))
+  return fitReturnCabinetSpans(syncExtraPanels(syncTowerBoxes(withSyncedWalls(layout))))
 }
 
 // برچسب فارسی هر دیوار (برای پیام‌ها و جدول‌ها) — با اتاق آزاد کار می‌کند
@@ -92,9 +93,13 @@ export const BUILT_MODULE_IDS = [
   'tv-wall',
   'wardrobe-wall',
   'fridge-box',
+  'fridge-box-frame',
   'oven-box',
+  'oven-microwave-box',
+  'oven-tower-box',
   'dishwasher-box',
   'washing-machine-box',
+  'extra-panel',
   'base-cabinet',
   'wall-cabinet',
   'tall-cabinet',
@@ -106,9 +111,14 @@ export function isBuiltModule(moduleId) {
 
 // کابینت زمینی سقف ندارد (سقفش زیر کانتر است)؛ بقیه‌ی ماژول‌های بدنه‌دار کف و سقف دارند.
 // باکس ظرفشویی و باکس ماشین لباسشویی هم سقف ورقی ندارند: سقفشان همیشه صفحه‌ی کابینتی است،
-// چه بین دو کابینت باشند و چه انتهای ردیف.
+// چه بین دو کابینت باشند و چه انتهای ردیف. «بدنه اضافه» فقط یک ورق است: بدون بغل/کف/سقف/پشت.
 export function hasTopPanel(moduleId) {
-  return moduleId !== 'base-cabinet' && !SIDELESS_BOX_IDS.includes(moduleId)
+  return (
+    moduleId !== 'base-cabinet' &&
+    !SIDELESS_BOX_IDS.includes(moduleId) &&
+    !TOWER_BOX_IDS.includes(moduleId) &&
+    !EXTRA_PANEL_IDS.includes(moduleId)
+  )
 }
 
 // پاخور فقط زیر کابینت زمینی اعمال می‌شود؛ باکس فر و یخچال روی کف می‌مانند
@@ -367,9 +377,52 @@ export function crownSheetRuns(layout, crownSheet) {
 // ظرفشویی و لباسشویی توکار بین دو کابینت زمینی می‌نشینند و بدنه‌ی مستقل نمی‌خواهند.
 export const SIDELESS_BOX_IDS = ['dishwasher-box', 'washing-machine-box']
 
-// باکس یخچال کف ندارد؛ بقیه‌ی ماژول‌های بدنه‌دار کف دارند
+// ماژول‌های باکس فر که روی کابینت زمینی می‌نشینند: «ماژول باکس فر و مایکروفر» (دو طبقه) و
+// «ماژول باکس فر» (یک طبقه). بدون سقف و پشت؛ عمق و عقب‌نشینی‌شان از کابینت زمینی زیرشان می‌آید.
+export const TOWER_BOX_IDS = ['oven-microwave-box', 'oven-tower-box']
+// عمق ماژول باکس فر = عمق کابینت زمینی زیرش منهای این مقدار؛ جلو هم‌تراز جلوی کابینت می‌نشیند
+export const TOWER_DEPTH_CUTOFF = 100
+// ارتفاع پیش‌فرض قید میانی (رویِ قید میانی = کف طبقه‌ی بالا) از کف ماژول دوطبقه
+export const TOWER_SPLIT_DEFAULT = 710
+
+export function isTowerBox(moduleId) {
+  return TOWER_BOX_IDS.includes(moduleId)
+}
+
+// «بدنه اضافه»: یک ورق ایستاده ۱۶mm هم‌جهت بغل راست/چپ یونیت (ضخامت در امتداد دیوار)؛
+// عرض ماژول همیشه همین ۱۶mm می‌ماند و عمق و ارتفاع قابل تغییرند.
+export const EXTRA_PANEL_IDS = ['extra-panel']
+export const EXTRA_PANEL_THICKNESS = 16
+
+export function isExtraPanel(moduleId) {
+  return EXTRA_PANEL_IDS.includes(moduleId)
+}
+
+// باکس ظرفشویی/لباسشویی وقتی بین دو ماژول است بغل کامل نمی‌گیرد؛ به‌جای آن در دو طرف جلوی باکس
+// یک نوار جلوی بغل با همین عمق و ضخامت و هم‌ارتفاع با خود باکس می‌نشیند (mm)
+export const SIDELESS_BOX_SIDE_STRIP = 80
+export const SIDELESS_BOX_SIDE_THICKNESS = 16
+
+// باکس‌های یخچال: «باکس یخچال» و «باکس یخچال با قاب» (همان باکس + قاب نمای سه‌طرفه).
+// هر دو کف ندارند؛ فقط دومی قاب می‌گیرد.
+export const FRIDGE_BOX_IDS = ['fridge-box', 'fridge-box-frame']
+
+// آیا این ماژول قاب نمای «قاب یخچال» دارد؟ (فقط نسخه‌ی «باکس یخچال با قاب»)
+export function hasFridgeFrame(moduleId) {
+  return moduleId === 'fridge-box-frame'
+}
+
+// ورق پشت: باکس یخچال (با قاب یا ساده، با لوازم داخل یا خالی) و باکس‌های بدون بدنه‌ی مستقل
+// (فر/ظرفشویی/لباسشویی) در تعریفشان hasBack:false دارند و در سه‌بعدی هم پشت ندارند — فقط ورق‌های
+// بالا، راست و چپ. جای‌گیری‌های قدیمی ممکن است پرچم hasBack را نداشته باشند، پس ماژول هم چک می‌شود.
+export function hasBackSheet(moduleId, placement) {
+  if (placement && placement.hasBack === false) return false
+  return !FRIDGE_BOX_IDS.includes(moduleId) && !TOWER_BOX_IDS.includes(moduleId) && !EXTRA_PANEL_IDS.includes(moduleId)
+}
+
+// باکس یخچال کف ندارد؛ بقیه‌ی ماژول‌های بدنه‌دار کف دارند (به‌جز «بدنه اضافه» که فقط یک ورق است)
 export function hasBottomPanel(moduleId) {
-  return moduleId !== 'fridge-box' && !SIDELESS_BOX_IDS.includes(moduleId)
+  return !FRIDGE_BOX_IDS.includes(moduleId) && !SIDELESS_BOX_IDS.includes(moduleId) && !EXTRA_PANEL_IDS.includes(moduleId)
 }
 
 // آیا این باکس بین دو بدنه‌ی ورقیِ هم‌دیوار (چسبیده، با اشتراک ارتفاع) قرار گرفته؟
@@ -399,15 +452,119 @@ export function boxFlanked(layout, p, tolerance = 5) {
 
 // پنل‌های بدنه‌ی یک باکس: بغل و سقف فقط وقتی لازم است که یک طرف آزاد باشد
 // (باکس ظرفشویی/لباسشویی بین دو کابینت: بغل از کابینت‌های همسایه، سقف از صفحه‌ی کابینتی)
+// باکس بین دو ماژول بغل کامل ندارد؛ به‌جای آن دو نوار جلوی بغل (عمق و ضخامت مشخص‌شده در
+// sideDepth/sideThickness) در دو طرف جلوی باکس می‌نشیند. یک طرف آزاد: بغل کامل.
 export function boxPanels(layout, p) {
   if (!p) return { sides: true, top: true, bottom: true }
+  // «بدنه اضافه» یک ورق یک‌تکه است؛ بغل/کف/سقف/پشت ندارد
+  if (EXTRA_PANEL_IDS.includes(p.moduleId)) return { sides: false, top: false, bottom: false }
   const bottom = hasBottomPanel(p.moduleId)
+  const top = hasTopPanel(p.moduleId)
   if (!SIDELESS_BOX_IDS.includes(p.moduleId)) {
-    return { sides: true, top: hasTopPanel(p.moduleId), bottom }
+    return { sides: true, top, bottom }
   }
-  const flanked = boxFlanked(layout, p)
-  // بغل: فقط وقتی یک طرف آزاد است. سقف: هیچ‌وقت — صفحه‌ی کابینتی همیشه روی باکس می‌آید.
-  return { sides: !flanked, top: hasTopPanel(p.moduleId), bottom }
+  // سقف: هیچ‌وقت — صفحه‌ی کابینتی همیشه روی باکس می‌آید.
+  if (boxFlanked(layout, p)) {
+    return { sides: true, top, bottom, sideDepth: SIDELESS_BOX_SIDE_STRIP, sideThickness: SIDELESS_BOX_SIDE_THICKNESS }
+  }
+  return { sides: true, top, bottom }
+}
+
+// ---------- ماژول‌های باکس فر روی کابینت زمینی ----------
+// کابینت زمینی زیر ماژول: هم‌دیوار، کف ماژول روی سقف کابینت (اختلاف ≤۵mm) و هم‌پوشانی افقی
+export function towerBase(layout, p) {
+  if (!p || !TOWER_BOX_IDS.includes(p.moduleId)) return null
+  const wallLength = (layout.walls || {})[p.wall]
+  if (!wallLength) return null
+  const left = leftEdge(p, wallLength)
+  const right = left + (Number(p.width) || 0)
+  const bottom = actualBottom(p, layout)
+  return (
+    (layout.placements || []).find((o) => {
+      if (!o || o.id === p.id || o.wall !== p.wall || o.moduleId !== 'base-cabinet') return false
+      const oLeft = leftEdge(o, wallLength)
+      const oRight = oLeft + (Number(o.width) || 0)
+      const oTop = actualBottom(o, layout) + (Number(o.height) || 0)
+      if (Math.abs(oTop - bottom) > 5) return false
+      const overlap = Math.min(oRight, right) - Math.max(oLeft, left)
+      return overlap >= Math.min(oRight - oLeft, right - left) / 2 - 1
+    }) || null
+  )
+}
+
+// عمق و عقب‌نشینی ماژول از کابینت زمینی زیرش: عمق = عمق کابینت − ۱۰۰ و جلو هم‌تراز جلوی کابینت
+export function towerFit(layout, p) {
+  const base = towerBase(layout, p)
+  if (!base) return null
+  const baseDepth = Math.max(0, Number(base.depth) || 0)
+  const baseSetback = Math.max(0, Number(base.setback) || 0)
+  const depth = Math.max(1, Math.round(baseDepth - TOWER_DEPTH_CUTOFF))
+  const setback = Math.max(0, Math.round(baseSetback + baseDepth - depth))
+  return { base, depth, setback }
+}
+
+// ارتفاع قید میانی (رویِ قید = کف طبقه‌ی بالا) از کف ماژول؛ فقط برای ماژول دوطبقه معنا دارد
+export function towerSplitOf(p) {
+  return Math.max(1, Math.round(Number(p && p.splitHeight) || TOWER_SPLIT_DEFAULT))
+}
+
+// بازه‌های طول دیوار که ماژول باکس فر روی کابینت زمینی نشسته و صفحه‌ی کابینتی آن‌جا حذف می‌شود
+export function towerCountertopSpans(layout, wall, elevation) {
+  const wallLength = (layout.walls || {})[wall]
+  if (!wallLength) return []
+  return (layout.placements || [])
+    .filter((p) => p && p.wall === wall && TOWER_BOX_IDS.includes(p.moduleId))
+    .filter((p) => Math.abs(actualBottom(p, layout) - elevation) <= 5)
+    .map((p) => {
+      const left = leftEdge(p, wallLength)
+      return { from: left, to: left + (Number(p.width) || 0) }
+    })
+}
+
+// کم‌کردن بازه‌های ممنوع از یک قطعه‌ی مستطیلی روی طول دیوار (u)؛ خروجی [{u0,u1,w0,w1}]
+function subtractUSpans(rect, spans) {
+  let parts = [rect]
+  ;(spans || []).forEach((span) => {
+    const next = []
+    parts.forEach((r) => {
+      if (span.to <= r.u0 + 1 || span.from >= r.u1 - 1) {
+        next.push(r)
+        return
+      }
+      if (span.from > r.u0 + 1) next.push({ ...r, u1: span.from })
+      if (span.to < r.u1 - 1) next.push({ ...r, u0: span.to })
+    })
+    parts = next
+  })
+  return parts.filter((r) => r.u1 - r.u0 > 1 && r.w1 - r.w0 > 1)
+}
+
+// عرض «بدنه اضافه» همیشه ضخامت ورق (۱۶mm) می‌ماند؛ هر تغییر دیگری روی عرض (فرم، درگ) به ۱۶ برمی‌گردد
+export function syncExtraPanels(layout) {
+  if (!Array.isArray(layout.placements)) return layout
+  let changed = false
+  const placements = layout.placements.map((p) => {
+    if (!EXTRA_PANEL_IDS.includes(p.moduleId)) return p
+    if (Math.round(Number(p.width) || 0) === EXTRA_PANEL_THICKNESS) return p
+    changed = true
+    return { ...p, width: EXTRA_PANEL_THICKNESS }
+  })
+  return changed ? { ...layout, placements } : layout
+}
+
+// هم‌گام‌سازی عمق/عقب‌نشینی ماژول‌های باکس فر با کابینت زمینی زیرشان (در syncLayout)
+export function syncTowerBoxes(layout) {
+  if (!Array.isArray(layout.placements)) return layout
+  let changed = false
+  const placements = layout.placements.map((p) => {
+    if (!TOWER_BOX_IDS.includes(p.moduleId)) return p
+    const fit = towerFit(layout, p)
+    if (!fit) return p
+    if (Math.round(Number(p.depth) || 0) === fit.depth && Math.round(Number(p.setback) || 0) === fit.setback) return p
+    changed = true
+    return { ...p, depth: fit.depth, setback: fit.setback }
+  })
+  return changed ? { ...layout, placements } : layout
 }
 
 // ---------- سینک و گاز رومیزی: نصب روی صفحه‌ی کابینتی ----------
@@ -529,7 +686,7 @@ export function countertopRuns(layout, countertop, { ignoreColumns = false } = {
       v0: elevation,
       v1: elevation + (Number(countertop.thickness) || 0),
       ignoreColumns,
-    })
+    }).flatMap((piece) => subtractUSpans(piece, towerCountertopSpans(layout, wall, elevation)))
     return pieces.map((piece, index) => {
       const run = {
         wall,
@@ -558,12 +715,19 @@ export function countertopVisualRuns(layout, countertop, options = {}) {
     return runs.reduce((out, run) => {
       const last = out[out.length - 1]
       if (last && last.wall === run.wall) {
-        last.left = Math.min(last.left, run.left)
-        last.right = Math.max(last.right, run.left + run.length)
-        last.depth = Math.max(last.depth, run.depth)
-        last.elevation = Math.max(last.elevation, run.elevation)
-        last.length = last.right - last.left
-        return out
+        // شکاف اجرایی پل زده می‌شود، ولی جای ماژول باکس فر (که روی کابینت زمینی نشسته) نه
+        const gap0 = Math.min(last.right, run.left)
+        const gap1 = Math.max(last.right, run.left)
+        const blocked = towerCountertopSpans(layout, run.wall, Math.min(last.elevation, run.elevation))
+          .some((span) => span.from < gap1 - 1 && span.to > gap0 + 1)
+        if (!blocked) {
+          last.left = Math.min(last.left, run.left)
+          last.right = Math.max(last.right, run.left + run.length)
+          last.depth = Math.max(last.depth, run.depth)
+          last.elevation = Math.max(last.elevation, run.elevation)
+          last.length = last.right - last.left
+          return out
+        }
       }
       out.push({ wall: run.wall, left: run.left, right: run.left + run.length, length: run.length, elevation: run.elevation, depth: run.depth, depthFrom: 0, thickness: run.thickness })
       return out
@@ -772,7 +936,7 @@ const BOX_PANEL = 18
 export function boxCavity(box, wallLength, t = BOX_PANEL, panels = null) {
   const panel = Number(t) > 0 ? Number(t) : BOX_PANEL
   const pn = panels || { sides: true, top: hasTopPanel(box.moduleId), bottom: hasBottomPanel(box.moduleId) }
-  const side = pn.sides ? panel : 0
+  const side = pn.sides ? Number(pn.sideThickness) || panel : 0
   const bottom = pn.bottom ? panel : 0
   const top = pn.top ? panel : 0
   return {
@@ -808,6 +972,81 @@ export function boxInsertShape(box, wallLength, t = BOX_PANEL, panels = null) {
     height,
     depth: Math.max(1, cavity.depth - clear),
   }
+}
+
+// اندازه‌ی نوار قید پروژه (عرض و ضخامت) برای طبقات ماژول‌های باکس فر؛ پیش‌فرض امن
+function towerTieSize(ties) {
+  const width = Math.max(1, Number(ties && ties.width) || DEFAULT_TIES.width)
+  const thickness = Math.max(1, Number(ties && ties.thickness) || DEFAULT_TIES.thickness)
+  return { width, thickness }
+}
+
+// طبقه‌های ماژول‌های باکس فر (ارتفاع‌ها از کف خود ماژول):
+// قیدهای این ماژول‌ها خوابیده‌اند: عرض نوار قید (۸۰) در امتداد عمق و ضخامت آن (۱۶) در امتداد ارتفاع؛
+// پس فضای خالی هر طبقه به ضخامت قید کم می‌شود، نه به عرض آن.
+// پایین = از روی کف تا زیر قید میانی، بالا = از روی قید میانی تا زیر قیدهای بالا.
+// قیدهای بالا در بازه‌ی [H − t − tieThickness, H − t] می‌نشینند (رویه‌ی بالا ۱۸mm زیر لبه‌ی بالا).
+export function towerCompartments(box, t = BOX_PANEL, ties = null) {
+  const panel = Number(t) > 0 ? Number(t) : BOX_PANEL
+  const { width: tieWidth, thickness: tieThickness } = towerTieSize(ties)
+  const H = Math.max(1, Number(box && box.height) || 0)
+  const W = Math.max(1, Number(box && box.width) || 0)
+  const D = Math.max(1, Number(box && box.depth) || 0)
+  const elevation = Number(box && box.elevation) || 0
+  const innerWidth = Math.max(1, W - 2 * panel)
+  // ماژول یک‌طبقه (باکس فر): یک فضای واحد بین کف و زیر قیدهای بالا
+  const single = !box || box.moduleId !== 'oven-microwave-box'
+  const innerHeight = Math.max(1, H - 2 * panel - tieThickness)
+  if (single) {
+    return {
+      split: H - panel - tieThickness,
+      tieWidth,
+      tieThickness,
+      lower: { bottom: elevation + panel, height: innerHeight, width: innerWidth, depth: D },
+      upper: { bottom: elevation + panel + innerHeight, height: 0, width: innerWidth, depth: D },
+    }
+  }
+  // قید میانی باید بین کف و قید بالا جا شود
+  const lo = panel + tieThickness + 1
+  const hi = Math.max(lo, H - panel - 2 * tieThickness - 1)
+  const split = Math.min(Math.max(towerSplitOf(box), lo), hi)
+  return {
+    split,
+    tieWidth,
+    tieThickness,
+    lower: { bottom: elevation + panel, height: Math.max(1, split - tieThickness - panel), width: innerWidth, depth: D },
+    upper: { bottom: elevation + split, height: Math.max(1, H - panel - tieThickness - split), width: innerWidth, depth: D },
+  }
+}
+
+// لوازم داخل ماژول‌های باکس فر: فر در طبقه‌ی پایین و ماکروویو در طبقه‌ی بالا (چندتکه)؛
+// برای بقیه‌ی باکس‌ها همان تک‌شکل قبلی برمی‌گردد.
+export function boxInsertShapes(box, wallLength, t = BOX_PANEL, panels = null, ties = null) {
+  if (!box || !TOWER_BOX_IDS.includes(box.moduleId)) {
+    const shape = boxInsertShape(box, wallLength, t, panels)
+    return shape ? [shape] : []
+  }
+  const cavity = boxCavity(box, wallLength, t, panels)
+  const clear = BOX_INSERT_CLEARANCE
+  const parts = towerCompartments(box, t, ties)
+  const out = []
+  const add = (def, area) => {
+    if (!def) return
+    const width = Math.max(1, area.width - clear)
+    const height = Math.max(1, area.height - clear)
+    out.push({
+      moduleId: def.id,
+      name: def.name,
+      left: cavity.left + (cavity.width - width) / 2,
+      bottom: area.bottom,
+      width,
+      height,
+      depth: Math.max(1, Math.min(cavity.depth, area.depth) - clear),
+    })
+  }
+  add(boxInsertDef(box), parts.lower)
+  add(boxInsertTopDef(box), parts.upper)
+  return out
 }
 
 // اندازه‌ی پیشنهادی باکس برای جا دادن یک لوازم: عرض + دو بغل + درز، ارتفاع + سقف + درز،

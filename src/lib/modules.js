@@ -30,6 +30,21 @@ export const MODULES = [
     kind: 'cabinet',
     inserts: ['single-fridge', 'twin-fridge', 'side-by-side-fridge'],
   },
+  // همان باکس یخچال (کف و پشت و طبقه ندارد) به‌اضافه‌ی قاب نمای MDF سه‌طرفه جلوی باکس
+  {
+    id: 'fridge-box-frame',
+    name: 'باکس یخچال با قاب',
+    height: 1800,
+    width: 600,
+    depth: 600,
+    hasFront: false,
+    hasBack: false,
+    note: 'باکس یخچال + قاب نمای MDF سه‌طرفه (چپ، بالا، راست) با فارسی‌بر ۴۵°؛ نوار قاب ۵۰mm (۳۴mm روی لبه‌ی ورق و مهار + ۱۶mm بیرون کادر باکس)، ۵۰mm جلوی لبه‌ی باکس روی سه تکه‌ی مهار داخلی',
+    icon: 'fridgeFrame',
+    group: CABINETS,
+    kind: 'cabinet',
+    inserts: ['single-fridge', 'twin-fridge', 'side-by-side-fridge'],
+  },
   {
     id: 'oven-box',
     name: 'باکس فر',
@@ -43,6 +58,37 @@ export const MODULES = [
     group: CABINETS,
     kind: 'cabinet',
     inserts: ['oven', 'microwave'],
+  },
+  // ماژول‌های باکس فر روی کابینت زمینی: بدون سقف و پشت؛ عمق و عقب‌نشینی از کابینت زمینی زیرشان
+  // (عمق = عمق کابینت − ۱۰۰ و جلو هم‌تراز جلوی کابینت) و صفحه‌ی کابینتی زیرشان بریده می‌شود.
+  {
+    id: 'oven-microwave-box',
+    name: 'ماژول باکس فر و مایکروفر',
+    height: 1120,
+    width: 650,
+    depth: 460,
+    hasFront: false,
+    hasBack: false,
+    note: 'روی کابینت زمینی می‌نشیند؛ دو طبقه: پایین کف + دو بغل، بالا بدون کف با دو قید (جلو و عقب) برای ماکروویو و دو قید بالا؛ بدون سقف و پشت',
+    icon: 'ovenMicrowaveBox',
+    group: CABINETS,
+    kind: 'cabinet',
+    inserts: ['oven'],
+    insertsTop: ['microwave'],
+  },
+  {
+    id: 'oven-tower-box',
+    name: 'ماژول باکس فر',
+    height: 730,
+    width: 650,
+    depth: 460,
+    hasFront: false,
+    hasBack: false,
+    note: 'روی کابینت زمینی می‌نشیند؛ یک طبقه: کف + دو بغل + دو قید بالا (جلو و عقب)؛ بدون سقف و پشت',
+    icon: 'ovenTowerBox',
+    group: CABINETS,
+    kind: 'cabinet',
+    inserts: ['oven'],
   },
   {
     id: 'dishwasher-box',
@@ -71,6 +117,21 @@ export const MODULES = [
     group: CABINETS,
     kind: 'cabinet',
     inserts: ['washing-machine'],
+  },
+  // ورق اضافه‌ی هم‌جهت بغل یونیت: یک تکه چوب ۱۶mm ایستاده (ضخامت در امتداد دیوار) برای جاهایی که
+  // در دید است و باید یکدست دیده شود؛ عرض ثابت ۱۶ و عمق و ارتفاع قابل تغییرند.
+  {
+    id: 'extra-panel',
+    name: 'بدنه اضافه',
+    height: 720,
+    width: 16,
+    depth: 560,
+    hasFront: false,
+    hasBack: false,
+    note: 'یک ورق ۱۶mm ایستاده هم‌جهت بغل یونیت (ضخامت در امتداد دیوار)؛ عرض ثابت ۱۶، عمق و ارتفاع قابل تغییر',
+    icon: 'extraPanel',
+    group: CABINETS,
+    kind: 'cabinet',
   },
   { id: 'base-cabinet', name: 'کابینت زمینی', height: 720, width: 600, depth: 560, hasFront: true, hasBack: true, icon: 'cabinetBase', group: CABINETS, kind: 'cabinet' },
   { id: 'wall-cabinet', name: 'کابینت هوایی', height: 720, width: 600, depth: 320, hasFront: true, hasBack: true, icon: 'cabinetWall', group: CABINETS, kind: 'cabinet' },
@@ -118,4 +179,19 @@ export function boxInsertDef(placement) {
   const def = moduleById(placement.insert)
   if (!def) return null
   return boxInsertOptions(placement.moduleId).some((m) => m.id === def.id) ? def : null
+}
+
+// گزینه‌های «لوازم طبقه‌ی بالا» (ماکروویو در ماژول باکس فر و مایکروفر)؛ برای بقیه‌ی ماژول‌ها خالی
+export function boxInsertTopOptions(moduleId) {
+  const box = MODULES.find((m) => m.id === moduleId)
+  if (!box || !Array.isArray(box.insertsTop)) return []
+  return box.insertsTop.map((id) => moduleById(id)).filter(Boolean)
+}
+
+// تعریف لوازمِ طبقه‌ی بالای ماژول دوطبقه؛ خالی اگر انتخاب نشده باشد
+export function boxInsertTopDef(placement) {
+  if (!placement || !placement.insertTop) return null
+  const def = moduleById(placement.insertTop)
+  if (!def) return null
+  return boxInsertTopOptions(placement.moduleId).some((m) => m.id === def.id) ? def : null
 }

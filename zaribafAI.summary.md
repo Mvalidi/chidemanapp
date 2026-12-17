@@ -1,54 +1,61 @@
 # وضعیت کار: architect-cabinet-app
 
-## آخرین کار: لوگوی رسمی «چیدمان» (انجام شد)
-- لوگوی پیوست (`~/Desktop/logo.png`، ۸۱۳×۸۹۸ با گوشه‌های شفاف) با یک اسکریپت کوتاه Swift/AppKit به نسخه‌ی مربع شفاف و اندازه‌های ۳۲/۶۴/۱۸۰/۱۹۲/۵۱۲/۱۰۲۴ تبدیل شد (بدون افزودن وابستگی).
-- در برنامه: نشان سایدبار حالا `<img src={logoUrl}>` با `import logoUrl from './assets/logo.png'` است (ایمپورت Vite تا با `base: './'` داخل Electron هم درست باشد)؛ `.brand-mark` در `index.css` بدون گردکردن و بدون کراپ است (`object-fit: contain`، `border-radius: 0`، `overflow: visible`) تا گوشه‌های گِرد خودِ لوگو و حاشیه‌ی شفافش دست‌نخورده بماند.
-- آیکون‌ها: `public/favicon-32.png`، `public/favicon.png` (۶۴)، `public/apple-touch-icon.png` (۱۸۰)، `public/icon-192.png`؛ `index.html` به همین‌ها لینک می‌دهد (`/favicon.svg` و خودِ فایل حذف شدند).
-- بسته‌بندی: `build/icon.png` با نسخه‌ی ۱۰۲۴² شفاف جایگزین شد (electron-builder خودش ICO/ICNS می‌سازد) و `build/icon.svg` قدیمی حذف شد؛ README هم به‌روز شد.
-- سایت معرفی (`../chidemanapp-site`) هم همان لوگو را گرفت: `assets/img/logo.png` در هدر (جای SVG دستی)، `favicon.png`/`apple-touch-icon.png` در ریشه، لینک آیکون در `index.html` و `404.html`، و `site-upload.zip` از نو ساخته شد.
-- بررسی: `npm run build` سبز و `dist/index.html` مسیرهای نسبی و `dist/assets/logo-*.png` را دارد؛ favicon‌ها در `dist` کپی شدند. بازبینی مرورگری انجام نشد.
-
-## انتشار 1.2.1 (انجام شد — 2026-12-14)
-- نسخه در `package.json`/`package-lock.json` به **1.2.1** رفت؛ کامیت `انتشار نسخه 1.2.1` روی `main` و تگ `v1.2.1` push شد → ورک‌فلوی `build-windows` (jobهای build و deploy) **موفق**.
-- روی هاست: `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv/latest.yml` نسخه‌ی `1.2.1` و `Chideman-1.2.1-setup.exe` (۱۲۵٬۱۱۹٬۸۹۷ بایت، sha512 موجود، HTTP 200) قابل دانلود است. آیکون/لوگوی تازه داخل همین بیلد است.
-- مرحله‌ی اختیاری «بررسی فایل آپدیت روی سرور» در ورک‌فلو skip شد چون متغیر `UPDATE_PUBLIC_URL` تعریف نشده؛ بررسی دستی با `curl` انجام شد.
-
 ## هدف
-نرم‌افزار طراحی و تولید کابینت (React + Vite + Three.js، دسکتاپ Electron با لایسنس). نسخه‌ی وب تحویل نمی‌شود؛ خروجی نصبی ویندوز از تگ `v*` ساخته می‌شود.
+نرم‌افزار طراحی و تولید کابینت (React + Vite + Three.js، دسکتاپ Electron با لایسنس). خروجی نصبی ویندوز از تگ `v*` ساخته می‌شود؛ آخرین انتشار `v1.2.1`.
 
-## آخرین کار: دستگیره‌ی مخفی L (انجام شد)
-- تنظیم پروژه: `data.handleProfile` با پیش‌فرض `DEFAULT_HANDLE_PROFILE` = `{baseHeight:50, projection:20, baseDoorReduction:30, wallDoorReduction:20, thickness:16}`؛ سازنده‌ی امن `handleProfileOf` در `storage.js` (صفر برای برش درب مجاز است)؛ در `createDefaultData`/`normalizeData` اضافه شد. UI: انتهای `TieSettings.jsx` (بخش «دستگیره‌ی مخفی») با props جدید `handleProfile`/`onHandleProfileChange` از `Inventory.jsx` و `App.jsx`.
-- انتخاب نوع دستگیره **برای هر کابینت** در `CabinetFloors.jsx` (`placement.handleType = 'standard' | 'hidden-l'`، پیش‌فرض standard)؛ در `Layout.handleSave` مقدار قبلی حفظ می‌شود. علاوه بر آن گزینه‌ی پروژه‌ای **`layout.handleAll`** در «چیدمان» (پیش‌فرض `false` در `createDefaultLayout`): با روشن‌شدن، `setHandleAll` نوع دستگیره‌ی همه‌ی کابینت‌های زمینی/هوایی را یک‌جا می‌گذارد و ماژول تازه (`handleSave`/`placeFromLibrary`/`stackModule`) و ماژول الگو (`usePreset`) هم همان را می‌گیرند؛ هر کابینت را می‌شود از فرم خودش استثنا کرد. `syncLayout`/`applyTemplate` کلید `handleAll` را حفظ می‌کنند.
-- `cabinet.js`: `handleTypeOf`، `handleFit` (می‌دهد `baseRecess`/`wallRecess`/`topCut`/`bottomExtend`)؛ `cabinetPieces(p, t, gaps, profile)` لبه‌ی نمای بالاترین طبقه‌ی کابینت زمینی را به `H − baseDoorReduction` می‌آورد و لبه‌ی پایین نمای پایین‌ترین طبقه‌ی کابینت هوایی را به اندازه‌ی `wallDoorReduction` **پایین‌تر از کف بدنه** (`frontBottom` منفی) می‌برد تا لبه‌ی گرفتن از زیر ساخته شود؛ جعبه‌ی کشو و قفسه‌ها با مرزهای واقعی طبقه می‌مانند (فقط نما بلندتر می‌شود). `cabinetPartRows` هم پارامتر ششم `profile` گرفت.
-- `parts.js`: با حالت مخفی زمینی، `topDepth = depth − projection − thickness` برای سقف و دو ردیف «دستگیره مخفی L (نوار عمودی) ۵۰» و «(برگشت افقی) ۲۰» با ورق بدنه و `edges:0`، طول `width − 2t`. `generateParts` پارامتر نهم `handleProfile` گرفت (همه‌ی فراخوانی‌ها در `App.jsx`).
-- `scene3d.js`: `handleProfile` از `buildScene` → `addPlacement` (opts) → `addCarcass` → `addPlainCarcass` منتقل می‌شود؛ `setback = projection + thickness` برای قید جلو و `addHiddenHandle` یک **منشور یک‌تکه** با مقطع L می‌سازد (نوار `w:[D−P−t, D−P]`، برگشت `w:[D−P, D]`، ارتفاع `H−50..H`) با `offset: DEPTH_TIE`. صحت هندسه در بک‌س جهانی: L = x[18..582] y[770..820] z[524..560]، درب تا y=789، قید جلو z[508..524] — بدون تداخل.
-- نقشه‌ی انفجاری پروفیل را یک قطعه می‌بیند (`ExplodedView` → `buildExplodedUnit` با `handleProfile`)؛ `snapshot3d.js`/`DesignPack.jsx`/`View3D.jsx`/`LayoutPreview.jsx`/`Layout.jsx` هم همین تنظیم را می‌گیرند. `hardwareMarkers`/`hardwareRows` پارامتر `profile` گرفتند تا لولا روی درب کوتاه‌شده بنشیند.
-- یراق: با `handleType === 'hidden-l'` هیچ نقطه‌ی `handle` برای درب/کشو/درب بالابر آن کابینت ساخته نمی‌شود (`hiddenHandle` در `hardware.js`)، پس ردیف «دستگیره» از لیست یراق/قطعات و نقاط روی نقشه و نمای سه‌بعدی حذف می‌شود؛ لولا/ریل/پایه/جک دست‌نخورده می‌مانند. روی بکاپ واقعی: ۳۰ دستگیره → ۰ و ۲۴ ردیف L برای ۱۲ کابینت زمینی.
-- صفحه‌ی کابینتی در سه‌بعدی با `addCountertopPiece` رسم می‌شود (جای `addSheetWithHoles` که حذف شد): چندضلعی افقی (طول، عمق) در جهت ارتفاع اکسترود می‌شود، حفره‌های سینک/گاز `THREE.Path` داخلش می‌نشینند و **دوربرش ستون** به شکل کندگی روی لبه‌ی عقب (عمق ستون) کنده می‌شود؛ بازه‌های روی‌هم ادغام و نقطه‌های تکراری حذف می‌شوند و جهت چندضلعی با `ShapeUtils.isClockWise` یکسان می‌شود (نرمال رو به بالا). در «نمای خام» (`onlyCountertop`) تکه‌ها از `countertopRuns` می‌آیند تا **دیوارهای جلوآمده** ورق را واقعاً به چند تکه بشکنند؛ در نمای معمول `countertopVisualRuns` پیوستگی بصری را نگه می‌دارد. تست مساحت وجه بالایی: ۱۲۰۰×۶۰۰−۲۰۰×۲۵۰ و دو تکه‌ی ۹۰۰×۶۰۰.
-- تست‌های تازه در `tests/lib.test.js`: کوتاه‌شدن ۳۰mm درب زمینی و اثر تغییر تنظیمات، وجود دو ردیف L و نبود آن در کابینت استاندارد/هوایی، پایین‌آمدن ۲۰mm لبه‌ی پایین درب هوایی از کف بدنه (بالای درب ثابت)، حذف دستگیره از یراق در حالت مخفی (لولا/ریل ثابت) و باقی‌ماندن `handleAll` بعد از `syncLayout`، برش ستون/دیوار جلوآمده در نمای خام صفحه (مساحت وجه بالایی)، و نرمال‌سازی `handleProfileOf`. **۸۶ تست + lint + build سبز**. بازبینی مرورگری انجام نشده (سرور dev اجرا نشد)؛ داده‌ی واقعی `~/Desktop/cabinet-backup8.json` با `normalizeData(payload.data||payload)` چک شد (۲۰۵ قطعه در حالت همه‌مخفی، ۱۲ کابینت زمینی، بدون خطا). هندسه در بک‌س: درب هوایی y=1481..2219 برای بدنه‌ی 1500..2220 (۲۰mm پایین‌تر از کف) و درب زمینی y=101..689 برای بدنه‌ی 100..820.
+## انتشار v1.2.2 (امروز — در حال ساخت exe در GitHub Actions)
+- لوگوی تازه (PNG ۱۲۵۴ فرستاده‌شده در چت) جایگزین همه‌ی فایل‌های لوگو شد: `build/icon.png` (۱۰۲۴)، `src/assets/logo.png` (۵۱۲)، `public/icon-192.png` (۱۹۲)، `public/apple-touch-icon.png` (۱۸۰)، `public/favicon.png` (۶۴)، `public/favicon-32.png` (۳۲).
+- `package.json`/`package-lock.json` → `1.2.2`؛ کامیت + تگ `v1.2.2` + پوش → `.github/workflows/build-windows.yml` exe/latest.yml/blockmap را می‌سازد و روی `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv/` می‌گذارد. وضعیت با API گیت‌هاب و `curl .../latest.yml` بررسی می‌شود.
+- این نسخه شامل همه‌ی کارهای کامیت‌نشده‌ی این دوره است: کنترل سریع (review/ReviewCard)، بدنه اضافه (`extra-panel`)، ماژول‌های باکس فر روی کابینت زمینی، نوار جلوی بغل باکس ظرفشویی/لباسشویی، قاب یخچال (`fridgeFrame.js`).
+
+## آخرین کار: کنترل سریع برای بازبینی آنالیست (انجام شد — کامیت نشده)
+- `lib/review.js` (تازه): `REVIEW_FLAGS`، `partStates(parts, freshParts)` (`generated`/`edited`+فیلدهای تغییرکرده/`manual`، تطبیق مثل `mergeParts`)، `revertPart`، `reviewParts(parts, {freshParts, layout, sheetMap, nest})` → `{flags (count/partIds/names), partFlags, states, totals (rows/pieces/area/band), oversized}`، `flaggedRows`؛ پرچم‌ها: oversized، module-missing-parts، orphan-part، no-grain (ورق طرح‌دار و رگه آزاد؛ back مستثنا)، edited، manual، duplicate (هم‌ماژول+هم‌قطعه+هم‌مشخصات)، no-edge (فقط facade/top).
+- `components/ReviewCard.jsx` (تازه): کارت مشترک «کنترل سریع» با اعداد خلاصه و پرچم‌های قابل کلیک (`no-print`).
+- `Parts.jsx`: پروپ‌های تازه `freshParts/layout/sheetMap`؛ کارت کنترل؛ ابزار جدول (جست‌وجو، فیلتر جنس، مرتب‌سازی، گروه‌بندی با جمع هر گروه)؛ نشان «ویرایش دستی» + «بازگشت به چیدمان»، «افزوده‌ی دستی»، چیپ پرچم‌ها؛ ستون «عملیات برش» جدا از نام قطعه؛ جدول `parts-table`.
+- `CutList.jsx`: پروپ‌های `layout/freshParts`؛ کارت کنترل + جدول موارد (فیلترشده با علت)؛ هایلایت دوطرفه `pick/activeCodes` ↔ `SheetSvg` (`activeCodes`/`onPickPiece`) و ردیف‌های تجمیعی/جزئیات؛ برگ کنترل چاپی `.print-only.print-check`؛ دکمه‌ی «خروجی CSV برگ کنترل» (`controlSummaryCsvRows` تازه در `cutListExport.js`).
+- `DesignPack.jsx`: جدول متریال به تفکیک نوع ورق + بخش «۵. ریز قطعات (خلاصه‌ی ابعاد)» با `aggregateParts`؛ یراق‌آلات «۶».
+- `App.jsx`: پاس‌دادن `layout`/`sheetMap`/`freshParts` به Parts و `layout`/`freshParts` به CutList. CSS تازه انتهای `index.css` (بخش «کنترل سریع و ابزارهای جدول قطعات/لیست برش»).
+- بررسی: **۹۷ تست (۹۶ سبز؛ فقط خطای قدیمی `~/Desktop/cabinet-backup.json`)** + تست تازه «کنترل سریع…» + lint ۰ خطا + build سبز + رندر SSR سه بخش Parts/CutList/DesignPack بدون خطا. بازبینی مرورگری انجام نشد. README به‌روز شد.
+
+## کار قبلی (کامیت نشده): ماژول «بدنه اضافه» (`extra-panel`)
+- ماژول تازه در `modules.js` (گروه کابینت و بدنه، ۱۶×۷۲۰×۵۶۰، آیکون `extraPanel` در `Icon.jsx`): یک ورق ایستاده **۱۶mm هم‌جهت بغل راست/چپ یونیت**؛ عرض ثابت ۱۶ (`EXTRA_PANEL_IDS`/`EXTRA_PANEL_THICKNESS`/`isExtraPanel`/`syncExtraPanels` در `syncLayout`)، عمق و ارتفاع قابل تغییر. در `BUILT_MODULE_IDS`.
+- `boxPanels` برایش `{sides:false, top:false, bottom:false}`؛ `hasTopPanel`/`hasBottomPanel`/`hasBackSheet` false. `scene3d.addExtraPanel` (از `addBodyOnly`): یک باکس ۱۶×H×D هم‌رنگ بدنه با نام خود ماژول → در نقشه‌ی انفجاری یک قطعه.
+- `parts.js`: ردیف واحد «بدنه اضافه» (طول = ارتفاع، عرض = عمق، جنس body، بدون بغل/کف/سقف/درب/قید، بدون برش ستون). `Layout.jsx`: فیلد عرض قفل روی ۱۶ + راهنما؛ `LayoutPreview`: دسته‌ی تغییر عرض ندارد؛ `PlanViews` خودکار توپُر.
+- `estimate.js` (متراژ بدنه‌ها)، `hardware.js` (شمارش اتصالات/اسبی) و `checklist.js` (عمق پایه) این ماژول را استثنا می‌کنند. تست تازه: عرض→۱۶ بعد از sync، یک ردیف قطعه، مش ۱۶×۷۲۰×۵۶۰، انفجاری یک قطعه، چک‌لیست بدون هشدار. بررسی: **۹۶ تست (۹۵ سبز؛ فقط خطای قدیمی `~/Desktop/cabinet-backup.json`)** + lint ۰ خطا + build سبز. بازبینی مرورگری انجام نشد. README به‌روز شد.
+
+## کار قبلی (کامیت نشده): ماژول‌های باکس فر روی کابینت زمینی
+- دو ماژول تازه در `modules.js`: `oven-microwave-box` («ماژول باکس فر و مایکروفر»، دو طبقه، ۶۵۰×۱۱۲۰×۴۶۰) و `oven-tower-box` («ماژول باکس فر»، یک طبقه، ۶۵۰×۷۳۰×۴۶۰)، آیکون‌های `ovenMicrowaveBox`/`ovenTowerBox` در `Icon.jsx`؛ `inserts: ['oven']` و برای دوطبقه `insertsTop: ['microwave']` + `boxInsertTopOptions`/`boxInsertTopDef`.
+- `layout.js`: `TOWER_BOX_IDS`، `TOWER_DEPTH_CUTOFF = 100`، `TOWER_SPLIT_DEFAULT = 710`، `isTowerBox`؛ `hasTopPanel`/`hasBackSheet` برای این‌ها false؛ `towerBase`/`towerFit`/`syncTowerBoxes` (داخل `syncLayout`): عمق = عمق کابینت زمینی زیرش − ۱۰۰ و `setback` = ۱۰۰ (جلو هم‌تراز جلوی کابینت)؛ بدون کابینت زیرش عمق دستی می‌ماند. `towerCountertopSpans` + `subtractUSpans` صفحه‌ی کابینتی را در محدوده‌ی ماژول از ران می‌بُرند (هم در `countertopRuns` هم `countertopVisualRuns`). `towerCompartments`/`boxInsertShapes` (فر پایین، ماکروویو بالا؛ یک‌طبقه: یک فضا).
+- `scene3d.js`: `addTowerBox` (از `addBodyOnly` با `ties`): کف تمام‌عرض (`u 0..W`، `v 0..t`) و دو بغل **روی کف** (`v t..H`؛ قطعه = ارتفاع − t)، دو قید بالا و در دوطبقه دو قید میانی؛ بدون سقف/پشت؛ لوازم داخل با `boxInsertShapes` (چندتکه).
+- قیدهای این ماژول‌ها **خوابیده‌اند**: عرض نوار (۸۰) در امتداد عمق و ضخامت (۱۶) در امتداد ارتفاع؛ قید جلو `w = D−80..D` و عقب `w = 0..80`؛ قید بالا باند `H−t−16..H−t` و قید میانی `split−16..split`. `towerCompartments` فضای طبقه‌ها را با `tieThickness` (۱۶) کم می‌کند نه `tieWidth`.
+- `parts.js`: بغل چپ/راست (طول = ارتفاع − ضخامت کف، عمق) و کف تمام‌عرض ۶۵۰×۴۶۰ (`depthPanelRows` پارامترهای `v0`/`len` گرفت)؛ برای دوطبقه «قید میانی (کف طبقه‌ی بالا)» ۲ عدد + «قید بالا (جلو و عقب)» ۲ عدد و برای یک‌طبقه «قید بالا (جلو و عقب)» ۲ عدد (عرض ۸۰، ضخامت ۱۶). `grooveOn` به `hasBackSheet` مشروط است.
+- `checklist.js`: سنجش جدا‌ی ارتفاع هر طبقه (تیز `ties` اختیاری)؛ `Checklist.jsx`/`Layout.jsx`/`App.jsx`: پلامب `ties` به بخش چیدمان و `LayoutPreview`.
+- `Layout.jsx`: فیلدهای «لوازم طبقه‌ی بالا» و «ارتفاع تراز قید میانی» (فقط ماژول دوطبقه)، `changeInsert` برای باکس‌های باکس فر ابعاد را عوض نمی‌کند، دکمه‌ی «روی این ماژول» ماژول باکس فر را هم‌عرض کابینت زمینی زیرش می‌سازد. `LayoutPreview`/`PlanViews`/`ModuleTable` برای چند شکل لوازم و برچسب `insertTop` به‌روز شد.
+- بررسی: **۹۵ تست (۹۴ سبز، تنها خطای قدیمی نبودن `~/Desktop/cabinet-backup.json`)** + lint ۰ خطا + build سبز. تست‌های تازه: همگام‌سازی عمق/عقب‌نشینی (۵۶۰→۴۶۰/۱۰۰ و ۶۰۰→۵۰۰/۱۰۰)، `boxPanels`، طبقه‌ها و شکل لوازم، ردیف‌های ریز قطعات، برش صفحه‌ی کابینتی (ران ۰..۱۲۵۰ → فقط ۶۵۰..۶۰۰) و ۵ مش سه‌بعدی (بغل ۱۸×۷۱۲×۴۶۰، کف ۶۵۰×۱۸×۴۶۰، قید خوابیده ۶۱۴×۱۶×۸۰) + نقشه‌ی انفجاری. بازبینی مرورگری انجام نشد. README به‌روز شد.
+
+## کار قبلی (کامیت نشده): نوار جلوی بغل باکس ظرفشویی/لباسشویی بین دو ماژول
+- `SIDELESS_BOX_SIDE_STRIP = 80`، `SIDELESS_BOX_SIDE_THICKNESS = 16`؛ `boxPanels` برای `SIDELESS_BOX_IDS` وقتی `boxFlanked` باشد `{sides:true, top:false, bottom:false, sideDepth:80, sideThickness:16}` می‌دهد؛ `addBodyOnly` پنل‌ها را از `boxPanels` می‌سازد (قبلاً بغل کامل ثابت می‌کشید)؛ ردیف‌های «بغل سمت چپ/راست» با عرض ۸۰؛ `boxCavity`/`checklist` از `sideThickness` (فضای داخلی ۶۰۰→۵۶۸).
+
+## کار قبلی (کامیت نشده): ماژول «باکس یخچال با قاب» (`fridge-box-frame`)
+- ماژول در `modules.js`؛ بدنه عیناً «باکس یخچال» (بغل چپ/راست + سقف، بدون کف/پشت/طبقه). قاب در `lib/fridgeFrame.js` (`DEFAULT_FRAME_PROFILE = {width:50, overlap:34, protrusion:16, thickness:16}`، `frameProfileOf` مهاجرت داده‌ی نوار ۱۵۰). ۹ مش با `pieceKey: frame-<side>` → انفجاری ۳ قطعه‌ی قاب (رویه + برگشت + مهار داخلی)؛ ۳ ردیف قاب + ۳ ردیف مهار در لیست برش؛ UI در `TieSettings.jsx`.
+- **باز**: سه «برگشت بیرونی» (۱۸۱۶×۶۵۰ چپ/راست و ۶۳۲×۱۰۰ بالا، MDF 16) در سه‌بعدی هست ولی ردیف لیست برش/ریز قطعات ندارد (۲٫۴۲ متر مربع کم می‌شود)؛ افزودن ردیف‌ها منتظر تأیید کاربر است.
 
 ## نکته‌های کلیدی که نباید بشکند
-- پنل‌های شیاردار (بغل/کف) باید **یک‌تکه** بمانند: `addPrism` با مقطع اکسترودشده، نه چند مکعب (شکستن، نقشه‌ی انفجاری را به‌هم می‌زند).
+- پنل‌های شیاردار (بغل/کف) باید **یک‌تکه** بمانند: `addPrism` با مقطع اکسترودشده، نه چند مکعب.
 - `snapEdgeToBounds` محورمحور است (`'right'` = رو به افزایش، `'left'` = رو به کاهش)؛ باند عمودی ۱۲px و رها شدن ۷px (`HEIGHT_RELEASE_PX`/`VERTICAL_SNAP_PX`؛ زرد: `YELLOW_RELEASE_PX = 40`).
 - `buildParts` وجود ندارد؛ تست با `npm test` (`node --test tests/*.test.js`) و برای قطعات `generateParts`.
-- ترتیب پارامترها مهم است: `generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps, ties, backGroove, handleProfile)` و `cabinetPieces(p, t, gaps, profile)`.
-- `floorBands` عمداً بدون پروفیل است (ارتفاع فضای داخلی)؛ برش نما فقط داخل `cabinetPieces` انجام می‌شود.
-- کابینت زمینی سقف ورقی ندارد (`hasTopPanel` false)؛ «سقف عقب‌تر» فقط برای ماژول‌هایی که سقف دارند اثر دارد و برای زمینی، قید جلو عقب می‌رود.
-
-## انجام‌شده‌ی کلی (خلاصه)
-- مشتریان/پروژه‌ها، انبار، قوانین برش، درز/قید/نوار، CNC، یراق، تخمین، لایسنس؛ ذخیره در `localStorage` و در دسکتاپ `cabinet-data.json`.
-- چیدمان دوبعدی با کشیدن/تغییر عرض و ارتفاع با موس (مغناطیس تراز، دستگیره‌های تغییر اندازه)، اتاق چندضلعی با دیوار مستقل/مورب/ستون، زوم و پان، محدوده‌ی زرد دیوار مجاور.
-- نمای سه‌بعدی، نقشه‌ی انفجاری، نمای خام صفحه‌ی کابینتی، سند تأیید طرح با عکس‌های خودکار، لیست برش/برچسب/CSV، چک‌لیست، نشستن سینک/گاز در صفحه با حاشیه‌ی ۲۰mm.
-- شیار ورق پشت (بغل چپ/راست/کف، عمق ۸، ۲۰mm از لبه‌ی عقب) با قید پشتی تکیه‌دار به پشت ورق.
-- قید: هر کابینت زمینی ۳ عدد (جلو بالا + دو پشتی) در یک ردیف با `quantity=3`.
+- ترتیب پارامترها مهم است: `generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps, ties, backGroove, handleProfile, frameProfile)` و `cabinetPieces(p, t, gaps, profile)`.
+- باکس‌های `SIDELESS_BOX_IDS` و `TOWER_BOX_IDS` در `addBodyOnly` رسم می‌شوند (نه `addPlainCarcass`)؛ `addCarcass` حالا `panels` و `ties` را به `addBodyOnly` هم می‌دهد.
+- عمق/عقب‌نشینی ماژول‌های باکس فر در داده‌ی placement توسط `syncLayout` نوشته می‌شود؛ هر مسیری که چیدمان را عوض می‌کند باید از `syncLayout` (در `App.applyLayout`) بگذرد.
+- `@media print` و واکنش‌گرا فقط انتهای `index.css`؛ قاعده‌ی باز، بلوک بعدی را می‌بلعد.
 
 ## محیط و دستورها
 - `npm run lint` (۰ خطا/۰ هشدار)، `npm test`، `npm run build`.
 - selftest دسکتاپ: `env -u ELECTRON_RUN_AS_NODE CABINET_DEV=1 ./node_modules/.bin/electron . --selftest` (این ترمینال `ELECTRON_RUN_AS_NODE=1` دارد).
-- انتشار: `git tag v1.2.0` → `.github/workflows/build-windows.yml` → `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv/`؛ `gh` نصب نیست، بررسی با API گیت‌هاب و `curl`.
-- `@media print` و واکنش‌گرا فقط انتهای `index.css`؛ قاعده‌ی باز، بلوک بعدی را می‌بلعد.
+- انتشار: تگ `v1.2.1` → `.github/workflows/build-windows.yml` → `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv/` (latest.yml + exe)؛ `gh` نصب نیست، بررسی با API گیت‌هاب و `curl`.
 
 ## باقی‌مانده / پیشنهادی
-1. بازبینی مرورگری همین قابلیت (انتخاب «مخفی» در فرم کابینت، دیدن شیار و دو ردیف L).
-2. جزیره‌ی آزاد با چرخش مستقل و دیوار منحنی انجام نشده؛ کنج کور برای زاویه‌ی غیر ۹۰ درجه فقط هشدار می‌دهد.
-3. ساخت exe ویندوز نیاز به CI/ویندوز دارد؛ آیکون و code signing باقی است.
+1. بازبینی مرورگری ماژول‌های باکس فر (افزودن روی کابینت زمینی، سه‌بعدی، ریز قطعات، برش صفحه‌ی کابینتی) و نوار جلوی بغل باکس‌ها؛ سپس کامیت و نسخه‌ی بعدی.
+2. تأیید کاربر برای افزودن ردیف برگشت بیرونی قاب یخچال به `parts.js` (و تأیید عرض ۶۵۰ برگشت‌های کنار).
+3. جزیره‌ی آزاد با چرخش مستقل و دیوار منحنی انجام نشده؛ کنج کور برای زاویه‌ی غیر ۹۰ درجه فقط هشدار می‌دهد.
+4. ساخت exe ویندوز نیاز به CI/ویندوز دارد؛ آیکون و code signing باقی است.

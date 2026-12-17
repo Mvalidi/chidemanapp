@@ -1,5 +1,5 @@
 import { cabinetPieces, isCabinetModule, blindInfo, handleTypeOf } from './cabinet.js'
-import { wallsOf, leftEdge, plinthLift, isBuiltModule } from './layout.js'
+import { wallsOf, leftEdge, plinthLift, isBuiltModule, EXTRA_PANEL_IDS } from './layout.js'
 import { HARDWARE_ITEMS, DEFAULT_HARDWARE_RULES } from './hardwareConfig.js'
 
 const round2 = (x) => Math.round(x * 100) / 100
@@ -124,7 +124,8 @@ export function hardwareMarkers(layout, t, rulesIn, profile) {
 export function hardwareRows(layout, t, rules, prices, profile) {
   const markers = hardwareMarkers(layout, t, rules, profile)
   const count = (type) => markers.filter((m) => m.type === type).length
-  const carcasses = layout.placements.filter((p) => isBuiltModule(p.moduleId)).length
+  // «بدنه اضافه» فقط یک ورق است، بدنه‌ی مستقل با اتصال (اسبی/مینی‌فیکس) نیست
+  const carcasses = layout.placements.filter((p) => isBuiltModule(p.moduleId) && !EXTRA_PANEL_IDS.includes(p.moduleId)).length
   const wallRailMm = wallsOf(layout).reduce((sum, { id }) => {
     const items = layout.placements.filter((p) => p.wall === id && p.moduleId === 'wall-cabinet')
     if (items.length === 0) return sum

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { DEFAULT_BODY_THICKNESS } from '../lib/parts.js'
-import { MODULES, MODULE_GROUPS, boxInsertOptions } from '../lib/modules.js'
+import { MODULES, MODULE_GROUPS, boxInsertOptions, boxInsertTopOptions } from '../lib/modules.js'
 import { createId } from '../lib/storage.js'
-import { wallsOf, getModuleDefaults, validatePlacement, suggestPlacement, getDefaultElevation, findFreeSpot, isFromRight, crownBands, stackedCandidate, isBuiltModule, adjacentSpans, fitBoxToInsert, wallBlockedSpans, wallFillers, SURFACE_APPLIANCE_IDS, SURFACE_APPLIANCE_RIM, surfaceRimOf } from '../lib/layout.js'
+import { wallsOf, getModuleDefaults, validatePlacement, suggestPlacement, getDefaultElevation, findFreeSpot, isFromRight, crownBands, stackedCandidate, isBuiltModule, adjacentSpans, fitBoxToInsert, wallBlockedSpans, wallFillers, SURFACE_APPLIANCE_IDS, SURFACE_APPLIANCE_RIM, surfaceRimOf, isTowerBox, TOWER_SPLIT_DEFAULT, isExtraPanel, EXTRA_PANEL_THICKNESS } from '../lib/layout.js'
 import LayoutPreview from './LayoutPreview.jsx'
 import ModuleTable from './ModuleTable.jsx'
 import CabinetFloors from './CabinetFloors.jsx'
@@ -10,7 +10,7 @@ import ModuleSheets from './ModuleSheets.jsx'
 import BlindCorner from './BlindCorner.jsx'
 import CurveSettings from './CurveSettings.jsx'
 import { isCabinetModule, createFloor } from '../lib/cabinet.js'
-import { DEFAULT_GAPS, DEFAULT_HANDLE_PROFILE } from '../lib/storage.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE } from '../lib/storage.js'
 import { applyTemplate } from '../lib/templates.js'
 import PresetGallery from './PresetGallery.jsx'
 import RoomEditor from './RoomEditor.jsx'
@@ -104,7 +104,9 @@ export default function Layout({
   inventory = [],
   defaultSheetNames = {},
   gaps = DEFAULT_GAPS,
+  ties = DEFAULT_TIES,
   handleProfile = DEFAULT_HANDLE_PROFILE,
+  frameProfile = DEFAULT_FRAME_PROFILE,
   showHardware = true,
   onToggleHardware = () => {},
   onReplaceLayout = null,
@@ -127,6 +129,9 @@ export default function Layout({
   const [form, setForm] = useState(() => formFor(layout, layout.placements, 'front', getModuleDefaults('base-cabinet')).values)
   // لوازم داخل باکس (یخچال/فر/ظرفشویی)؛ خالی یعنی باکس خالی است
   const [insert, setInsert] = useState('')
+  // لوازم طبقه‌ی بالا (ماکروویو در ماژول دوطبقه‌ی باکس فر) و ارتفاع تراز قید میانی
+  const [insertTop, setInsertTop] = useState('')
+  const [splitHeight, setSplitHeight] = useState(String(TOWER_SPLIT_DEFAULT))
   // حاشیه‌ی نشیمن سینک/گاز روی صفحه‌ی کابینتی (mm)؛ پیش‌فرض ۲۰ از SURFACE_APPLIANCE_RIM
   const [surfaceRim, setSurfaceRim] = useState(String(SURFACE_APPLIANCE_RIM))
   const [editingId, setEditingId] = useState(null)
@@ -139,6 +144,7 @@ export default function Layout({
   const base = getModuleDefaults(moduleId)
   // اگر ماژول انتخاب‌شده باکس باشد، گزینه‌های «لوازم داخل باکس» نشان داده می‌شود
   const insertOptions = boxInsertOptions(moduleId)
+  const insertTopOptions = boxInsertTopOptions(moduleId)
   const editing = editingId ? layout.placements.find((p) => p.id === editingId) || null : null
 
   // اگر دیوار انتخاب‌شده در اتاق ترسیم‌شده نباشد (اتاق تازه کشیده شد) اولین دیوار انتخاب می‌شود
@@ -172,6 +178,8 @@ export default function Layout({
     const next = formFor(layout, placements, nextWall, getModuleDefaults(nextModuleId))
     setEditingId(null)
     setInsert('')
+    setInsertTop('')
+    setSplitHeight(String(TOWER_SPLIT_DEFAULT))
     setSurfaceRim(String(SURFACE_APPLIANCE_RIM))
     setError(next.noRoom ? 'روی این دیوار جای خالی برای این ماژول نیست. فاصله یا ابعاد را دستی تنظیم کنید.' : '')
     setForm(next.values)
@@ -181,6 +189,9 @@ export default function Layout({
   // و بعد از آن هم قابل ویرایش دستی است
   function changeInsert(id) {
     setInsert(id)
+    // ماژول‌های باکس فر روی کابینت زمینی ابعادشان قاعده‌ی خودش را دارد (عرض/ارتفاع پیش‌فرض و
+    // عمق خودکار از کابینت زیر)؛ با انتخاب لوازم، ابعادشان عوض نمی‌شود
+    if (isTowerBox(moduleId)) return
     const def = id ? getModuleDefaults(id) : null
     if (!def) return
     const fit = fitBoxToInsert(def, bodyThickness)
@@ -253,7 +264,7 @@ export default function Layout({
       wall,
       offset: Number(form.offset),
       elevation: Number(form.elevation),
-      width: Number(form.width),
+      width: isExtraPanel(base.id) ? EXTRA_PANEL_THICKNESS : Number(form.width),
       height: Number(form.height),
       depth: Number(form.depth),
       // عقب‌نشینی از دیوار: جزیره و تی‌وی وال را وسط اتاق می‌نشاند
@@ -266,6 +277,12 @@ export default function Layout({
           : undefined,
       // لوازم داخل باکس (یخچال/فر/ظرفشویی)؛ قطعه‌ی ورقی جدا ندارد
       insert: insert || undefined,
+      // لوازم طبقه‌ی بالا (ماکروویو) و ارتفاع قید میانی فقط برای ماژول باکس فر و مایکروفر
+      insertTop: insertTopOptions.length > 0 ? insertTop || undefined : undefined,
+      splitHeight:
+        base.id === 'oven-microwave-box'
+          ? Math.max(1, Math.round(Number(splitHeight) || TOWER_SPLIT_DEFAULT))
+          : undefined,
       hasFront: base.hasFront,
       hasBack: base.hasBack,
       // طبقات کابینت: هنگام ویرایش ابعاد حفظ می‌شوند و برای ماژول تازه یک طبقه‌ی درب‌دار
@@ -353,6 +370,8 @@ export default function Layout({
     setSelectedId(p.id)
     setModuleId(p.moduleId)
     setInsert(p.insert || '')
+    setInsertTop(p.insertTop || '')
+    setSplitHeight(String(p.splitHeight || TOWER_SPLIT_DEFAULT))
     setSurfaceRim(String(SURFACE_APPLIANCE_IDS.includes(p.moduleId) ? surfaceRimOf(p) : SURFACE_APPLIANCE_RIM))
     // دسته‌ی همین ماژول باز شود تا دکمه‌ی انتخاب‌شده دیده شود
     setModuleGroup((getModuleDefaults(p.moduleId) || {}).group || moduleGroup)
@@ -380,7 +399,9 @@ export default function Layout({
   // خروجی true یعنی ساخته شد.
   function stackModule(ref, direction, nextModuleId) {
     const next = getModuleDefaults(nextModuleId)
-    const pos = stackedCandidate(layout, ref, next, direction)
+    // ماژول باکس فر روی کابینت زمینی: هم‌عرض همان کابینت زیرش ساخته می‌شود
+    const seed = isTowerBox(next.id) && ref.moduleId === 'base-cabinet' ? { ...next, width: Math.min(next.width, ref.width) } : next
+    const pos = stackedCandidate(layout, ref, seed, direction)
     // اگر حتی ۵ سانتی‌متر جا نمانده باشد، پیام روشن‌تری بده
     const freeSpace = direction === 'above' ? pos.space : pos.spaceBelow
     if (freeSpace < 50) {
@@ -451,7 +472,7 @@ export default function Layout({
         onDeletePreset={onDeletePreset}
       />
 
-      <Checklist layout={layout} bodyThickness={bodyThickness} gaps={gaps} onFocus={focusModule} />
+      <Checklist layout={layout} bodyThickness={bodyThickness} gaps={gaps} ties={ties} onFocus={focusModule} />
 
       <RoomEditor room={layout.room} onChange={(room) => update({ room })} />
 
@@ -541,7 +562,9 @@ export default function Layout({
         selectedId={selectedId}
         onSelect={(id) => startEdit(layout.placements.find((p) => p.id === id))}
         gaps={gaps}
+        ties={ties}
         handleProfile={handleProfile}
+        frameProfile={frameProfile}
         showDimensions={showDimensions}
       />
         </div>
@@ -584,13 +607,29 @@ export default function Layout({
             </div>
           </div>
           <div className="form-grid module-fields">
-            {Object.keys(FIELD_LABELS).map((field) => (
-              <label key={field}>
-                {fieldLabel(field, wall)}
-                <input type="number" min="0" value={form[field]} onChange={(e) => setForm({ ...form, [field]: e.target.value })} />
-              </label>
-            ))}
+            {Object.keys(FIELD_LABELS).map((field) => {
+              // «بدنه اضافه» هم‌جهت بغل یونیت است: ضخامت (عرض ماژول) همیشه ۱۶mm می‌ماند
+              const lockedWidth = field === 'width' && isExtraPanel(moduleId)
+              return (
+                <label key={field}>
+                  {fieldLabel(field, wall)}
+                  <input
+                    type="number"
+                    min="0"
+                    value={lockedWidth ? String(EXTRA_PANEL_THICKNESS) : form[field]}
+                    disabled={lockedWidth}
+                    onChange={(e) => setForm({ ...form, [field]: e.target.value })}
+                  />
+                </label>
+              )
+            })}
           </div>
+          {isExtraPanel(moduleId) && (
+            <div className="hint">
+              یک ورق ۱۶mm ایستاده هم‌جهت بغل یونیت‌ها (ضخامت در امتداد دیوار)؛ عرض ثابت ۱۶ است و عمق و ارتفاع
+              قابل تغییرند. یک تکه‌ی یک‌دست برای جاهایی که در دید است.
+            </div>
+          )}
           {SURFACE_APPLIANCE_IDS.includes(moduleId) && (
             <label className="module-insert">
               حاشیه‌ی نشیمن روی صفحه (mm)
@@ -614,6 +653,29 @@ export default function Layout({
                 ))}
               </select>
             </label>
+          )}
+          {insertTopOptions.length > 0 && (
+            <label className="module-insert">
+              لوازم طبقه‌ی بالا
+              <select value={insertTop} onChange={(e) => setInsertTop(e.target.value)}>
+                <option value="">خالی (بدون لوازم)</option>
+                {insertTopOptions.map((m) => (
+                  <option key={m.id} value={m.id}>{m.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {moduleId === 'oven-microwave-box' && (
+            <label className="module-insert">
+              ارتفاع تراز قید میانی (کف طبقه‌ی بالا، mm)
+              <input type="number" min="1" value={splitHeight} onChange={(e) => setSplitHeight(e.target.value)} />
+              <span className="hint">قیدهای میانی (جلو و عقب) زیر این تراز و به پهنای نوار قید پروژه می‌نشینند؛ ماکروویو روی آن‌ها می‌نشیند.</span>
+            </label>
+          )}
+          {isTowerBox(moduleId) && (
+            <div className="hint">
+              روی کابینت زمینی می‌نشیند: عمقش خودکار ۱۰۰mm کمتر از عمق کابینت زمینی زیرش و جلویش هم‌تراز جلوی کابینت است؛ صفحه‌ی کابینتی در محدوده‌ی آن بریده می‌شود.
+            </div>
           )}
           <div className="hint">
             {base.hasFront ? 'جلو دارد' : 'جلو ندارد'} · {base.hasBack ? 'پشت دارد' : 'پشت ندارد'}
