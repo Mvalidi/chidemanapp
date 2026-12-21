@@ -603,10 +603,15 @@ td.error { background: rgba(251, 113, 133, 0.10); color: var(--danger); font-wei
 .floor-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
 .floor-head strong { font-size: 13px; color: var(--text); }
 .floor-head .hint { margin: 0; font-size: 11.5px; color: var(--muted); }
+/* کافی بار: علامت «نیچ کافی بار» کنار عنوان همان طبقه */
+.floor-coffee-flag { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--accent-2); cursor: pointer; }
+.floor-coffee-flag input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
 /* ارتفاع کشوها: توضیح حالت و ورودی‌های ارتفاع دلخواه، در عرض کامل فرم */
 .floor-drawer-heights { display: flex; flex-direction: column; gap: 8px; grid-column: 1 / -1; }
 .floor-drawer-heights .hint { margin: 0; font-size: 11.5px; color: var(--muted); }
 .floor-drawer-heights .form-grid { gap: 8px; }
+.floor-drawer-heights .form-grid label .hint { margin: 0; font-size: 11px; color: var(--muted); }
+.floor-drawer-heights .form-grid input:disabled { opacity: 0.6; cursor: not-allowed; }
 .floor-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
 .floor-chip {
   display: inline-flex;

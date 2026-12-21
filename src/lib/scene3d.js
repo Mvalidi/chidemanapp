@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, hasBackSheet, hasFridgeFrame, plinthLift, plinthSheetRuns, crownSheetRuns, countertopRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShapes, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS } from './layout.js'
-import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf, handleFit } from './cabinet.js'
+import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, hasBackSheet, hasFridgeFrame, plinthLift, plinthSheetRuns, crownSheetRuns, countertopRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShapes, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS, isCoffeeBar } from './layout.js'
+import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf, handleFit, coffeeInsertShapes } from './cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece, bowOfPlacement, CORNER_FLAP } from './curve.js'
 import { MARKER_STYLE } from './hardware.js'
 import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, backGrooveOf } from './storage.js'
@@ -293,6 +293,7 @@ function addUBox(group, size, center, color, notch, opts = {}) {
   if (opts.placementId) mesh.userData.placementId = opts.placementId
   if (opts.label || opts.name) mesh.userData.name = opts.name || opts.label
   if (opts.pieceKey) mesh.userData.pieceKey = opts.pieceKey
+  if (opts.isDoor) mesh.userData.isDoor = true
   group.add(mesh); return mesh
 }
 
@@ -323,17 +324,24 @@ function writeBox(group, p, wallLength, space, layout) {
         const su = Math.max(1, size[0])
         const sv = Math.max(1, size[1])
         const sw = Math.max(1, size[2])
+        // روی دیوارهایی که عمق محلی قرینه است (sw = -1) محور w برعکس z می‌شود؛ بدون این علامت
+        // شیار به‌جای لبه‌ی عقب روی لبه‌ی جلوی پنل کنده می‌شد.
+        const dir = space && space.sw === -1 ? -1 : 1
         if (g.axis === 'u') {
-          const x0 = g.from - cut.w0 - sw / 2
-          const x1 = g.to - cut.w0 - sw / 2
-          if (x0 > -sw / 2 + 0.5 && x1 < sw / 2 - 0.5 && g.depth < sv - 1) {
-            return addPrism(group, size, center, bottomGrooveProfile(sv, sw, x0, x1, g.depth), 'u', color, { placementId: p.id, label: p.name, ...opts })
+          const xa = dir * (g.from - cut.w0 - sw / 2)
+          const xb = dir * (g.to - cut.w0 - sw / 2)
+          const lo = Math.min(xa, xb)
+          const hi = Math.max(xa, xb)
+          if (lo > -sw / 2 + 0.5 && hi < sw / 2 - 0.5 && g.depth < sv - 1) {
+            return addPrism(group, size, center, bottomGrooveProfile(sv, sw, lo, hi, g.depth), 'u', color, { placementId: p.id, label: p.name, ...opts })
           }
         } else {
-          const y0 = g.from - cut.w0 - sw / 2
-          const y1 = g.to - cut.w0 - sw / 2
-          if (y0 > -sw / 2 + 0.5 && y1 < sw / 2 - 0.5 && g.depth < su - 1) {
-            return addPrism(group, size, center, sideGrooveProfile(su, sw, y0, y1, g.depth, g.side), 'v', color, { placementId: p.id, label: p.name, ...opts })
+          const ya = dir * (g.from - cut.w0 - sw / 2)
+          const yb = dir * (g.to - cut.w0 - sw / 2)
+          const lo = Math.min(ya, yb)
+          const hi = Math.max(ya, yb)
+          if (lo > -sw / 2 + 0.5 && hi < sw / 2 - 0.5 && g.depth < su - 1) {
+            return addPrism(group, size, center, sideGrooveProfile(su, sw, lo, hi, g.depth, g.side), 'v', color, { placementId: p.id, label: p.name, ...opts })
           }
         }
       }
@@ -975,6 +983,70 @@ function moduleColors(p, colors) {
   }
 }
 
+// هندسه‌ی دستی برگشتی از اسکچ‌آپ: به‌جای قطعات پارامتریک همان مش ذخیره‌شده رسم می‌شود.
+// مختصات مش محلی است: u روی طول دیوار از لبه‌ی چپ، v از کف یونیت (شامل پاخور)، w عمق رو به اتاق.
+// قطعه‌هایی که نما/درب/کشو هستند (بر اساس نامشان) با دکمه‌ی «کمرنگ کردن درب‌ها» محو می‌شوند.
+const FACADE_PIECE_RE = /درب|جلوی کشو|نما|کنج کور/
+function addCustomGeometry(group, p, wallLength, space, pieces) {
+  const left = leftEdge(p, wallLength)
+  const y0 = (Number(p.elevation) || 0) + plinthLift(p.moduleId, space && space.plinth)
+  const sw = space && space.sw ? space.sw : 1
+  pieces.forEach((piece, pi) => {
+    if (!piece || !Array.isArray(piece.meshes)) return
+    const pieceKey = `custom-${pi}`
+    const pieceName = String(piece.name || `قطعه ${pi + 1}`)
+    const isDoorPiece = FACADE_PIECE_RE.test(pieceName)
+    piece.meshes.forEach((m) => {
+      const verts = Array.isArray(m.vertices) ? m.vertices : []
+      const tris = Array.isArray(m.triangles) ? m.triangles : []
+      if (verts.length < 9 || tris.length < 3) return
+      const count = Math.floor(verts.length / 3)
+      const positions = new Float32Array(count * 3)
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = left + verts[i * 3]
+        positions[i * 3 + 1] = y0 + verts[i * 3 + 1]
+        positions[i * 3 + 2] = sw * verts[i * 3 + 2]
+      }
+      const index = []
+      for (let i = 0; i + 2 < tris.length; i += 3) {
+        const a = tris[i]
+        const b = tris[i + 1]
+        const c = tris[i + 2]
+        if (a < 0 || b < 0 || c < 0 || a >= count || b >= count || c >= count) continue
+        if (a === b || b === c || a === c) continue
+        if (sw < 0) index.push(a, c, b)
+        else index.push(a, b, c)
+      }
+      if (index.length < 3) return
+      let geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+      geometry.setIndex(index)
+      // نرمال‌های تخت (مثل اسکچ‌آپ): بدون به‌اشتراک‌گذاشتن رأس‌ها بین وجه‌ها
+      geometry = geometry.toNonIndexed()
+      geometry.computeVertexNormals()
+      const material = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(/^#[0-9a-fA-F]{6}$/.test(String(m.color || '')) ? m.color : '#cccccc'),
+        roughness: 0.78,
+        metalness: 0.04,
+      })
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.userData.placementId = p.id
+      mesh.userData.name = `${p.name} · ${pieceName}`
+      mesh.userData.pieceKey = pieceKey
+      if (isDoorPiece) mesh.userData.isDoor = true
+      group.add(mesh)
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geometry, 28),
+        new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.35 }),
+      )
+      edges.userData = { ...mesh.userData }
+      group.add(edges)
+    })
+  })
+}
+
 // یک ماژول (با لوازم داخل باکسش) را به گروه اضافه می‌کند.
 // نمای سه‌بعدی کل اتاق و نقشه‌ی انفجاری هر دو از همین استفاده می‌کنند تا یک یونیت دقیقاً یک شکل ساخته شود.
 // خروجی: true اگر بدنه‌ی ورقی (یا لوازم خانگی با پیکر) داشت، false اگر فقط یک جعبه‌ی ساده بود.
@@ -984,6 +1056,11 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
   // opts.local: بدون چرخش و مبدأ دیوار (نقشه‌ی انفجاری، همان محورهای محلی یونیت)
   const group = opts.local ? parent : wallGroup(parent, space)
   const wallLength = layout.walls[p.wall] || space.length
+  // یونیتی که هندسه‌ی آن در اسکچ‌آپ دستی ویرایش شده: همان هندسه جای قطعات پارامتریک می‌نشیند
+  if (p.customGeometry && Array.isArray(p.customGeometry.pieces) && p.customGeometry.pieces.length > 0) {
+    addCustomGeometry(group, p, wallLength, space, p.customGeometry.pieces)
+    return true
+  }
   const shape = placementShape(p, wallLength, space)
   const isWindow = p.moduleId === 'window'
   if (isBuiltModule(p.moduleId)) {
@@ -995,7 +1072,8 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
     // لوازم داخل باکس (یخچال/فر/ظرفشویی/ماکروویو): با همان ابعاد فضای داخلی باکس رسم می‌شود.
     // ماژول دوطبقه‌ی باکس فر دو لوازم دارد (فر پایین، ماکروویو بالا)، پس چند شکل می‌آید.
     // Placement جداگانه‌ای ندارد، پس قطعه‌ی ورقی هم تولید نمی‌کند؛ کلیک روی آن همان باکس را انتخاب می‌کند.
-    boxInsertShapes(p, wallLength, t, panels, ties).forEach((inside) => {
+    const insides = isCoffeeBar(p.moduleId) ? coffeeInsertShapes(p, wallLength, t, panels) : boxInsertShapes(p, wallLength, t, panels, ties)
+    insides.forEach((inside) => {
       const virtual = {
         ...p,
         moduleId: inside.moduleId,
@@ -1006,6 +1084,8 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
         // داخل باکس هم به اندازه‌ی پاخور بالا می‌رود تا با بدنه هم‌تراز بماند
         elevation: inside.bottom + plinthLift(p.moduleId, space.plinth),
         offset: offsetForLeft(inside.left, p.wall, wallLength, inside.width),
+        // لوازم داخل نیچ کافی بار نزدیک لبه‌ی جلوی نیچ می‌نشینند (setback از خود شکل می‌آید)
+        setback: inside.setback != null ? inside.setback : p.setback,
       }
       buildAppliance(inside.moduleId, applianceTools(group, virtual, wallLength, space))
     })

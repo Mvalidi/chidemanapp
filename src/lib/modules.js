@@ -136,6 +136,24 @@ export const MODULES = [
   { id: 'base-cabinet', name: 'کابینت زمینی', height: 720, width: 600, depth: 560, hasFront: true, hasBack: true, icon: 'cabinetBase', group: CABINETS, kind: 'cabinet' },
   { id: 'wall-cabinet', name: 'کابینت هوایی', height: 720, width: 600, depth: 320, hasFront: true, hasBack: true, icon: 'cabinetWall', group: CABINETS, kind: 'cabinet' },
   { id: 'tall-cabinet', name: 'کمد ایستاده', height: 2100, width: 900, depth: 600, hasFront: true, hasBack: true, icon: 'cabinetTall', group: CABINETS, kind: 'cabinet' },
+  // «کافی بار»: یونیت ایستاده‌ی مخصوص قهوه با موتور کامل کابینت (طبقه/درب/کشو/قفسه).
+  // طبقه‌های پایین کشو/درب و یکی از طبقه‌ها (که با `floor.coffee` علامت می‌خورد) نیچ کافی بار است؛
+  // نیچ می‌تواند باز باشد یا درب‌دار (درب بالابر با لولا عمودی = کافی بار مخفی). قهوه‌ساز/آسیاب
+  // داخل همان نیچ با ابعاد واقعی خودش می‌نشیند (`inserts`).
+  {
+    id: 'coffee-bar',
+    name: 'کافی بار',
+    height: 1600,
+    width: 800,
+    depth: 560,
+    hasFront: true,
+    hasBack: true,
+    note: 'یونیت کافی بار: طبقه‌های پایین کشو/درب و نیچ قهوه‌ساز در طبقه‌ی بالایی؛ در «طبقات و درب» طبقه‌ی نیچ را باز، درب‌دار یا درب بالابر کنید و «نیچ کافی بار» را علامت بزنید؛ قهوه‌ساز/آسیاب/ماکروویو داخل همان نیچ می‌نشیند',
+    icon: 'coffeeBar',
+    group: CABINETS,
+    kind: 'cabinet',
+    inserts: ['coffee-machine', 'coffee-grinder', 'microwave'],
+  },
   { id: 'single-fridge', name: 'یخچال فریزر تک', note: 'یخچال بالا، فریزر پایین', height: 1800, width: 700, depth: 650, hasFront: true, hasBack: true, icon: 'fridgeSingle', group: APPLIANCES, kind: 'appliance' },
   { id: 'twin-fridge', name: 'یخچال فریزر دوقلو', height: 1800, width: 900, depth: 700, hasFront: true, hasBack: true, icon: 'fridgeTwin', group: APPLIANCES, kind: 'appliance' },
   { id: 'side-by-side-fridge', name: 'یخچال ساید‌بای‌ساید', height: 1800, width: 900, depth: 650, hasFront: true, hasBack: true, icon: 'fridgeSide', group: APPLIANCES, kind: 'appliance' },
@@ -147,6 +165,8 @@ export const MODULES = [
   { id: 'hood', name: 'هود', height: 500, width: 600, depth: 500, hasFront: true, hasBack: true, icon: 'hood', group: APPLIANCES, kind: 'appliance' },
   { id: 'microwave', name: 'ماکروویو', height: 300, width: 500, depth: 380, hasFront: true, hasBack: true, note: 'روی صفحه‌ی کابینت (۹۰۰) یا داخل باکس فر', icon: 'microwave', group: APPLIANCES, kind: 'appliance' },
   { id: 'oven', name: 'فر توکار', height: 600, width: 600, depth: 560, hasFront: true, hasBack: true, note: 'ارتفاع از کف ۶۰۰', icon: 'oven', group: APPLIANCES, kind: 'appliance' },
+  { id: 'coffee-machine', name: 'اسپرسوساز', height: 400, width: 350, depth: 380, hasFront: true, hasBack: true, note: 'داخل نیچ کافی بار یا روی صفحه‌ی کابینت (۹۰۰)', icon: 'coffeeMachine', group: APPLIANCES, kind: 'appliance' },
+  { id: 'coffee-grinder', name: 'آسیاب قهوه', height: 350, width: 180, depth: 250, hasFront: true, hasBack: true, note: 'داخل نیچ کافی بار یا روی صفحه‌ی کابینت (۹۰۰)', icon: 'coffeeGrinder', group: APPLIANCES, kind: 'appliance' },
 ]
 
 export function moduleById(id) {

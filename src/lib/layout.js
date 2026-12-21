@@ -103,6 +103,7 @@ export const BUILT_MODULE_IDS = [
   'base-cabinet',
   'wall-cabinet',
   'tall-cabinet',
+  'coffee-bar',
 ]
 
 export function isBuiltModule(moduleId) {
@@ -287,7 +288,9 @@ export function plinthSheetRuns(layout, plinthSheet) {
   if (!plinthSheet || plinth <= 0) return []
   const thickness = Math.max(1, plinthSheet.thickness || 18)
   return countertopRunsBase(layout).flatMap((r) => {
-    const pieces = wallCutRects(layout, r.wall, r.left, r.left + r.length, r.depth - KICK_SETBACK - thickness, r.depth - KICK_SETBACK, { removeFullDepth: true })
+    const pieces = wallCutRects(layout, r.wall, r.left, r.left + r.length, r.depth - KICK_SETBACK - thickness, r.depth - KICK_SETBACK, { removeFullDepth: true }).flatMap(
+      (cut) => subtractUSpans(cut, coffeeBarSpans(layout, r.wall, null, { floorOnly: true })),
+    )
     return pieces.map((cut, index) => ({
       wall: r.wall,
       left: cut.u0,
@@ -396,6 +399,36 @@ export const EXTRA_PANEL_THICKNESS = 16
 
 export function isExtraPanel(moduleId) {
   return EXTRA_PANEL_IDS.includes(moduleId)
+}
+
+// «کافی بار»: یونیت ایستاده‌ی قهوه با موتور کامل کابینت (در cabinet.js به CABINET_IDS اضافه شده).
+// روی زمین می‌ایستد (پاخور ندارد) و اگر کنار کابینت‌های زمینی وسط ردیف باشد، صفحه‌ی کابینتی و
+// ورق پاخور نباید از رویش رد شوند؛ پس بازه‌ی افقی‌اش از صفحه و پاخور کم می‌شود.
+export const COFFEE_BAR_IDS = ['coffee-bar']
+
+export function isCoffeeBar(moduleId) {
+  const id = typeof moduleId === 'string' ? moduleId : moduleId && moduleId.moduleId
+  return COFFEE_BAR_IDS.includes(id)
+}
+
+// بازه‌های طول دیوار که «کافی بار» اشغال کرده است.
+// elevation: صفحه‌ی کابینتی فقط جایی بریده می‌شود که کافی بار از سطح صفحه بلندتر باشد.
+// floorOnly: فقط کافی بارهایی که روی زمین ایستاده‌اند (برای بریدن ورق پاخور).
+export function coffeeBarSpans(layout, wall, elevation = null, { floorOnly = false } = {}) {
+  const wallLength = (layout.walls || {})[wall]
+  if (!wallLength) return []
+  return (layout.placements || [])
+    .filter((p) => p && p.wall === wall && COFFEE_BAR_IDS.includes(p.moduleId))
+    .filter((p) => {
+      const bottom = Number(p.elevation) || 0
+      if (floorOnly) return bottom <= 5
+      if (elevation == null) return true
+      return bottom + (Number(p.height) || 0) > elevation + 1
+    })
+    .map((p) => {
+      const left = leftEdge(p, wallLength)
+      return { from: left, to: left + (Number(p.width) || 0) }
+    })
 }
 
 // باکس ظرفشویی/لباسشویی وقتی بین دو ماژول است بغل کامل نمی‌گیرد؛ به‌جای آن در دو طرف جلوی باکس
@@ -686,7 +719,9 @@ export function countertopRuns(layout, countertop, { ignoreColumns = false } = {
       v0: elevation,
       v1: elevation + (Number(countertop.thickness) || 0),
       ignoreColumns,
-    }).flatMap((piece) => subtractUSpans(piece, towerCountertopSpans(layout, wall, elevation)))
+    }).flatMap((piece) =>
+      subtractUSpans(piece, [...towerCountertopSpans(layout, wall, elevation), ...coffeeBarSpans(layout, wall, elevation)]),
+    )
     return pieces.map((piece, index) => {
       const run = {
         wall,
@@ -718,8 +753,8 @@ export function countertopVisualRuns(layout, countertop, options = {}) {
         // شکاف اجرایی پل زده می‌شود، ولی جای ماژول باکس فر (که روی کابینت زمینی نشسته) نه
         const gap0 = Math.min(last.right, run.left)
         const gap1 = Math.max(last.right, run.left)
-        const blocked = towerCountertopSpans(layout, run.wall, Math.min(last.elevation, run.elevation))
-          .some((span) => span.from < gap1 - 1 && span.to > gap0 + 1)
+        const bridgeBlocks = [...towerCountertopSpans(layout, run.wall, Math.min(last.elevation, run.elevation)), ...coffeeBarSpans(layout, run.wall, Math.min(last.elevation, run.elevation))]
+        const blocked = bridgeBlocks.some((span) => span.from < gap1 - 1 && span.to > gap0 + 1)
         if (!blocked) {
           last.left = Math.min(last.left, run.left)
           last.right = Math.max(last.right, run.left + run.length)
@@ -909,6 +944,9 @@ const DEFAULT_ELEVATION = {
   sink: 800,
   // ماکروویو رومیزی روی صفحه‌ی کابینت می‌نشیند (داخل باکس فر را خود باکس تعیین می‌کند)
   microwave: 900,
+  // قهوه‌ساز و آسیاب رومیزی روی صفحه‌ی کابینت؛ داخل نیچ کافی بار را خود نیچ تعیین می‌کند
+  'coffee-machine': 900,
+  'coffee-grinder': 900,
 }
 
 export function getDefaultElevation(moduleId) {

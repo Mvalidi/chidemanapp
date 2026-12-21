@@ -22,7 +22,7 @@ import {
   handleProfileOf,
   frameProfileOf,
 } from '../src/lib/storage.js'
-import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, withSyncedWalls, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf, hasFridgeFrame, hasTopPanel, hasBottomPanel, hasBackSheet, boxPanels, boxInsertShape, boxInsertShapes, towerCompartments, towerCountertopSpans, isTowerBox, TOWER_BOX_IDS, TOWER_DEPTH_CUTOFF, TOWER_SPLIT_DEFAULT, SIDELESS_BOX_SIDE_STRIP, SIDELESS_BOX_SIDE_THICKNESS, isExtraPanel, EXTRA_PANEL_IDS, EXTRA_PANEL_THICKNESS } from '../src/lib/layout.js'
+import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, withSyncedWalls, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf, hasFridgeFrame, hasTopPanel, hasBottomPanel, hasBackSheet, boxPanels, boxInsertShape, boxInsertShapes, towerCompartments, towerCountertopSpans, isTowerBox, TOWER_BOX_IDS, TOWER_DEPTH_CUTOFF, TOWER_SPLIT_DEFAULT, SIDELESS_BOX_SIDE_STRIP, SIDELESS_BOX_SIDE_THICKNESS, isExtraPanel, EXTRA_PANEL_IDS, EXTRA_PANEL_THICKNESS, isBuiltModule, isCoffeeBar, coffeeBarSpans } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall, connectedWalls, resizeAttachedWall, addColumn, updateColumn, removeColumn } from '../src/lib/room.js'
 import { jalaliOf, isoOfJalali, jalaliMonthGrid } from '../src/lib/jalali.js'
 import { generateParts, sumAreaByMaterial, mergeParts } from '../src/lib/parts.js'
@@ -32,7 +32,8 @@ import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage
 import { designChecklist } from '../src/lib/checklist.js'
 import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
 import { buildScene, cameraFor, roomSize, wallSpace } from '../src/lib/scene3d.js'
-import { cabinetPieces, createFloor, drawerFrontHeights, floorBands, floorsOf, normalizeFloor } from '../src/lib/cabinet.js'
+import { cabinetPieces, createFloor, drawerFrontHeights, floorBands, floorsOf, normalizeFloor, isCabinetModule, createCoffeeFloors, coffeeNicheSpace, coffeeInsertShapes, coffeeNicheFloorIndex, shelfSpaceHeights, shelfPositions, shelfHeightMode } from '../src/lib/cabinet.js'
+import { MODULES, boxInsertOptions } from '../src/lib/modules.js'
 import { buildExplodedUnit } from '../src/lib/explode3d.js'
 import { hardwareMarkers } from '../src/lib/hardware.js'
 import { partStates, revertPart, reviewParts, flaggedRows } from '../src/lib/review.js'
@@ -42,6 +43,21 @@ import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX 
 import { fitLabel } from '../src/lib/format.js'
 import { layoutWallLabels } from '../src/lib/roomLabels.js'
 import { spreadLabels } from '../src/lib/dimLabels.js'
+import { sceneToDae } from '../src/lib/exportDae.js'
+import {
+  buildSketchupModel,
+  sketchupModelJson,
+  parseSketchupEdits,
+  applySketchupEdits,
+  removeCustomGeometry,
+  customGeometryUnits,
+  repairLegacyCustomGrooves,
+  hasCustomGeometry,
+  frontProjection,
+  normalizeColor,
+  SKETCHUP_FORMAT,
+  SKETCHUP_EDITS_FORMAT,
+} from '../src/lib/sketchupBridge.js'
 
 const INVENTORY = [
   { id: 'b1', name: 'بدنه سفید', thickness: 18, length: 2750, width: 1830, quantity: 4, unitPrice: 1500000, color: '#e8ecf2' },
@@ -179,7 +195,7 @@ test('بیرون‌زدگی عمقی ماژول در نمای سه‌بعدی cl
 
 test('همه‌ی الگوهای پیش‌فرض داخل دیوار، بدون هم‌پوشانی و زیر سقف‌اند', () => {
   const templates = resolveTemplates()
-  assert.equal(templates.length, 18)
+  assert.equal(templates.length, 20)
   templates.forEach((tpl) => {
     const layout = tpl.preview
     assert.ok(layout.placements.length > 0, `${tpl.name} بدون ماژول است`)
@@ -352,16 +368,22 @@ test('ارتفاع کشوها با قاعده‌ی استاندارد، مساو
 
   // دستی: اعداد کاربر حفظ می‌شود و اختلاف به کشوی پایینی می‌رسد
   const custom = drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 3, drawerHeights: [120, 200, 300] }, 700, 3)
-  assert.deepEqual(custom.slice(0, 2), [120, 200])
-  assert.equal(custom.reduce((a, b) => a + b, 0), 700)
-  // دستی بزرگ‌تر از فضا: کل فضا پر می‌شود و نسبت‌ها حفظ می‌شوند
+  assert.deepEqual(custom, [120, 200, 380])
+  // دستی بیشتر از فضا: عدد کاربر خودکار کوچک نمی‌شود؛ تا سقف مجاز (جای بقیه) پذیرفته و
+  // کشوی پایینی دقیقاً باقیمانده می‌شود
   const big = drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 2, drawerHeights: [500, 700] }, 700, 2)
-  assert.equal(big.reduce((a, b) => a + b, 0), 700)
-  assert.ok(big[1] > big[0])
+  assert.deepEqual(big, [500, 200])
+  const over = drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 3, drawerHeights: [600, 600, 600] }, 700, 3)
+  assert.deepEqual(over, [580, 60, 60])
+  assert.equal(over.reduce((a, b) => a + b, 0), 700)
   // کم‌ترین ارتفاع مجاز رعایت می‌شود
   const tiny = drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 2, drawerHeights: [10, 10] }, 700, 2)
   assert.equal(tiny.reduce((a, b) => a + b, 0), 700)
   assert.ok(tiny.every((h) => h >= 60))
+  // ورودی خالی = تقسیم مساوی
+  assert.deepEqual(drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 2, drawerHeights: [] }, 700, 2), [350, 350])
+  // یک کشو: همیشه کل فضای طبقه
+  assert.deepEqual(drawerFrontHeights({ drawerHeightMode: 'custom', drawerCount: 1, drawerHeights: [10] }, 700, 1), [700])
 })
 
 test('نمای کشوها و جعبه‌ی هر کشو از ارتفاع‌های همان طبقه پیروی می‌کند', () => {
@@ -1501,8 +1523,10 @@ test('دیوار آزاد پس از چند تغییر اندازه و زاویه
 })
 
 
-test('طول برگشت متصل به دیوار اصلی چپ آزادانه تغییر می‌کند', () => {
-  const backup = JSON.parse(fs.readFileSync('/Users/mvalidi/Desktop/cabinet-backup.json', 'utf8'))
+test('طول برگشت متصل به دیوار اصلی چپ آزادانه تغییر می‌کند', (t) => {
+  const backupPath = '/Users/mvalidi/Desktop/cabinet-backup.json'
+  if (!fs.existsSync(backupPath)) return t.skip('فایل بکاپ محلی روی این سیستم نیست')
+  const backup = JSON.parse(fs.readFileSync(backupPath, 'utf8'))
   const room = normalizeRoom(backup.data.projects[0].layout)
   const changed = setWallLength(room, 'wmxhevhf9e', 500)
   const geo = roomGeometry(changed)
@@ -2400,3 +2424,634 @@ test('کنترل سریع: وضعیت ردیف (تولیدشده/ویرایش د
   assert.ok(rows.slice(head + 1).some((r) => r[2] === 'قطعه‌ی بزرگ' && r[7] === 'ابعاد بزرگ‌تر از ورق است'))
 })
 
+// ---------- کافی بار ----------
+function coffeeBarOf(over = {}) {
+  return {
+    id: 'cb1',
+    moduleId: 'coffee-bar',
+    name: 'کافی بار ۱',
+    wall: 'front',
+    offset: 0,
+    elevation: 0,
+    width: 800,
+    height: 1600,
+    depth: 560,
+    hasFront: true,
+    hasBack: true,
+    insert: 'coffee-machine',
+    floors: createCoffeeFloors(560),
+    ...over,
+  }
+}
+
+test('کافی بار: ماژول ایستاده با موتور کابینت، نیچ و لوازم داخل نیچ', () => {
+  const def = MODULES.find((m) => m.id === 'coffee-bar')
+  assert.ok(def && def.kind === 'cabinet' && def.inserts.includes('coffee-machine'))
+  assert.ok(boxInsertOptions('coffee-bar').some((m) => m.id === 'coffee-machine'))
+  assert.ok(boxInsertOptions('coffee-bar').some((m) => m.id === 'coffee-grinder'))
+  assert.ok(boxInsertOptions('coffee-bar').some((m) => m.id === 'microwave'))
+  assert.ok(isBuiltModule('coffee-bar') && isCabinetModule('coffee-bar') && isCoffeeBar('coffee-bar'))
+  // طبقات پیش‌فرض: کشوی پایین + نیچ بازِ علامت‌خورده
+  const floors = createCoffeeFloors(560)
+  assert.deepEqual(floors.map((f) => f.mode), ['drawer', 'open'])
+  assert.equal(floors[1].coffee, true)
+  assert.equal(floors[0].coffee, undefined)
+  // نیچ قهوه‌ساز: طبقه‌ی علامت‌خورده؛ بی‌علامت: اولین طبقه‌ی باز
+  assert.equal(coffeeNicheFloorIndex({ moduleId: 'coffee-bar', depth: 560, floors }), 1)
+  assert.equal(coffeeNicheFloorIndex({ moduleId: 'coffee-bar', depth: 560, floors: [floors[0], { ...floors[1], coffee: undefined }] }), 1)
+  assert.equal(coffeeBarSpans({ walls: { front: 3000 }, placements: [coffeeBarOf()] }, 'front').length, 1)
+})
+
+test('کافی بار: اسپرسوساز با ابعاد واقعی داخل نیچ می‌نشیند و چک‌لیست جا شدن را می‌سنجد', () => {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  const bar = coffeeBarOf()
+  layout.placements = [bar]
+  const bands = floorBands(bar, 18)
+  const space = coffeeNicheSpace(bar, layout.walls.front, 18)
+  assert.equal(space.floorIndex, 1)
+  assert.equal(space.bottom, bands[1].v0)
+  assert.equal(space.width, 800 - 36)
+  assert.equal(space.height, bands[1].v1 - bands[1].v0)
+  const shapes = coffeeInsertShapes(bar, layout.walls.front, 18)
+  assert.equal(shapes.length, 1)
+  const s = shapes[0]
+  assert.equal(s.moduleId, 'coffee-machine')
+  assert.equal(s.width, 350)
+  assert.equal(s.height, 400)
+  assert.equal(s.left, 18 + (800 - 36 - 350) / 2)
+  assert.equal(s.bottom, space.bottom)
+  assert.equal(s.depth, 380)
+  // دستگاه نزدیک لبه‌ی جلوی نیچ می‌ایستد (setback = عمق نیچ − عمق دستگاه − ۳۰)
+  assert.equal(s.setback, 560 - 380 - 30)
+  // بدون لوازم: شکلی ندارد
+  assert.deepEqual(coffeeInsertShapes({ ...bar, insert: undefined }, layout.walls.front, 18), [])
+  // اسپرسوساز در نیچ پیش‌فرض جا می‌شود
+  const ok = designChecklist(layout, { bodyThickness: 18, countertop: DEFAULT_COUNTERTOP, gaps: DEFAULT_GAPS })
+  assert.ok(!ok.some((i) => i.key.startsWith('insert-')), 'نباید هشدار جا نشدن باشد')
+  // با دو قفسه در نیچ، فضای زیر اولین قفسه کم می‌شود و چک‌لیست هشدار می‌دهد
+  const tight = coffeeBarOf({ floors: [bar.floors[0], { ...bar.floors[1], shelfCount: 2 }] })
+  assert.ok(coffeeNicheSpace(tight, layout.walls.front, 18).height < 400)
+  const warnings = designChecklist({ ...layout, placements: [tight] }, { bodyThickness: 18, countertop: DEFAULT_COUNTERTOP, gaps: DEFAULT_GAPS })
+  assert.ok(warnings.some((i) => i.key.startsWith('insert-height')))
+})
+
+test('کافی بار مخفی: درب بالابر (لولا عمودی)، جک گاز، قطعات کابینت و ردیف‌های لیست برش', () => {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  const base = createCoffeeFloors(560)[0]
+  const bar = coffeeBarOf({
+    floors: [base, { ...createFloor(560), mode: 'door', doorType: 'vertical', doorCount: 1, coffee: true }],
+  })
+  layout.placements = [bar]
+  const pieces = cabinetPieces(bar, 18).pieces
+  assert.ok(pieces.some((pc) => pc.kind === 'frontVertical'))
+  assert.ok(pieces.some((pc) => pc.kind === 'drawerFront'))
+  // لوازم همچنان داخل کف همان نیچ می‌نشیند (پشت درب بالابر)
+  assert.equal(coffeeInsertShapes(bar, layout.walls.front, 18)[0].bottom, floorBands(bar, 18)[1].v0)
+  // یراق: جک گاز درب بالابر، لولا، ریل کشو و پایه‌ی تنظیم (ایستاده روی زمین)
+  const markers = hardwareMarkers(layout, 18, DEFAULT_HARDWARE_RULES)
+  assert.ok(markers.some((m) => m.type === 'gas'))
+  assert.ok(markers.some((m) => m.type === 'hinge'))
+  assert.ok(markers.some((m) => m.type === 'rail'))
+  assert.ok(markers.some((m) => m.type === 'leveler'))
+  // ردیف‌های قطعه: از موتور کابینت (بدنه، تقسیم طبقه، درب لولا عمودی، جعبه و نمای کشو) و بدون قطعه‌ی لوازم
+  const parts = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES)
+  const names = parts.filter((p) => p.moduleName === bar.name).map((p) => p.partName)
+  ;['بغل سمت چپ', 'بغل سمت راست', 'کف', 'سقف', 'پشت', 'تقسیم طبقه', 'درب لولا عمودی', 'جلوی کشو', 'کف کشو', 'بغل کشو سمت چپ'].forEach(
+    (name) => assert.ok(names.includes(name), `ردیف «${name}» در لیست قطعات نیست`),
+  )
+  assert.ok(!parts.some((p) => /اسپرسوساز|آسیاب/.test(`${p.moduleName} ${p.partName}`)))
+})
+
+test('کافی بار بین کابینت‌های زمینی: صفحه‌ی کابینتی و ورق پاخور از روی آن بریده می‌شوند', () => {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  const base = (id, offset) => ({
+    id,
+    moduleId: 'base-cabinet',
+    name: id,
+    wall: 'front',
+    offset,
+    elevation: 0,
+    width: 600,
+    height: 720,
+    depth: 560,
+    hasFront: true,
+    hasBack: true,
+    floors: [createFloor(560)],
+  })
+  layout.placements = [base('b1', 0), coffeeBarOf({ offset: 600, width: 800 }), base('b2', 1400)]
+  const spans = coffeeBarSpans(layout, 'front', 820)
+  assert.deepEqual(spans, [{ from: 600, to: 1400 }])
+  const runs = countertopRuns(layout, DEFAULT_COUNTERTOP)
+  assert.equal(runs.length, 2)
+  assert.ok(runs.every((r) => r.left + r.length <= 600 + 1 || r.left >= 1400 - 1), 'صفحه از روی کافی بار رد نشده')
+  assert.equal(Math.round(runs.reduce((sum, r) => sum + r.length, 0)), 1200)
+  // نمای بصری سه‌بعدی هم شکاف کافی بار را پل نمی‌زند
+  assert.equal(countertopVisualRuns(layout, DEFAULT_COUNTERTOP).length, 2)
+  const sheet = plinthSheetRuns(layout, DEFAULT_PLINTH_SHEET)
+  assert.ok(sheet.every((r) => r.left + r.length <= 600 + 1 || r.left >= 1400 - 1), 'ورق پاخور زیر کافی بار نرفته')
+  assert.equal(Math.round(sheet.reduce((sum, r) => sum + r.length, 0)), 1200)
+  // کافی بار کوتاه‌تر از سطح صفحه: صفحه از رویش رد می‌شود (برشی لازم نیست)
+  const low = coffeeBarOf({ offset: 600, width: 800, height: 500 })
+  const lowLayout = { ...layout, placements: [layout.placements[0], low, layout.placements[2]] }
+  assert.deepEqual(coffeeBarSpans(lowLayout, 'front', 820), [])
+})
+
+test('کافی بار: ارتفاع قفسه‌ها دستی (مثل ارتفاع دستی کشوها) و اثرش روی فضای دستگاه', () => {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  const floors = createCoffeeFloors(560)
+  const oneShelf = { ...floors[1], shelfCount: 1 }
+  const bar = coffeeBarOf({ floors: [floors[0], oneShelf] })
+  const niche = floorBands(bar, 18)[1]
+  const band = niche.v1 - niche.v0
+  const clear = band - 18 // فضای خالی طبقه منهای ضخامت یک قفسه
+  // مساوی (پیش‌فرض): مرکز قفسه وسط طبقه و فضای پایین = نصف ارتفاع − نصف ضخامت قفسه
+  assert.equal(shelfHeightMode(oneShelf), 'equal')
+  assert.deepEqual(shelfPositions(oneShelf, band, 18), [band / 2])
+  assert.equal(shelfSpaceHeights(oneShelf, band, 18)[0], band / 2 - 9)
+  const even = cabinetPieces(bar, 18).pieces.filter((pc) => pc.kind === 'shelf')
+  assert.equal(even.length, 1)
+  assert.equal(even[0].v[0], niche.v0 + band / 2 - 9)
+  // دستی: فضای پایین (محل اسپرسوساز) ۴۰۰ و بقیه بالا
+  const custom = { ...oneShelf, shelfHeightMode: 'custom', shelfHeights: [400, 200] }
+  const spaces = shelfSpaceHeights(custom, band, 18)
+  assert.equal(spaces[0], 400)
+  assert.equal(spaces[1], clear - 400) // اختلاف به فضای بالایی اضافه می‌شود
+  // مرکز قفسه = فضای پایین + نصف ضخامت قفسه
+  assert.deepEqual(shelfPositions(custom, band, 18), [409])
+  const barCustom = coffeeBarOf({ floors: [floors[0], custom] })
+  const piece = cabinetPieces(barCustom, 18).pieces.find((pc) => pc.kind === 'shelf')
+  assert.equal(piece.v[0], niche.v0 + 400)
+  assert.equal(piece.v[1], niche.v0 + 418)
+  // فضای نیچ = فضای پایینِ دستی (۴۰۰) → اسپرسوساز ۴۰۰ جا می‌شود
+  assert.equal(coffeeNicheSpace(barCustom, layout.walls.front, 18).height, 400)
+  assert.ok(
+    !designChecklist({ ...layout, placements: [barCustom] }, { bodyThickness: 18, countertop: DEFAULT_COUNTERTOP, gaps: DEFAULT_GAPS }).some((i) => i.key.startsWith('insert-height')),
+  )
+  // فضای دستی کم (۳۸۰): اسپرسوساز ۴۰۰ جا نمی‌شود → هشدار چک‌لیست
+  const tight = coffeeBarOf({ floors: [floors[0], { ...custom, shelfHeights: [380, 200] }] })
+  assert.equal(coffeeNicheSpace(tight, layout.walls.front, 18).height, 380)
+  assert.ok(
+    designChecklist({ ...layout, placements: [tight] }, { bodyThickness: 18, countertop: DEFAULT_COUNTERTOP, gaps: DEFAULT_GAPS }).some((i) => i.key.startsWith('insert-height')),
+  )
+  // عدد بیشتر از فضای موجود: خودکار کوچک نمی‌شود؛ تا سقف مجاز (جای بقیه) پذیرفته و فضای
+  // بالایی دقیقاً باقیمانده می‌شود
+  const over = shelfSpaceHeights({ ...custom, shelfHeights: [900, 900] }, band, 18)
+  assert.deepEqual(over, [clear - 40, 40])
+  assert.equal(over.reduce((a, b) => a + b, 0), clear)
+  // دو قفسه: فضای پایین و میانی قابل تنظیم، فضای بالا باقیمانده
+  const two = shelfSpaceHeights({ ...custom, shelfCount: 2, shelfHeights: [400, 100, 100] }, band, 18)
+  const clear2 = band - 36
+  assert.deepEqual(two, [400, 100, clear2 - 500])
+  // فضای میانی بیشتر از جا: تا سقف مجاز (جای فضای بالا) کم می‌شود
+  const twoOver = shelfSpaceHeights({ ...custom, shelfCount: 2, shelfHeights: [400, 900, 900] }, band, 18)
+  assert.deepEqual(twoOver, [400, clear2 - 400 - 40, 40])
+  // مقدار خالی/نامعتبر: همان تقسیم مساوی (با جمع دقیقاً برابر فضای خالی)
+  const empty = shelfSpaceHeights({ ...custom, shelfHeights: [] }, band, 18)
+  assert.equal(empty.reduce((a, b) => a + b, 0), clear)
+  assert.ok(Math.abs(empty[0] - (band / 2 - 9)) <= 1 && Math.abs(empty[1] - (band / 2 - 9)) <= 1)
+  // بدون قفسه: یک فضا به اندازه‌ی کل طبقه و جای قفسه‌ای نیست
+  assert.deepEqual(shelfSpaceHeights({ ...custom, shelfCount: 0 }, band, 18), [band])
+  assert.deepEqual(shelfPositions({ ...custom, shelfCount: 0 }, band, 18), [])
+})
+
+// هندسه‌ی ساده‌ی «بالای قوسی»: پنج‌ضلعی (0,0)-(600,0)-(600,500)-(300,600)-(0,500) با ضخامت ۱۸
+function archPieceGeometry() {
+  const front = [
+    [0, 0, 18],
+    [600, 0, 18],
+    [600, 500, 18],
+    [300, 600, 18],
+    [0, 500, 18],
+  ]
+  const back = front.map(([u, v]) => [u, v, 0])
+  const verts = [...front, ...back].flat()
+  const tris = []
+  ;[
+    [0, 1, 2],
+    [0, 2, 3],
+    [0, 3, 4],
+  ].forEach(([a, b, c]) => {
+    tris.push(a, b, c)
+    tris.push(a + 5, c + 5, b + 5)
+  })
+  for (let i = 0; i < 5; i++) {
+    const j = (i + 1) % 5
+    tris.push(i, i + 5, j + 5, i, j + 5, j)
+  }
+  return { name: 'بدنه قوسی', meshes: [{ color: '#d6b98c', vertices: verts, triangles: tris }] }
+}
+
+test('خروجی JSON اسکچ‌آپ هر یونیت را با گروه و قطعات و مختصات محلی می‌سازد', () => {
+  const layout = sampleLayout()
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  const names = Object.fromEntries(layout.placements.map((p) => [p.id, p.name]))
+  const model = buildSketchupModel(layout, scene, { title: 'آشپزخانه', names })
+  assert.equal(model.format, SKETCHUP_FORMAT)
+  assert.equal(model.title, 'آشپزخانه')
+  assert.equal(model.units.length, 3)
+  const unit = model.units.find((u) => u.id === 'p1')
+  assert.equal(unit.name, 'کابینت زمینی ۱')
+  assert.equal(unit.origin.length, 3)
+  assert.equal(unit.axes.length, 3)
+  // محورهای یونیت روی دیوار جلو: x راست، y بالا، z عمق
+  assert.deepEqual(unit.axes[1].map((n) => Math.round(n)), [0, 1, 0])
+  // همه‌ی رأس‌ها در دستگاه محلی داخل ابعاد یونیت‌اند (u 0..600، v 0..720)
+  const verts = unit.pieces.flatMap((pc) => pc.meshes.flatMap((m) => m.vertices))
+  const us = verts.filter((_, i) => i % 3 === 0)
+  const vs = verts.filter((_, i) => i % 3 === 1)
+  const ws = verts.filter((_, i) => i % 3 === 2)
+  assert.ok(Math.min(...us) <= 1 && Math.max(...us) >= 599, `عرض محلی (${Math.min(...us)}..${Math.max(...us)})`)
+  assert.ok(Math.min(...vs) <= 1 && Math.max(...vs) >= 719, `ارتفاع محلی (${Math.min(...vs)}..${Math.max(...vs)})`)
+  assert.ok(Math.min(...ws) <= 1 && Math.max(...ws) >= 560 && Math.max(...ws) <= 600, `عمق محلی (${Math.min(...ws)}..${Math.max(...ws)})`)
+  // هر قطعه یک گروه با نام تمیز (بدون پیشوند نام یونیت) و رنگ hex
+  assert.ok(unit.pieces.some((pc) => pc.name.includes('بغل چپ')))
+  assert.ok(unit.pieces.every((pc) => !pc.name.startsWith('کابینت زمینی ۱ · ')))
+  assert.ok(unit.pieces.every((pc) => pc.meshes.every((m) => /^#[0-9a-f]{6}$/.test(m.color))))
+  // همان JSON دوباره خوانده می‌شود (رفت‌وبرگشت مدل)
+  const back = parseSketchupEdits(sketchupModelJson(model))
+  assert.equal(back.units.length, 3)
+  assert.equal(back.units.find((u) => u.id === 'p1').pieces.length, unit.pieces.length)
+})
+
+test('تغییرات اسکچ‌آپ (قوس بالای یونیت) روی همان یونیت در سه‌بعدی، دوبعدی و انفجاری اعمال می‌شود', () => {
+  const layout = sampleLayout()
+  const edits = parseSketchupEdits(
+    JSON.stringify({
+      format: SKETCHUP_EDITS_FORMAT,
+      version: 1,
+      units: [
+        { id: 'p1', name: 'کابینت زمینی ۱', pieces: [archPieceGeometry()] },
+        { id: 'unknown-unit', name: 'ناشناخته', pieces: [archPieceGeometry()] },
+      ],
+    }),
+  )
+  const result = applySketchupEdits(layout, edits)
+  assert.equal(result.applied.length, 1)
+  assert.deepEqual(result.skipped, ['unknown-unit'])
+  const p1 = result.layout.placements.find((p) => p.id === 'p1')
+  assert.ok(hasCustomGeometry(p1))
+  assert.equal(customGeometryUnits(result.layout).length, 1)
+
+  // نمای دوبعدی جلو: بالاترین نقطه همان قوس (۶۰۰) و خط دور مرزی دارد
+  const proj = frontProjection(p1.customGeometry.pieces)
+  const maxV = Math.max(...proj.edges.map((e) => Math.max(e[1], e[3])))
+  assert.equal(Math.round(maxV), 600)
+  assert.ok(proj.triangles.length > 0)
+  assert.ok(proj.triangles[0].depth <= proj.triangles[proj.triangles.length - 1].depth)
+
+  // نمای سه‌بعدی: جای قطعات پارامتریک را همان مش دستی می‌گیرد (روی پاخور ۱۰۰ + قوس ۶۰۰)
+  const scene = buildScene(result.layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  const meshes = []
+  scene.traverse((o) => {
+    if (o.isMesh && o.userData.placementId === 'p1') meshes.push(o)
+  })
+  assert.equal(meshes.length, 1)
+  assert.equal(meshes[0].userData.name, 'کابینت زمینی ۱ · بدنه قوسی')
+  assert.equal(meshes[0].userData.pieceKey, 'custom-0')
+  meshes[0].geometry.computeBoundingBox()
+  assert.equal(Math.round(meshes[0].geometry.boundingBox.max.y), 700)
+  // یونیت‌های دیگر دست‌نخورده می‌مانند
+  let other = 0
+  scene.traverse((o) => {
+    if (o.isMesh && o.userData.placementId === 'p2') other += 1
+  })
+  assert.ok(other > 1)
+
+  // نقشه‌ی انفجاری هم قطعه‌ی اسکچ‌آپ را نشان می‌دهد
+  const ex = buildExplodedUnit(result.layout, p1, { thickness: 18, gaps: DEFAULT_GAPS, ties: DEFAULT_TIES, colors: {} })
+  assert.ok(ex.parts.length >= 1)
+  assert.ok(ex.parts.some((pt) => pt.name.includes('بدنه قوسی')))
+
+  // حذف هندسه‌ی اسکچ‌آپ → برگشت به حالت پارامتریک
+  const cleared = removeCustomGeometry(result.layout, 'p1')
+  assert.equal(hasCustomGeometry(cleared.placements.find((p) => p.id === 'p1')), false)
+  assert.equal(customGeometryUnits(cleared).length, 0)
+})
+
+test('فایل نامعتبر اسکچ‌آپ خطای فارسی می‌دهد و خروجی DAE یونیت را تودرتو گروه‌بندی می‌کند', () => {
+  assert.throws(() => parseSketchupEdits('not json'), /JSON معتبر نیست/)
+  assert.throws(() => parseSketchupEdits(JSON.stringify({ format: 'x' })), /خروجی تغییرات اسکچ‌آپ/)
+  assert.throws(() => parseSketchupEdits(JSON.stringify({ format: SKETCHUP_EDITS_FORMAT, units: [] })), /هندسه‌ی معتبری/)
+  assert.equal(normalizeColor([215, 185, 140]), '#d7b98c')
+  assert.equal(normalizeColor('#ABC'), '#aabbcc')
+  assert.equal(normalizeColor('رنگ'), '#cccccc')
+
+  const layout = sampleLayout()
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  const names = Object.fromEntries(layout.placements.map((p) => [p.id, p.name]))
+  const xml = sceneToDae(scene, { title: 'آشپزخانه', names })
+  assert.ok(xml.includes('<library_nodes>'))
+  assert.ok(xml.includes('<node id="unitlib-0" name="کابینت زمینی ۱" type="NODE">'))
+  assert.ok(xml.includes('<node id="module-0" name="کابینت زمینی ۱" type="NODE"><instance_node url="#unitlib-0"/></node>'))
+})
+
+test('خروجی اسکچ‌آپ ورق‌ها را وجه ۴ضلعی می‌فرستد نه دو مثلث', () => {
+  const layout = sampleLayout()
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  const names = Object.fromEntries(layout.placements.map((p) => [p.id, p.name]))
+  const model = buildSketchupModel(layout, scene, { names })
+  const meshes = model.units.flatMap((u) => u.pieces.flatMap((pc) => pc.meshes))
+  const faceLens = meshes.flatMap((m) => m.faces.map((f) => f.length))
+  assert.ok(faceLens.length > 0)
+  assert.ok(faceLens.every((n) => n === 3 || n === 4), 'فقط مثلث یا چهارضلعی')
+  assert.ok(faceLens.filter((n) => n === 4).length > faceLens.length / 2, 'بیشتر وجه‌ها ۴ضلعی‌اند')
+  assert.ok(meshes.every((m) => m.triangles === undefined), 'مثلث‌های جدا در خروجی نمی‌آید')
+  // هر چهارضلعی چهار رأس یکتا دارد و ضلع‌هایش دو به دو رأس مشترک دارند (مستطیل/چهارضلعی بسته)
+  meshes.forEach((m) => {
+    m.faces.forEach((f) => {
+      assert.equal(new Set(f).size, f.length)
+      f.forEach((idx) => assert.ok(idx >= 0 && idx * 3 + 2 < m.vertices.length))
+    })
+  })
+})
+
+test('بارگذاری تغییرات اسکچ‌آپ فقط یونیت‌های تغییرکرده را دستی می‌کند', () => {
+  const layout = sampleLayout()
+  const names = Object.fromEntries(layout.placements.map((p) => [p.id, p.name]))
+  const build = (ly) => buildSketchupModel(ly, buildScene(ly, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET), { names })
+  const baseline = build(layout)
+  const unchanged = baseline.units
+    .filter((u) => u.id !== 'p1')
+    .map((u) => {
+      const copy = JSON.parse(JSON.stringify(u))
+      // خطای گرد کردن اسکچ‌آپ (۰٫۰۰۱mm) نباید «تغییر» حساب شود
+      copy.pieces[0].meshes[0].vertices = copy.pieces[0].meshes[0].vertices.map((v) => v + 0.001)
+      return copy
+    })
+  const edits = parseSketchupEdits(
+    JSON.stringify({
+      format: SKETCHUP_EDITS_FORMAT,
+      version: 1,
+      units: [{ id: 'p1', name: 'کابینت زمینی ۱', pieces: [archPieceGeometry()] }, ...unchanged],
+    }),
+  )
+  const result = applySketchupEdits(layout, edits, { baseline })
+  assert.deepEqual(result.applied.map((a) => a.id), ['p1'])
+  assert.deepEqual(result.unchanged.map((a) => a.id).sort(), ['p2', 'p3'])
+  assert.ok(hasCustomGeometry(result.layout.placements.find((p) => p.id === 'p1')))
+  assert.equal(hasCustomGeometry(result.layout.placements.find((p) => p.id === 'p2')), false)
+  assert.equal(hasCustomGeometry(result.layout.placements.find((p) => p.id === 'p3')), false)
+  assert.equal(customGeometryUnits(result.layout).length, 1)
+
+  // اگر چیزی تغییر نکرده باشد، هیچ یونیتی دستی نمی‌شود
+  const noChange = parseSketchupEdits(
+    JSON.stringify({ format: SKETCHUP_EDITS_FORMAT, version: 1, units: baseline.units.map((u) => JSON.parse(JSON.stringify(u))) }),
+  )
+  const same = applySketchupEdits(layout, noChange, { baseline })
+  assert.equal(same.applied.length, 0)
+  assert.equal(same.unchanged.length, 3)
+
+  // خروجی دوباره از یونیت دستی هم همان هندسه را می‌دهد (رفت‌وبرگشت پایدار)
+  const model2 = build(result.layout)
+  const u1 = model2.units.find((u) => u.id === 'p1')
+  assert.ok(u1.pieces[0].meshes[0].faces.length > 0)
+  const edits2 = parseSketchupEdits(
+    JSON.stringify({ format: SKETCHUP_EDITS_FORMAT, version: 1, units: [JSON.parse(JSON.stringify(u1))] }),
+  )
+  const again = applySketchupEdits(result.layout, edits2, { baseline: model2 })
+  assert.equal(again.applied.length, 0)
+  assert.deepEqual(again.unchanged.map((x) => x.id), ['p1'])
+})
+
+test('شیار ورق پشت روی دیوارهای قرینه (راست/چپ) پشت بغل و کف می‌ماند، نه جلوی پنل', () => {
+  const base = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  for (const wall of ['front', 'right']) {
+    const layout = {
+      ...base,
+      placements: [
+        {
+          id: 'c1',
+          moduleId: 'coffee-bar',
+          name: 'کافی بار',
+          wall,
+          offset: 0,
+          elevation: 0,
+          width: 900,
+          height: 2100,
+          depth: 560,
+          hasFront: true,
+          hasBack: true,
+          floors: createCoffeeFloors(560),
+        },
+      ],
+    }
+    const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+    const parts = []
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.userData || o.userData.placementId !== 'c1' || o.geometry.type !== 'ExtrudeGeometry') return
+      parts.push(o)
+    })
+    assert.equal(parts.length, 3, `${wall}: بغل چپ/راست و کف شیاردارند`)
+    parts.forEach((mesh) => {
+      const pos = mesh.geometry.attributes.position
+      const zs = []
+      for (let i = 0; i < pos.count; i++) zs.push(Math.round((mesh.position.z + pos.getZ(i)) * 10) / 10)
+      // لبه‌ی عقب (چسبیده به دیوار) z=0 و لبه‌ی جلو z=±560 است؛ شیار باید ۲۰–۲۳mm از عقب باشد
+      const groove = zs.filter((z) => Math.abs(z) > 1 && Math.abs(Math.abs(z) - 560) > 1)
+      assert.ok(groove.length > 0, `${wall}: ${mesh.userData.name} شیار دارد`)
+      groove.forEach((z) => assert.ok(Math.abs(z) >= 15 && Math.abs(z) <= 30, `${wall}: شیار ${mesh.userData.name} باید پشت باشد، z=${z}`))
+    })
+  }
+})
+
+test('هندسه‌ی دستی اسکچ‌آپ: قطعه‌های درب/کشو/نما با «کمرنگ کردن درب‌ها» محو می‌شوند', () => {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  const tri = (v) => ({ color: '#dddddd', vertices: v, triangles: [0, 1, 2] })
+  layout.placements = [
+    {
+      id: 'p1',
+      moduleId: 'coffee-bar',
+      name: 'کافی بار',
+      wall: 'front',
+      offset: 0,
+      elevation: 0,
+      width: 600,
+      height: 720,
+      depth: 560,
+      hasFront: true,
+      hasBack: true,
+      floors: [createFloor(560)],
+      customGeometry: {
+        pieces: [
+          { name: 'بغل چپ', meshes: [tri([0, 0, 0, 18, 0, 0, 18, 720, 0])] },
+          { name: 'درب لولا افقی', meshes: [tri([18, 0, 560, 582, 0, 560, 582, 720, 560])] },
+          { name: 'جلوی کشو', meshes: [tri([18, 0, 561, 582, 0, 561, 582, 720, 561])] },
+        ],
+      },
+    },
+  ]
+  const scene = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  const doors = []
+  const others = []
+  scene.traverse((o) => {
+    if (!o.isMesh || !o.userData || o.userData.placementId !== 'p1') return
+    ;(o.userData.isDoor ? doors : others).push(o.userData.name)
+  })
+  assert.ok(doors.some((n) => n.includes('درب لولا افقی')))
+  assert.ok(doors.some((n) => n.includes('جلوی کشو')))
+  assert.ok(others.some((n) => n.includes('بغل چپ')))
+})
+
+test('هندسه‌ی دستی قدیمی: شیار جلوی بغل/کف به پشت برمی‌گردد و به بقیه‌ی قطعه‌ها دست نمی‌خورد', () => {
+  const D = 560
+  // پنل با شیار قدیمی: صفحه‌های عمق ۰، ۵۳۷، ۵۴۰، ۵۶۰ (شیار نزدیک جلو)
+  const legacy = [0, 0, 0, 18, 0, 0, 18, 0, 537, 10, 0, 537, 10, 0, 540, 18, 0, 540, 18, 0, D, 0, 0, D]
+  // پنل سالم: ۰، ۲۰، ۲۳، ۵۶۰
+  const healthy = [0, 0, 0, 18, 0, 0, 18, 0, 20, 10, 0, 20, 10, 0, 23, 18, 0, 23, 18, 0, D, 0, 0, D]
+  // قطعه‌ی دیگر (درب) که نباید تغییر کند
+  const door = [0, 0, 520, 10, 0, 520, 10, 0, 560]
+  const mesh = (vertices) => ({ color: '#cccccc', vertices, triangles: [0, 1, 2] })
+  const layout = {
+    placements: [
+      {
+        id: 'c1',
+        moduleId: 'coffee-bar',
+        depth: D,
+        customGeometry: {
+          pieces: [
+            { name: 'بغل چپ', meshes: [mesh(legacy)] },
+            { name: 'بغل راست', meshes: [mesh(legacy)] },
+            { name: 'کف', meshes: [mesh(healthy)] },
+            { name: 'درب لولا افقی', meshes: [mesh(door)] },
+          ],
+        },
+      },
+    ],
+  }
+  const fixed = repairLegacyCustomGrooves(layout)
+  assert.notEqual(fixed, layout)
+  const pieces = fixed.placements[0].customGeometry.pieces
+  const ws = (pc) => [...new Set(pc.meshes[0].vertices.filter((_, i) => i % 3 === 2).map((v) => Math.round(v * 10) / 10))].sort((a, b) => a - b)
+  assert.deepEqual(ws(pieces[0]), [0, 20, 23, 560])
+  assert.deepEqual(ws(pieces[1]), [0, 20, 23, 560])
+  assert.deepEqual(ws(pieces[2]), [0, 20, 23, 560])
+  assert.deepEqual(pieces[3].meshes[0].vertices, door)
+  // بار دوم تغییری نمی‌دهد
+  assert.equal(repairLegacyCustomGrooves(fixed), fixed)
+})
+
+test('یونیت کشودار: نام قطعه‌های هم‌نام شماره می‌خورند و مقایسه به نام/مثلث‌بندی وابسته نیست', () => {
+  const layout = createDefaultLayout({ roomHeight: 2700, plinth: 100 })
+  layout.placements = [
+    {
+      id: 'p1',
+      moduleId: 'base-cabinet',
+      name: 'کابینت زمینی ۱',
+      wall: 'front',
+      offset: 0,
+      elevation: 0,
+      width: 600,
+      height: 720,
+      depth: 560,
+      hasFront: true,
+      hasBack: true,
+      floors: [{ ...createFloor(560), mode: 'drawer', drawerCount: 3 }],
+    },
+  ]
+  const names = { p1: 'کابینت زمینی ۱' }
+  const baseline = buildSketchupModel(layout, buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET), {
+    names,
+  })
+  const unit = baseline.units[0]
+  const pieceNames = unit.pieces.map((p) => p.name)
+  assert.equal(new Set(pieceNames).size, pieceNames.length, 'نام قطعه‌های خروجی یکتاست')
+  assert.ok(pieceNames.some((n) => n === 'بغل کشو سمت چپ ۱'))
+  assert.ok(pieceNames.some((n) => n === 'بغل کشو سمت چپ ۲'))
+  // شبیه‌سازی خروجی اسکچ‌آپ (نسخه‌ی قدیمی): وجه‌ها به مثلث با قطر دیگر تبدیل، نام‌های هم‌نام
+  // با هم ادغام و در یک مش جمع می‌شوند (دقیقاً همان مشکلی که همه‌ی یونیت‌ها را «تغییرکرده» می‌کرد)
+  const merged = new Map()
+  unit.pieces.forEach((pc) => {
+    const name = pc.name.replace(/ [۰-۹]+$/, '')
+    if (!merged.has(name)) merged.set(name, new Map())
+    const byColor = merged.get(name)
+    pc.meshes.forEach((m) => {
+      const triangles = []
+      m.faces.forEach((f) => {
+        if (f.length === 3) triangles.push(f[0], f[1], f[2])
+        else if (f.length === 4) {
+          const [a, b, c, d] = f
+          triangles.push(a, b, d, b, c, d)
+        }
+      })
+      if (!byColor.has(m.color)) byColor.set(m.color, { vertices: [], triangles: [], count: 0 })
+      const target = byColor.get(m.color)
+      const base = target.count
+      m.vertices.forEach((v) => target.vertices.push(v))
+      triangles.forEach((idx) => target.triangles.push(base + idx))
+      target.count += m.vertices.length / 3
+    })
+  })
+  const pieces = [...merged.entries()].map(([name, byColor]) => ({
+    name,
+    meshes: [...byColor.entries()].map(([color, data]) => ({ color, vertices: data.vertices, triangles: data.triangles })),
+  }))
+  const edits = parseSketchupEdits(
+    JSON.stringify({ format: SKETCHUP_EDITS_FORMAT, version: 1, units: [{ id: 'p1', name: 'کابینت زمینی ۱', pieces }] }),
+  )
+  const res = applySketchupEdits(layout, edits, { baseline })
+  assert.equal(res.applied.length, 0)
+  assert.equal(res.unchanged.length, 1)
+  assert.equal(hasCustomGeometry(res.layout.placements[0]), false)
+})
+
+
+// قطعه‌ی تازه‌ای که کاربر در اسکچ‌آپ به یونیت اضافه می‌کند (هندسه‌ی دستی) باید در لیست برش و
+// ریز قطعات همان یونیت ردیف بگیرد؛ ولی قطعه‌های اصلی یونیت که همان ردیف‌های پارامتریک را دارند
+// نباید دوباره ردیف بسازند (نام‌های سه‌بعدی با نام لیست برش فرق دارد و بعضی شماره‌دار شده‌اند).
+function boxPiece(name, u0, u1, v0, v1, w0, w1) {
+  const verts = [
+    u0, v0, w0, u1, v0, w0, u1, v1, w0, u0, v1, w0,
+    u0, v0, w1, u1, v0, w1, u1, v1, w1, u0, v1, w1,
+  ]
+  const tris = []
+  const quad = (a, b, c, d) => tris.push(a, b, c, a, c, d)
+  quad(0, 1, 2, 3)
+  quad(4, 5, 6, 7)
+  quad(0, 1, 5, 4)
+  quad(1, 2, 6, 5)
+  quad(2, 3, 7, 6)
+  quad(3, 0, 4, 7)
+  return { name, meshes: [{ color: '#e8ecf2', vertices: verts, triangles: tris }] }
+}
+
+test('قطعه‌ی تازه‌ی هندسه‌ی دستی اسکچ‌آپ در لیست برش ردیف می‌گیرد و قطعه‌های اصلی تکرار نمی‌شوند', () => {
+  const base = sampleLayout()
+  const scene = buildScene(base, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  const names = Object.fromEntries(base.placements.map((p) => [p.id, p.name]))
+  const model = buildSketchupModel(base, scene, { names })
+  const unit = model.units.find((u) => u.id === 'p1')
+  const plainRows = partsOf(base).filter((r) => r.sourceId === 'p1')
+  assert.ok(unit.pieces.length > 0)
+  // تکه‌چوب تازه (۳۰۰×۲۰۰×۱۸) + یک درب تازه (۴۰۰×۶۰۰×۱۸) که با نامشان باید نما حساب شوند
+  const pieces = [
+    ...unit.pieces,
+    boxPiece('تکه چوب', 50, 250, 100, 400, 20, 38),
+    boxPiece('درب چوبی', 300, 400, 0, 600, 20, 38),
+  ]
+  const layout = {
+    ...base,
+    placements: base.placements.map((p) =>
+      p.id === 'p1' ? { ...p, customGeometry: { source: 'sketchup', pieces } } : p,
+    ),
+  }
+  const rows = partsOf(layout).filter((r) => r.sourceId === 'p1')
+  // فقط دو ردیف تازه اضافه می‌شود؛ نه ۲۰ قطعه‌ی اصلی دوباره ردیف می‌سازند نه چیزی کم می‌شود
+  assert.equal(rows.length, plainRows.length + 2, `rows=${rows.length} plain=${plainRows.length}`)
+  const board = rows.find((r) => r.partName === 'تکه چوب')
+  assert.ok(board, 'ردیف تکه چوب ساخته شد')
+  assert.equal(board.moduleName, 'کابینت زمینی ۱')
+  assert.equal(board.length, 300)
+  assert.equal(board.width, 200)
+  assert.equal(board.quantity, 1)
+  assert.equal(board.material, 'body')
+  const door = rows.find((r) => r.partName === 'درب چوبی')
+  assert.ok(door)
+  assert.equal(door.material, 'facade')
+  assert.equal(door.length, 600)
+  assert.equal(door.width, 100)
+  // یونیت‌های دیگر دست‌نخورده‌اند و ردیف‌های تازه با ادغام چیدمان (mergeParts) هم می‌مانند
+  assert.equal(partsOf(layout).filter((r) => r.sourceId === 'p2').length, partsOf(base).filter((r) => r.sourceId === 'p2').length)
+  const merged = mergeParts(rows, partsOf(layout).filter((r) => r.sourceId === 'p1'))
+  assert.ok(merged.some((r) => r.partName === 'تکه چوب'))
+  assert.ok(merged.some((r) => r.partName === 'درب چوبی'))
+})

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { leftEdge } from '../lib/layout.js'
 import { isApplianceModule } from '../lib/modules.js'
+import { isCabinetModule } from '../lib/cabinet.js'
 
 // بندانگشتی (عکس) هر الگو: نقشه‌ی کوچک از بالا
 // کابینت زمینی آبی، کابینت هوایی خاکستری خط‌چین، لوازم خانگی (و لوازم داخل باکس) فیروزه‌ای.
@@ -42,7 +43,12 @@ function buildPlan(layout) {
       w = depth
       h = width
     }
-    const kind = isApplianceModule(p.moduleId) || p.insert ? 'appliance' : p.moduleId === 'wall-cabinet' ? 'upper' : 'base'
+    const kind =
+      isApplianceModule(p.moduleId) || (p.insert && !isCabinetModule(p.moduleId))
+        ? 'appliance'
+        : p.moduleId === 'wall-cabinet'
+          ? 'upper'
+          : 'base'
     return { key: p.id || `${p.wall}-${i}`, x, y, w, h, kind }
   })
   // کابینت‌های هوایی اول رسم می‌شوند؛ در نقشه‌ی از بالا روی زمینی‌ها می‌افتند

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { leftEdge, isFromRight, plinthLift, offsetForLeft, actualBottom, validatePlacement, boxInsertShapes, boxPanels, hasFridgeFrame, isExtraPanel } from '../lib/layout.js'
-import { isCabinetModule, cabinetPieces, blindInfo, BLIND_SIDES } from '../lib/cabinet.js'
+import { leftEdge, isFromRight, plinthLift, offsetForLeft, actualBottom, validatePlacement, boxInsertShapes, boxPanels, hasFridgeFrame, isExtraPanel, isCoffeeBar } from '../lib/layout.js'
+import { isCabinetModule, cabinetPieces, blindInfo, BLIND_SIDES, coffeeInsertShapes } from '../lib/cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece } from '../lib/curve.js'
 import { MARKER_STYLE, markerHex } from '../lib/hardware.js'
 import { num } from '../lib/format.js'
@@ -11,6 +11,7 @@ import { zoomAt, zoomBy, panBy, isFitted, zoomLevel, viewBoxOf, ZOOM_STEP } from
 import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX } from '../lib/snap.js'
 import HardwareLegend from './HardwareLegend.jsx'
 import MapControls from './MapControls.jsx'
+import { hasCustomGeometry, frontProjection } from '../lib/sketchupBridge.js'
 
 const SHELF_COLOR = '#94a3b8'
 const FRONT_COLOR = '#e2e8f0'
@@ -273,6 +274,14 @@ export default function LayoutPreview({
   const [drag, setDrag] = useState(null)
   // کادر دید پایه (کل نقشه) و کادر زوم/پیمایش کاربر؛ null یعنی نقشه‌ی کامل
   const baseView = useMemo(() => ({ x: 0, y: 0, w: viewWidth, h: viewHeight }), [viewWidth, viewHeight])
+  // نمای دوبعدی جلو از هندسه‌ی دستی اسکچ‌آپ (فقط یونیت‌هایی که هندسه‌ی برگشتی دارند)
+  const customProjections = useMemo(() => {
+    const map = new Map()
+    placements.forEach((p) => {
+      if (hasCustomGeometry(p)) map.set(p.id, frontProjection(p.customGeometry.pieces))
+    })
+    return map
+  }, [placements])
   const [view, setView] = useState(null)
   const [panMode, setPanMode] = useState(false)
   const shownView = view || baseView
@@ -642,6 +651,7 @@ export default function LayoutPreview({
           {placements.map((p) => {
             const selected = p.id === selectedId
             const dragging = Boolean(drag && drag.id === p.id)
+            const custom = dragging ? null : customProjections.get(p.id) || null
             // در طول درگ، همین ماژول با موقعیت و ابعاد پیشنهادی رسم می‌شود
             const q = dragging ? { ...p, ...drag.ghost } : p
             const x = dragging ? drag.ghost.left : leftEdge(p, wallLength)
@@ -658,8 +668,11 @@ export default function LayoutPreview({
             const shapeBox = { ...q, offset: offsetForLeft(x, wall, wallLength, q.width) }
             // باکس ظرفشویی/لباسشویی بین دو کابینت بغل و سقف ندارد، پس فضای داخلی تمام‌عرض است
             const panels = boxPanels({ walls: { [wall]: wallLength }, placements }, shapeBox)
-            // لوازم داخل باکس: ماژول دوطبقه‌ی باکس فر دو تکه دارد (فر پایین، ماکروویو بالا)
-            const insides = boxInsertShapes(shapeBox, wallLength, bodyThickness, panels, ties)
+            // لوازم داخل باکس: ماژول دوطبقه‌ی باکس فر دو تکه دارد (فر پایین، ماکروویو بالا)؛
+            // کافی بار لوازمش را با ابعاد واقعی داخل نیچ نشان می‌دهد
+            const insides = isCoffeeBar(q.moduleId)
+              ? coffeeInsertShapes(shapeBox, wallLength, bodyThickness, panels)
+              : boxInsertShapes(shapeBox, wallLength, bodyThickness, panels, ties)
             // قاب نمای «باکس یخچال با قاب»: همان فریم سه‌طرفه‌ی سه‌بعدی در نمای روبه‌رو
             const frame = hasFridgeFrame(q.moduleId) ? fridgeFrameGeometry(q.width, q.height, frameProfile) : null
             // نمایش قوس خمیدگی و کنج گرد در نمای دوبعدی
@@ -678,6 +691,40 @@ export default function LayoutPreview({
                 onPointerDown={(event) => startDrag(event, p, 'move', x, base)}
                 style={{ cursor: onPlacementChange ? 'grab' : 'pointer', opacity: dragging ? 0.9 : 1 }}
               >
+                {/* ناحیه‌ی کلیک/درگ: هندسه‌ی دستی زیر pointerEvents="none" است، پس بدون این مستطیل
+                    ماژول‌های دارای هندسه‌ی اسکچ‌آپ در نقشه‌ی دوبعدی قابل انتخاب و جابه‌جایی نیستند */}
+                <rect
+                  x={x}
+                  y={base}
+                  width={Math.max(1, q.width)}
+                  height={Math.max(1, q.height)}
+                  fill="transparent"
+                  stroke="none"
+                  pointerEvents="all"
+                />
+                {custom ? (
+                  <g pointerEvents="none">
+                    {custom.triangles.map((t, i) => (
+                      <polygon
+                        key={`ct-${i}`}
+                        points={`${x + t.pts[0][0]},${base + t.pts[0][1]} ${x + t.pts[1][0]},${base + t.pts[1][1]} ${x + t.pts[2][0]},${base + t.pts[2][1]}`}
+                        fill={t.color}
+                      />
+                    ))}
+                    {custom.edges.map((e, i) => (
+                      <line
+                        key={`ce-${i}`}
+                        x1={x + e[0]}
+                        y1={base + e[1]}
+                        x2={x + e[2]}
+                        y2={base + e[3]}
+                        stroke={selected ? '#60a5fa' : '#94a3b8'}
+                        strokeWidth={selected ? 10 : 4}
+                      />
+                    ))}
+                  </g>
+                ) : (
+                  <>
                 <rect
                   x={x}
                   y={base}
@@ -837,6 +884,8 @@ export default function LayoutPreview({
                       .filter(Boolean)
                       .join(' · ')}
                   </text>
+                )}
+                  </>
                 )}
                 {selected && !dragging && onPlacementChange && (
                   <g>

@@ -230,6 +230,66 @@ export const APPLIANCE_BUILDERS = {
     // خط درز درب
     box(side, W - side, 10, 16, front, D - 6, DARK, MATTE)
   },
+
+  // اسپرسوساز رومیزی: بدنه‌ی استیل، گروپ‌هد و دسته‌ی پرتافیلتر، سینی چکه، نازل بخار و ریل فنجان
+  'coffee-machine': ({ W, H, D, box, cyl }) => {
+    const side = Math.min(16, W * 0.045)
+    const bodyFront = D * 0.72
+    const trayTop = Math.max(36, H * 0.1)
+    const inner = Math.max(20, W - 2 * side)
+    // بدنه‌ی اصلی و پایه‌ها
+    box(side, W - side, 14, H - 30, 0, bodyFront, STEEL, METALLIC)
+    box(side + 4, side + 28, 0, 14, 6, 38, DARK, MATTE)
+    box(W - side - 28, W - side - 4, 0, 14, 6, 38, DARK, MATTE)
+    box(side + 4, side + 28, 0, 14, bodyFront - 38, bodyFront - 4, DARK, MATTE)
+    box(W - side - 28, W - side - 4, 0, 14, bodyFront - 38, bodyFront - 4, DARK, MATTE)
+    // پنل کنترل بالا با نمایشگر و دکمه‌ها
+    box(side, W - side, H - 108, H - 18, bodyFront, D - 12, DARK, SHINY)
+    box(W / 2 - 40, W / 2 + 40, H - 92, H - 44, D - 12, D - 8, GLASS_LIGHT, SHINY)
+    for (let i = 0; i < 3; i++) cyl(side + 30 + i * 34, H - 66, D - 10, 11, 10, 'depth', METAL, SHINY)
+    // ریل نگه‌دارنده‌ی فنجان روی سقف
+    box(side, side + 8, H - 30, H - 6, 12, bodyFront - 12, METAL, METALLIC)
+    box(W - side - 8, W - side, H - 30, H - 6, 12, bodyFront - 12, METAL, METALLIC)
+    box(side, W - side, H - 30, H - 6, 12, 20, METAL, METALLIC)
+    box(side, W - side, H - 30, H - 6, bodyFront - 20, bodyFront - 12, METAL, METALLIC)
+    // گروپ‌هد و دسته‌ی پرتافیلتر (وسط بدنه، رو به جلو)
+    const gu = W * 0.42
+    box(gu - inner * 0.16, gu + inner * 0.16, H * 0.46, H * 0.58, bodyFront, bodyFront + 26, STEEL_DARK, METALLIC)
+    cyl(gu, H * 0.52, bodyFront + 30, 30, 22, 'depth', STEEL, METALLIC)
+    box(gu - 12, gu + 12, H * 0.5, H * 0.54, bodyFront + 40, bodyFront + 118, DARK, MATTE)
+    // نازل بخار (سمت راست) و لوله‌ی آن
+    cyl(W - side - 26, H * 0.34, bodyFront + 22, 8, H * 0.26, 'y', METAL, SHINY)
+    cyl(W - side - 26, H * 0.2, bodyFront + 22, 15, 44, 'depth', METAL, SHINY)
+    // سینی چکه با توری و فنجان روی آن
+    box(side - 4, W - side + 4, 8, trayTop, bodyFront, D - 2, DARK, MATTE)
+    box(side + 4, W - side - 4, trayTop, trayTop + 6, bodyFront + 6, D - 8, STEEL_DARK, METALLIC)
+    for (let i = 0; i < 5; i++) {
+      const u0 = side + 18 + (i * (W - 2 * side - 36)) / 4
+      box(u0 - 4, u0 + 4, trayTop + 6, trayTop + 10, bodyFront + 8, D - 10, METAL, METALLIC)
+    }
+    cyl(gu + inner * 0.16, trayTop + 10, bodyFront + (D - bodyFront) * 0.5, 24, 54, 'y', WHITE, MATTE)
+    box(gu + inner * 0.16 + 20, gu + inner * 0.16 + 34, trayTop + 26, trayTop + 54, bodyFront + (D - bodyFront) * 0.5, bodyFront + (D - bodyFront) * 0.5 + 12, WHITE, MATTE)
+  },
+
+  // آسیاب قهوه: بدنه‌ی باریک، هاپر لوبیای تیره، دهانه‌ی خروجی و فورک پرتافیلتر
+  'coffee-grinder': ({ W, H, D, box, cyl }) => {
+    const side = Math.min(12, W * 0.08)
+    const bodyFront = D * 0.66
+    box(side, W - side, 10, H * 0.56, 0, bodyFront, STEEL_DARK, MATTE)
+    box(side + 4, side + 24, 0, 10, 8, 34, DARK, MATTE)
+    box(W - side - 24, W - side - 4, 0, 10, 8, 34, DARK, MATTE)
+    box(side + 10, W - side - 10, 10, 16, bodyFront - 30, bodyFront - 6, DARK, MATTE)
+    // هاپر لوبیا و درپوش
+    box(side + 10, W - side - 10, H * 0.56, H - 16, 8, bodyFront - 12, GLASS, SHINY)
+    box(side + 2, W - side - 2, H - 18, H - 4, 4, bodyFront - 8, DARK, MATTE)
+    // دهانه‌ی خروجی و فورک نگه‌دارنده‌ی پرتافیلتر
+    box(W / 2 - 26, W / 2 + 26, H * 0.5, H * 0.56, bodyFront, D - 10, STEEL_DARK, METALLIC)
+    box(W / 2 - 42, W / 2 - 30, H * 0.38, H * 0.44, bodyFront + 8, D - 4, METAL, METALLIC)
+    box(W / 2 + 30, W / 2 + 42, H * 0.38, H * 0.44, bodyFront + 8, D - 4, METAL, METALLIC)
+    // درجه‌ی تنظیم آسیاب و کلید
+    cyl(side + 26, H * 0.3, bodyFront, 15, 12, 'depth', METAL, SHINY)
+    box(W / 2 - 18, W / 2 + 18, H * 0.2, H * 0.26, bodyFront, bodyFront + 5, DARK, SHINY)
+  },
 }
 
 export function buildAppliance(kind, api) {

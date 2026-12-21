@@ -8,6 +8,16 @@ import ErrorBoundary from './ErrorBoundary.jsx'
 import { MATERIAL_LABELS } from '../lib/parts.js'
 import { GRAIN_OPTIONS } from '../lib/sheets.js'
 import { downloadDae } from '../lib/exportDae.js'
+import {
+  buildSketchupModel,
+  sketchupModelJson,
+  parseSketchupEdits,
+  applySketchupEdits,
+  removeCustomGeometry,
+  customGeometryUnits,
+  downloadTextFile,
+} from '../lib/sketchupBridge.js'
+import sketchupScript from '../../sketchup/chideman_sketchup.rb?raw'
 import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE } from '../lib/storage.js'
 import { arcDescriptor } from '../lib/curve.js'
 import { bandMeters, canonicalEdges, edgeLabel } from '../lib/nesting.js'
@@ -341,6 +351,7 @@ export default function View3D({
   plinthSheet,
   crownSheet,
   onEditPlacement,
+  onLayoutChange = () => {},
   hardwareMarks = [],
   bodyColor = '',
   facadeColor = '',
@@ -590,12 +601,14 @@ export default function View3D({
     onPartsChange(parts.filter((p) => p.id !== id))
   }
 
-  // خروجی DAE برای اسکچ‌آپ: کل مدل ساخته می‌شود (دیوارهای پنهان‌شده‌ی دوربین هم می‌آیند)
-  // و فایل با واحد متر و محور Z بالا ذخیره می‌شود.
-  function exportDae() {
+  const skpInputRef = useRef(null)
+  const customUnits = customGeometryUnits(layout)
+
+  // صحنه‌ی کامل مدل برای خروجی‌ها (دیوارهای پنهان‌شده‌ی دوربین هم می‌آیند)
+  function buildFullScene() {
     const engine = engineRef.current
-    if (!engine || !engine.layout) return
-    const content = buildScene(
+    if (!engine || !engine.layout) return null
+    return buildScene(
       engine.layout,
       {},
       engine.bodyThickness,
@@ -613,17 +626,88 @@ export default function View3D({
       engine.ties,
       { backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile },
     )
+  }
+  function disposeScene(content) {
+    content.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose()
+      if (obj.material) obj.material.dispose()
+    })
+  }
+
+  // خروجی DAE برای اسکچ‌آپ: کل مدل ساخته می‌شود و فایل با واحد متر و محور Z بالا ذخیره می‌شود.
+  function exportDae() {
+    const engine = engineRef.current
+    if (!engine || !engine.layout) return
+    const content = buildFullScene()
+    if (!content) return
     const names = Object.fromEntries(engine.layout.placements.map((pl) => [pl.id, pl.name]))
     const size = downloadDae(content, projectName ? `${projectName}-3d` : 'cabinet-3d', {
       title: projectName || 'cabinet',
       names,
     })
     // هندسه و جنس‌های موقتی همین خروجی آزاد می‌شوند
-    content.traverse((obj) => {
-      if (obj.geometry) obj.geometry.dispose()
-      if (obj.material) obj.material.dispose()
-    })
+    disposeScene(content)
     setExportInfo(`فایل DAE ساخته شد (${Math.max(1, Math.round(size / 1024))} کیلوبایت).`)
+  }
+
+  // خروجی JSON برای اسکریپت اسکچ‌آپ: هر یونیت با گروه/قطعه‌ها و مختصات محلی
+  function exportSketchupJson() {
+    const engine = engineRef.current
+    if (!engine || !engine.layout) return
+    const content = buildFullScene()
+    if (!content) return
+    const names = Object.fromEntries(engine.layout.placements.map((pl) => [pl.id, pl.name]))
+    const model = buildSketchupModel(engine.layout, content, { title: projectName || 'cabinet', names })
+    disposeScene(content)
+    const size = downloadTextFile(projectName ? `${projectName}-sketchup.json` : 'cabinet-sketchup.json', sketchupModelJson(model))
+    setExportInfo(
+      `فایل JSON اسکچ‌آپ ساخته شد (${model.units.length} یونیت، ${Math.max(1, Math.round(size / 1024))} کیلوبایت).`,
+    )
+  }
+
+  // دانلود اسکریپت Ruby اسکچ‌آپ (ورود مدل و خروجی تغییرات)
+  function downloadSketchupScript() {
+    const size = downloadTextFile('chideman_sketchup.rb', sketchupScript, 'text/plain')
+    setExportInfo(`اسکریپت اسکچ‌آپ دانلود شد (${Math.max(1, Math.round(size / 1024))} کیلوبایت).`)
+  }
+
+  // بارگذاری فایل تغییرات اسکچ‌آپ: هندسه‌ی دستی روی همان یونیت‌ها می‌نشیند
+  function importSketchupEdits(event) {
+    const file = event.target.files && event.target.files[0]
+    event.target.value = ''
+    if (!file) return
+    if (!layout) return
+    file
+      .text()
+      .then((text) => {
+        const edits = parseSketchupEdits(text)
+        // هندسه‌ی فعلی چیدمان (همان چیزی که به اسکچ‌آپ داده شده) برای تشخیص یونیت‌های تغییرکرده
+        const content = buildFullScene()
+        if (!content) return
+        const names = Object.fromEntries(layout.placements.map((pl) => [pl.id, pl.name]))
+        const baseline = buildSketchupModel(layout, content, { title: projectName || 'cabinet', names })
+        disposeScene(content)
+        const result = applySketchupEdits(layout, edits, { baseline })
+        const parts = []
+        if (result.applied.length) parts.push(`${result.applied.length} یونیت تغییرکرده اعمال شد`)
+        if (result.unchanged.length) parts.push(`${result.unchanged.length} یونیت بدون تغییر ماند`)
+        if (result.skipped.length) parts.push(`${result.skipped.length} یونیت ناشناخته نادیده گرفته شد`)
+        if (!result.applied.length) {
+          setExportInfo(parts.length ? `هیچ یونیتی تغییر نکرده بود؛ ${parts.join(' · ')}.` : 'یونیتی برای اعمال پیدا نشد.')
+          return
+        }
+        onLayoutChange(result.layout)
+        setExportInfo(`${parts.join(' · ')}.`)
+      })
+      .catch((err) => {
+        setExportInfo(`خطا در بارگذاری فایل اسکچ‌آپ: ${err.message || err}`)
+      })
+  }
+
+  function clearSketchupGeometry(placementId) {
+    if (!layout) return
+    onLayoutChange(removeCustomGeometry(layout, placementId))
+    setExportInfo('هندسه‌ی اسکچ‌آپ این یونیت حذف شد و به حالت پارامتریک برگشت.')
   }
 
   return (
@@ -678,7 +762,42 @@ export default function View3D({
         <button type="button" onClick={exportDae}>
           دانلود خروجی DAE (اسکچ‌آپ)
         </button>
+        <button type="button" onClick={exportSketchupJson}>
+          خروجی JSON برای اسکچ‌آپ
+        </button>
+        <button type="button" onClick={downloadSketchupScript}>
+          دانلود اسکریپت اسکچ‌آپ (.rb)
+        </button>
+        <button type="button" onClick={() => skpInputRef.current && skpInputRef.current.click()}>
+          بارگذاری تغییرات اسکچ‌آپ (JSON)
+        </button>
+        <input
+          ref={skpInputRef}
+          type="file"
+          accept=".json,application/json"
+          style={{ display: 'none' }}
+          onChange={importSketchupEdits}
+        />
       </div>
+      {customUnits.length > 0 && (
+        <div className="card">
+          <p className="hint">
+            یونیت‌هایی که هندسه‌ی آن‌ها از اسکچ‌آپ برگشته (به‌جای قطعات پارامتریک، همان هندسه‌ی دستی نمایش داده
+            می‌شود؛ لیست برش و ابعاد همان حالت پارامتریک می‌ماند):
+          </p>
+          <ul>
+            {customUnits.map((u) => (
+              <li key={u.id}>
+                <strong>{u.name}</strong>
+                <span className="hint"> · {num(u.triangles)} مثلث</span>{' '}
+                <button type="button" className="danger" onClick={() => clearSketchupGeometry(u.id)}>
+                  حذف هندسه‌ی اسکچ‌آپ
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <label className="check">
         <input type="checkbox" checked={showHardware} onChange={(e) => onToggleHardware(e.target.checked)} />
         نمایش یراق‌آلات روی مدل سه‌بعدی (کره‌های رنگی لولا، دستگیره، ریل و پایه)
@@ -686,9 +805,19 @@ export default function View3D({
       <p className="hint">
         در حالت «دیوارها ثابت هستند» همه‌ی دیوارها هنگام چرخش دیده می‌شوند؛ در حالت خودکار دیوار پشت دوربین برای دیدن داخل اتاق پنهان می‌شود.
         خروجی DAE کل مدل را با واحد متر و رنگ قطعات ذخیره می‌کند؛ در اسکچ‌آپ از File → Import → Collada (.dae) باز کنید.
-        هر ماژول یک گروه است و داخل آن هر قطعه (بغل، کف، سقف، پشت، تقسیم طبقه، قفسه، درب، جلوی کشو، کنج گرد) یک
-        کامپوننت/گروه جدا با نام خودش است؛ کلیک روی هر وجه یک درب، همان درب را کامل انتخاب می‌کند و برای رسیدن به کل
-        ماژول یک بار دوبار کلیک کنید.
+        برای گروه‌بندی مطمئن یونیت‌ها و برگرداندن تغییرات، مسیر JSON + اسکریپت اسکچ‌آپ را استفاده کنید:
+        <br />
+        ۱) «خروجی JSON برای اسکچ‌آپ» را بگیرید. ۲) «دانلود اسکریپت اسکچ‌آپ (.rb)» را بگیرید.
+        <br />
+        ۳) در اسکچ‌آپ (دسکتاپ): Extensions → Developer → Ruby Console و بعد
+        <code>load 'مسیر/chideman_sketchup.rb'</code>؛ از منوی Extensions → «چیدمان» → «ورود مدل چیدمان» فایل JSON را
+        باز کنید. هر یونیت یک گروه با نام خودش می‌شود (کابینت زمینی ۱، کابینت هوایی ۱، باکس یخچال و...) و داخلش
+        قطعات (کف، سقف، بغل، درب، ...) گروه‌های جدا دارند.
+        <br />
+        ۴) هر تغییری خواستید بدهید (مثلاً بالای یونیت را قوس دهید) و بعد از همان منو «خروجی تغییرات (JSON)» را
+        بگیرید؛ ۵) این‌جا دکمه‌ی «بارگذاری تغییرات اسکچ‌آپ (JSON)» را بزنید تا همان شکل دقیق روی همان یونیت در
+        چیدمان، نمای سه‌بعدی، نقشه‌ی دوبعدی و نقشه‌ی انفجاری اعمال شود. فقط یونیت‌هایی که واقعاً تغییر کرده‌اند
+        به هندسه‌ی دستی تبدیل می‌شوند؛ بقیه پارامتریک می‌مانند.
         {exportInfo ? ` ${exportInfo}` : ''}
       </p>
 

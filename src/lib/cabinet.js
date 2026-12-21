@@ -1,12 +1,14 @@
 import { createId, DEFAULT_GAPS, DEFAULT_HANDLE_PROFILE, handleProfileOf } from './storage.js'
-import { hasTopPanel, hasBottomPanel, blindInfo } from './layout.js'
+import { hasTopPanel, hasBottomPanel, blindInfo, leftEdge, isCoffeeBar } from './layout.js'
+import { boxInsertDef } from './modules.js'
 import { frontLength } from './curve.js'
 
 // کنج کور در layout.js تعریف شده (برای بررسی هم‌پوشانی)؛ این‌جا برای سازگاری دوباره صادر می‌شود
 export { blindInfo, BLIND_SIDES, DEFAULT_BLIND_WIDTH, MIN_OPEN_WIDTH } from './layout.js'
 
-// کابینت زمینی و هوایی چند طبقه دارند و هر طبقه یکی از حالت‌های درب، کشو، باز یا آب‌چکان را دارد.
-export const CABINET_IDS = ['base-cabinet', 'wall-cabinet']
+// کابینت زمینی، کابینت هوایی و «کافی بار» چند طبقه دارند و هر طبقه یکی از حالت‌های درب،
+// کشو، باز یا آب‌چکان را دارد. کافی بار یونیت ایستاده‌ی قهوه است و نیچ قهوه‌سازش یکی از طبقه‌هاست.
+export const CABINET_IDS = ['base-cabinet', 'wall-cabinet', 'coffee-bar']
 export const MAX_FLOORS = 8
 
 // آب‌چکان فقط برای کابینت هوایی است
@@ -73,7 +75,9 @@ export function handleTypeOf(p) {
 // - کابینت هوایی: درب به اندازه‌ی wallDoorReduction از پایین بدنه پایین‌تر می‌آید (پروفیل L اجرا نمی‌شود)
 export function handleFit(p, profile) {
   const hp = handleProfileOf(profile)
-  const on = handleTypeOf(p) === 'hidden-l'
+  // پروفیل دستگیره‌ی مخفی L فقط برای کابینت زمینی (زیر صفحه) و هوایی (درب کوتاه از پایین) است؛
+  // «کافی بار» یونیت ایستاده است و دستگیره‌اش همیشه روکار می‌ماند.
+  const on = handleTypeOf(p) === 'hidden-l' && !isCoffeeBar(p.moduleId)
   const base = isBaseCabinet(p)
   return {
     ...hp,
@@ -100,6 +104,9 @@ export function createFloor(depth, shelfCount = 0) {
     // `doorCountOf` در نبود مقدار طبقه، همان مقدار ماژول و در نهایت تک‌در را برمی‌گرداند.
     shelfCount: Math.max(0, Math.round(Number(shelfCount) || 0)),
     shelfDepth: defaultDepth,
+    // ارتفاع قفسه‌ها: equal (مساوی، پیش‌فرض) یا custom (دستی: ارتفاع هر فضا از پایین به بالا)
+    shelfHeightMode: 'equal',
+    shelfHeights: [],
     drawerCount: 3,
     drawerDepth: defaultDepth,
     // ارتفاع کشوها: standard (استاندارد) | equal (مساوی) | custom (دستی با اعداد کاربر)
@@ -164,6 +171,80 @@ export function floorStats(placement) {
   return { floors: floors.length, spaces, doors }
 }
 
+// ---------- کافی بار: طبقات پیش‌فرض و نیچ قهوه‌ساز ----------
+// طبقات پیش‌فرض «کافی بار»: طبقه‌ی پایین کشوی ۳تایی (کپسول و لوازم) و طبقه‌ی بالا نیچ بازِ
+// علامت‌خورده به‌عنوان «نیچ کافی بار» (قهوه‌ساز داخل آن می‌نشیند).
+export function createCoffeeFloors(depth) {
+  const drawers = { ...createFloor(depth), mode: 'drawer', drawerCount: 3 }
+  const niche = { ...createFloor(depth), mode: 'open', shelfCount: 0, coffee: true }
+  return [drawers, niche]
+}
+
+// شماره‌ی طبقه‌ی «نیچ کافی بار»: طبقه‌ای که `coffee: true` دارد و باز یا درب‌دار است؛
+// اگر علامت‌خورده نبود اولین طبقه‌ی باز، و در نهایت بالاترین طبقه‌ی باز/درب‌دار.
+export function coffeeNicheFloorIndex(p) {
+  const floors = floorsOf(p)
+  if (!floors.length) return -1
+  const usable = (f) => f.mode === 'open' || f.mode === 'door'
+  const marked = floors.findIndex((f) => f.coffee && usable(f))
+  if (marked >= 0) return marked
+  const open = floors.findIndex((f) => f.mode === 'open')
+  if (open >= 0) return open
+  for (let i = floors.length - 1; i >= 0; i--) if (usable(floors[i])) return i
+  return floors.length - 1
+}
+
+// فضای نیچ کافی بار در مختصات نقشه/اتاق (مثل boxCavity): { floorIndex, floor, shelves, left, width, bottom, height, depth }.
+// دستگاه داخل نیچ روی کف همان طبقه (یا پایین‌ترین فضای زیر اولین قفسه) می‌نشیند.
+// حاشیه‌ی امن ۱۰mm همان BOX_INSERT_CLEARANCE است.
+export const COFFEE_INSERT_CLEARANCE = 10
+// فاصله‌ی جلوی دستگاه از لبه‌ی جلوی یونیت (mm) — دستگاه کمی عقب‌تر از لبه می‌ایستد
+export const COFFEE_INSERT_FRONT_GAP = 30
+
+export function coffeeNicheSpace(p, wallLength, t = 18, panels = null) {
+  if (!isCoffeeBar(p && p.moduleId)) return null
+  const panel = Number(t) > 0 ? Number(t) : 18
+  const W = Math.max(1, Number(p.width) || 0)
+  const D = Math.max(1, Number(p.depth) || 0)
+  const floors = floorsOf(p)
+  const index = coffeeNicheFloorIndex(p)
+  const floor = floors[index] || floors[floors.length - 1]
+  const bands = floorBands(p, panel)
+  const band = bands[index] || bands[bands.length - 1]
+  const shelves = floor.mode === 'drawer' ? 0 : shelfCountOf(floor)
+  const bandHeight = Math.max(1, band.v1 - band.v0)
+  // دستگاه در پایین‌ترین فضای زیر اولین قفسه می‌نشیند (ارتفاع فضا از shelfSpaceHeights؛
+  // مساوی یا دستی — همان قاعده‌ای که cabinetPieces قفسه‌ها را می‌چیند)
+  const height = shelves > 0 ? shelfSpaceHeights(floor, bandHeight, panel)[0] : bandHeight
+  const side = panels && panels.sides === false ? 0 : panel
+  return {
+    floorIndex: index,
+    floor,
+    shelves,
+    left: leftEdge(p, wallLength) + side,
+    width: Math.max(1, W - 2 * side),
+    bottom: (Number(p.elevation) || 0) + band.v0,
+    height,
+    depth: D,
+  }
+}
+
+// پیکر لوازم داخل نیچ کافی بار با ابعاد واقعی خود لوازم (برخلاف باکس‌ها که مدل تا اندازه‌ی باکس
+// کشیده می‌شود)؛ نزدیک لبه‌ی جلوی نیچ می‌ایستد و اگر جا نشود چک‌لیست هشدار می‌دهد.
+export function coffeeInsertShapes(p, wallLength, t = 18, panels = null) {
+  if (!isCoffeeBar(p && p.moduleId)) return []
+  const def = boxInsertDef(p)
+  if (!def || !def.width || !def.height) return []
+  const space = coffeeNicheSpace(p, wallLength, t, panels)
+  if (!space) return []
+  const width = Math.max(1, Number(def.width) || 0)
+  const height = Math.max(1, Number(def.height) || 0)
+  const depth = Math.min(Math.max(1, Number(def.depth) || 0), Math.max(1, space.depth - COFFEE_INSERT_CLEARANCE))
+  const left = space.left + Math.max(0, (space.width - width) / 2)
+  const setback = (Number(p.setback) || 0) + Math.max(0, space.depth - depth - COFFEE_INSERT_FRONT_GAP)
+  return [{ moduleId: def.id, name: def.name, left, bottom: space.bottom, width, height, depth, setback }]
+}
+
 // آیا طبقه‌ی آب‌چکان است؟ (آب‌چکان کف ندارد تا آب به پایین بچکد)
 export function isDrainer(f) {
   return Boolean(f && f.mode === 'drainer')
@@ -194,19 +275,46 @@ export function drawerHeightMode(floor) {
 // دقیقاً ۱۴۰ + ۲۸۰ + ۲۸۰ می‌شود (استاندارد رایج کشوی زمینی).
 // custom: اعداد کاربر به عنوان ارتفاع واقعی گرفته می‌شود؛ اگر جمعشان کمتر از فضا باشد اختلاف
 // به کشوی پایینی اضافه و اگر بیشتر باشد نسبتاً کوچک می‌شود، تا همیشه کل فضا پر شود.
+// پر کردن دستی از ابتدای آرایه (برای کشوها از بالا به پایین و برای فضاهای قفسه از پایین به بالا):
+// هر عدد ورودی تا جایی که برای بقیه جا بماند پذیرفته می‌شود (سقف هر خانه = باقیمانده منهای
+// کمترین ارتفاع بقیه)، پس هیچ‌وقت «خودکار کوچک» نمی‌شود و عدد کاربر سر جایش می‌ماند؛
+// آخرین خانه همیشه باقیمانده است تا جمع دقیقاً total شود. اگر هیچ عدد معتبری در خانه‌های
+// قابل‌ویرایش نبود، fallback (تقسیم مساوی) برمی‌گردد.
+function fillCustomHeights(raw, n, total, minRaw, fallback) {
+  const T = Math.max(n, Number(total) || 0)
+  if (n <= 1) return [T]
+  const list = Array.isArray(raw) ? raw : []
+  if (!list.slice(0, n - 1).some((v) => Number(v) > 0)) return fallback()
+  const minEach = Math.max(1, Math.min(minRaw, Math.floor(T / n)))
+  const out = []
+  let used = 0
+  for (let k = 0; k < n - 1; k++) {
+    const want = Math.max(minEach, Math.round(Number(list[k]) || 0))
+    const cap = Math.max(minEach, T - used - minEach * (n - 1 - k))
+    const take = Math.min(want, cap)
+    out.push(take)
+    used += take
+  }
+  out.push(T - used)
+  return out
+}
+
+// تقسیم مساوی صحیح (جمع خروجی دقیقاً total)
+function evenHeights(total, n) {
+  const out = []
+  let used = 0
+  for (let k = 0; k < n - 1; k++) {
+    out.push(Math.floor(total / n))
+    used += out[k]
+  }
+  out.push(total - used)
+  return out
+}
+
 export function drawerFrontHeights(floor, bandHeight, count) {
   const n = Math.max(1, Math.round(Number(count != null ? count : floor && floor.drawerCount) || 1))
   const H = Math.max(n, Number(bandHeight) || 0)
-  const even = (total) => {
-    const out = []
-    let used = 0
-    for (let k = 0; k < n - 1; k++) {
-      out.push(Math.floor(total / n))
-      used += out[k]
-    }
-    out.push(total - used)
-    return out
-  }
+  const even = (total) => evenHeights(total, n)
   const standard = () => {
     if (n === 1) return [H]
     // کشوی بالایی از میانگین بیشتر نشود (طبقه‌های کوتاه)
@@ -226,22 +334,63 @@ export function drawerFrontHeights(floor, bandHeight, count) {
   if (mode === 'equal') return even(H)
   if (mode !== 'custom') return standard()
 
-  const raw = Array.isArray(floor && floor.drawerHeights) ? floor.drawerHeights : []
-  const list = []
-  for (let k = 0; k < n; k++) {
-    const v = Math.round(Number(raw[k]) || 0)
-    list.push(v >= DRAWER_MIN_FRONT ? v : DRAWER_MIN_FRONT)
+  return fillCustomHeights(floor && floor.drawerHeights, n, H, DRAWER_MIN_FRONT, () => even(H))
+}
+
+// ---------- ارتفاع قفسه‌ها ----------
+// مثل ارتفاع دستی کشوها، برای طبقه‌های قفسه‌دار (درب/باز) هم می‌شود ارتفاع فضاهای قفسه‌بندی را
+// دستی داد. تعداد فضاها = تعداد قفسه + ۱ و ترتیب آرایه از **پایین به بالا** است.
+export const SHELF_HEIGHT_MODES = [
+  { id: 'equal', label: 'مساوی' },
+  { id: 'custom', label: 'دستی' },
+]
+// کم‌ترین ارتفاع معتبر هر فضای قفسه (mm)
+export const SHELF_MIN_SPACE = 40
+
+export function shelfHeightMode(floor) {
+  return floor && floor.shelfHeightMode === 'custom' ? 'custom' : 'equal'
+}
+
+// ارتفاع خالی هر فضای بین قفسه‌ها (از پایین به بالا) که جمعشان با ضخامت قفسه‌ها دقیقاً
+// برابر ارتفاع فضای طبقه (bandHeight) است.
+// equal: همان تقسیم مساوی قبلی — مرکز قفسه‌ی k در (k+1)*H/(shelves+1)؛ پس فضای پایین/بالا
+//        به اندازه‌ی نصف ضخامت قفسه از فضاهای میانی بزرگ‌تر است.
+// custom: اعداد کاربر از پایین به بالا؛ هر ورودی تا جایی که برای بقیه جا بماند پذیرفته می‌شود
+//         و فضای **بالایی** همیشه باقیمانده است (پس فضای دستگاه/نیچ پایین دست‌نخورده می‌ماند
+//         و هیچ عددی خودکار کوچک نمی‌شود). اگر ورودی معتبری نباشد تقسیم مساوی می‌آید.
+export function shelfSpaceHeights(floor, bandHeight, thickness = 18) {
+  const t = Math.max(0, Number(thickness) || 0)
+  const shelves = shelfCountOf(floor)
+  const H = Math.max(1, Number(bandHeight) || 0)
+  if (shelves <= 0) return [H]
+  const n = shelves + 1
+  const pitch = H / n
+  const even = Array.from({ length: n }, (_, k) => Math.max(1, k === 0 || k === n - 1 ? pitch - t / 2 : pitch - t))
+  if (shelfHeightMode(floor) !== 'custom') return even
+  const clear = Math.max(n, H - shelves * t)
+  return fillCustomHeights(floor && floor.shelfHeights, n, clear, SHELF_MIN_SPACE, () => evenHeights(clear, n))
+}
+
+// مرکز هر قفسه از کف همان طبقه (mm)؛ خروجی آرایه‌ای به طول تعداد قفسه‌ها.
+// equal: دقیقاً فرمول قبلی (k+1)*H/(shelves+1) — پس چیدمان قفسه‌های مساوی عوض نمی‌شود.
+// custom: از روی ارتفاع فضاهای دستی؛ مرکز قفسه‌ی k = مجموع فضاهای پایین‌تر + ضخامت قفسه‌های زیرش + t/2
+export function shelfPositions(floor, bandHeight, thickness = 18) {
+  const t = Math.max(0, Number(thickness) || 0)
+  const shelves = shelfCountOf(floor)
+  const H = Math.max(1, Number(bandHeight) || 0)
+  if (shelves <= 0) return []
+  if (shelfHeightMode(floor) !== 'custom') {
+    return Array.from({ length: shelves }, (_, k) => ((k + 1) * H) / (shelves + 1))
   }
-  const sum = list.reduce((a, b) => a + b, 0)
-  if (sum > H) {
-    // بیشتر از فضای موجود: نسبتاً کوچک می‌شود تا کل فضا پر شود
-    const scaled = list.map((v) => Math.max(1, Math.floor((v * H) / sum)))
-    const used = scaled.reduce((a, b) => a + b, 0)
-    scaled[scaled.length - 1] += H - used
-    return scaled
+  const spaces = shelfSpaceHeights(floor, H, t)
+  const out = []
+  let y = 0
+  for (let k = 0; k < shelves; k++) {
+    y += spaces[k] + t / 2
+    out.push(y)
+    y += t / 2
   }
-  list[list.length - 1] += H - sum // اختلاف به کشوی پایینی می‌رسد
-  return list
+  return out
 }
 
 // ---------- جعبه‌ی کشو ----------
@@ -385,9 +534,12 @@ export function cabinetPieces(p, t, gaps = DEFAULT_GAPS, profile = DEFAULT_HANDL
 
     const shelfDepth = Math.min(f.shelfDepth, D - t)
     const shelves = f.mode === 'drawer' ? 0 : shelfCountOf(f)
-    for (let k = 0; k < shelves; k++) {
-      const y = v0 + ((k + 1) * floorHeight) / (shelves + 1)
-      pieces.push({ kind: 'shelf', u: [t, W - t], v: [y - t / 2, y + t / 2], w: [t, t + shelfDepth], len: cutLen(t, W - t), wid: shelfDepth, material: 'body' })
+    if (shelves > 0) {
+      // جای قفسه‌ها از shelfPositions می‌آید: مساوی (فرمول قبلی) یا دستی
+      shelfPositions(f, floorHeight, t).forEach((offset) => {
+        const y = v0 + offset
+        pieces.push({ kind: 'shelf', u: [t, W - t], v: [y - t / 2, y + t / 2], w: [t, t + shelfDepth], len: cutLen(t, W - t), wid: shelfDepth, material: 'body' })
+      })
     }
 
     if (f.mode === 'door') {

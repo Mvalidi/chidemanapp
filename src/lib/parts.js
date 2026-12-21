@@ -38,6 +38,62 @@ export const MATERIAL_LABELS = {
   crown: 'ورق تاج',
 }
 
+// ---------- قطعه‌های تازه‌ی هندسه‌ی دستی (اسکچ‌آپ) ----------
+// هندسه‌ی دستی هر یونیت همه‌ی قطعه‌هایش را دارد. قطعه‌های اصلی همان ردیف‌های پارامتریک بالا هستند و
+// نباید دوباره در لیست برش بیایند؛ ولی اگر کاربر در اسکچ‌آپ قطعه‌ی تازه‌ای به یونیت اضافه کند (که
+// هم‌نام یا هم‌ابعاد هیچ ردیف پارامتریکی نیست) باید مثل بقیه‌ی قطعه‌ها در لیست برش، ریز قطعات
+// یونیت، برچسب‌ها و پیش‌فاکتور ردیف داشته باشد.
+const PIECE_TIE_NAMES = new Set([
+  'قید جلو',
+  'قید عقب بالا',
+  'قید عقب پایین',
+  'قید میانی جلو',
+  'قید میانی عقب',
+  'قید بالا جلو',
+  'قید بالا عقب',
+])
+
+// نام قطعه‌ی خروجی اسکچ‌آپ و نام ردیف پارامتریک یکی نیستند (مثلاً «بغل چپ» و «بغل سمت چپ»)؛
+// شماره‌ی انتهایی هم که برای یکتا کردن نام‌های تکراری اضافه می‌شود در مقایسه نادیده گرفته می‌شود.
+function customPieceNameKey(name) {
+  let s = String(name || '').trim()
+  if (!s) return ''
+  s = s.replace(/\s+[۰-۹0-9]+$/, '')
+  if (s === 'بغل چپ') return 'بغل سمت چپ'
+  if (s === 'بغل راست') return 'بغل سمت راست'
+  // در سه‌بعدی جلوی ماژول‌های غیرکابینتی «نما» است و در لیست برش «درب»
+  if (s === 'نما') return 'درب'
+  if (PIECE_TIE_NAMES.has(s) || s.startsWith('قید')) return 'قید'
+  // قاب یخچال در سه‌بعدی سه قطعه است (چپ/بالا/راست) ولی در لیست برش هر ضلع با مهار داخلی‌اش
+  // جدا می‌آید؛ برای جور شدن نام‌ها هر دو را یک خانواده می‌گیریم.
+  if (s.startsWith('قاب یخچال')) return 'قاب یخچال'
+  // کنج گرد: در سه‌بعدی یک قطعه‌ی «گوشه‌ی گرد» است و در لیست برش «کنج گرد صاف/کمان»
+  if (s === 'گوشه‌ی گرد' || s.startsWith('کنج گرد')) return 'کنج گرد'
+  return s
+}
+
+// ابعاد ورق از جعبه‌ی محیطی قطعه (مختصات محلی u,v,w به میلی‌متر): دو ضلع بزرگ طول و عرض و
+// ضلع کوچک ضخامت است.
+function pieceBoardBox(piece) {
+  const min = [Infinity, Infinity, Infinity]
+  const max = [-Infinity, -Infinity, -Infinity]
+  ;(Array.isArray(piece && piece.meshes) ? piece.meshes : []).forEach((m) => {
+    const v = Array.isArray(m && m.vertices) ? m.vertices : []
+    for (let i = 0; i + 2 < v.length; i += 3) {
+      for (let a = 0; a < 3; a++) {
+        const val = Number(v[i + a])
+        if (!Number.isFinite(val)) continue
+        if (val < min[a]) min[a] = val
+        if (val > max[a]) max[a] = val
+      }
+    }
+  })
+  if (!Number.isFinite(min[0]) || !Number.isFinite(min[1]) || !Number.isFinite(min[2])) return null
+  const ext = [max[0] - min[0], max[1] - min[1], max[2] - min[2]].sort((a, b) => b - a)
+  if (ext[0] < 2 || ext[1] < 2) return null
+  return { length: Math.round(ext[0]), width: Math.round(ext[1]), thickness: Math.round(ext[2]) }
+}
+
 // قطعات هر ماژول ساخته‌شده از روی چیدمان. قاعده‌ها همان قاعده‌ی نمای سه‌بعدی است:
 // - دو بغل کامل‌ارتفاع؛ کف و سقف «بین» بغل‌ها (کابینت زمینی سقف ندارد، باکس یخچال کف ندارد)
 // - پشت «بین» کف و سقف و داخل بدنه
@@ -216,6 +272,66 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     } else if (pm.hasFront) {
       row('درب', height, Math.max(1, frontLength(pm, 0, width)), 1, 'facade', true)
     }
+  })
+
+  // قطعه‌های تازه‌ی هندسه‌ی دستی: هر قطعه‌ی خروجی اسکچ‌آپ که با ردیف‌های پارامتریک همین یونیت
+  // (اول با نام و alias، بعد با ابعاد ورق) جور نشود، قطعه‌ی جدیدی است که کاربر در اسکچ‌آپ
+  // اضافه کرده و ردیف برش خودش را می‌گیرد.
+  layout.placements.forEach((pm) => {
+    const pieces = pm && pm.customGeometry && Array.isArray(pm.customGeometry.pieces) ? pm.customGeometry.pieces : null
+    if (!pieces || !pieces.length) return
+    const slots = []
+    parts.forEach((r) => {
+      if (r.sourceId !== pm.id) return
+      const qty = Math.max(1, Math.round(Number(r.quantity) || 1))
+      for (let i = 0; i < qty; i++) {
+        slots.push({
+          key: customPieceNameKey(r.partName),
+          length: Number(r.length) || 0,
+          width: Number(r.width) || 0,
+          used: false,
+        })
+      }
+    })
+    // یونیتی که هیچ ردیف پارامتریکی ندارد (لوازم خانگی مثل هود، فر، سینک) قطعه‌ی برشی ندارد
+    if (!slots.length) return
+    const near = (a, b) => Math.abs(a - b) <= 2
+    pieces.forEach((pc) => {
+      const name = String((pc && pc.name) || '').trim() || 'قطعه‌ی اضافه'
+      // بدنه/نمای لوازم خانگی داخل باکس‌ها (پیشوند «نام لوازم · ») قطعه‌ی ورق/برش نیست
+      if (name.includes(' · ')) return
+      // پنل کنج کور عمداً در لیست برش نمی‌آید (فقط در سه‌بعدی و هاشور دوبعدی دیده می‌شود)
+      if (name === 'پنل کنج کور') return
+      const key = customPieceNameKey(name)
+      let slot = slots.find((s) => !s.used && s.key === key)
+      const box = pieceBoardBox(pc)
+      if (!slot && box) {
+        const big = Math.max(box.length, box.width)
+        const small = Math.min(box.length, box.width)
+        slot = slots.find(
+          (s) => !s.used && near(Math.max(s.length, s.width), big) && near(Math.min(s.length, s.width), small),
+        )
+      }
+      if (slot) {
+        slot.used = true
+        return
+      }
+      if (!box) return
+      const material = /درب|جلوی کشو|نما|کنج کور/.test(name) ? 'facade' : /پشت/.test(name) ? 'back' : 'body'
+      const sheetId = { body: pm.bodySheetId, facade: pm.facadeSheetId, back: pm.backSheetId }[material] || null
+      parts.push({
+        id: createId(),
+        moduleName: pm.name,
+        sourceId: pm.id,
+        partName: name,
+        length: box.length,
+        width: box.width,
+        quantity: 1,
+        material,
+        sheetId,
+        grain: 'none',
+      })
+    })
   })
 
   // تاج: نوار بالای کابینت‌های هوایی هر دیوار (طول × ارتفاع تاج)

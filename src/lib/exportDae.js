@@ -198,6 +198,15 @@ export function sceneToDae(root, { title = 'model', names = {} } = {}) {
     nodes.push(
       `<node id="module-${mi}" name="${esc(moduleName)}" type="NODE">${childNodes.join('')}</node>`,
     )
+    // یونیت هم مثل قطعه‌ها در کتابخانه تعریف و در صحنه نمونه می‌شود؛ این‌طور در اسکچ‌آپ
+    // یک گروه بیرونی به نام یونیت داریم که با دوبار کلیک واردش می‌شویم و قطعاتش را جدا می‌بینیم.
+    const unitLibId = `unitlib-${mi}`
+    libraryNodes.push(
+      `<node id="${unitLibId}" name="${esc(moduleName)}" type="NODE">${childNodes.join('')}</node>`,
+    )
+    nodes[nodes.length - 1] =
+      `<node id="module-${mi}" name="${esc(moduleName)}" type="NODE">` +
+      `<instance_node url="#${unitLibId}"/></node>`
   })
 
   const now = new Date().toISOString()

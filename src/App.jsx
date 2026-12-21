@@ -26,6 +26,7 @@ import { createDefaultLayout, renumberPlacements, syncLayout } from './lib/layou
 import { generateParts, mergeParts, DEFAULT_BODY_THICKNESS } from './lib/parts.js'
 import { hardwareRows, hardwareMarkers } from './lib/hardware.js'
 import { buildSheetMap } from './lib/sheets.js'
+import { repairLegacyCustomGrooves } from './lib/sketchupBridge.js'
 import { nowMs, clockText } from './lib/format.js'
 import { readNavCollapsed, saveNavCollapsed } from './lib/theme.js'
 import { cncMeters } from './lib/cnc.js'
@@ -376,7 +377,9 @@ export default function App() {
     const project = data.projects.find((p) => p.id === projectId)
     if (!project) return
     const current = normalizeProject(project).layout
-    const layout = renumberPlacements(current)
+    const renumbered = renumberPlacements(current)
+    // هندسه‌ی دستی قدیمی: شیارِ بغل/کف که از نسخه‌ی قبل روی دیوار قرینه جلوی پنل افتاده بود به پشت برمی‌گردد
+    const layout = repairLegacyCustomGrooves(renumbered)
     const patch = {}
     if (layout !== current) patch.layout = layout
     // پروژه‌های ساخته‌شده با نسخه‌ی قبلی: ردیف‌های کشو یک بار از نو ساخته می‌شوند تا جعبه‌ی هر
@@ -542,6 +545,7 @@ export default function App() {
       plinthSheet: data.plinthSheet,
       crownSheet: data.crownSheet,
       onEditPlacement: openPlacementInLayout,
+      onLayoutChange: applyLayout,
       hardwareMarks: marks3d,
       showHardware: data.showHardwareIn3d !== false,
       onToggleHardware: (show) => update('showHardwareIn3d', show),

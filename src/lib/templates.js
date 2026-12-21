@@ -30,6 +30,9 @@ const OVEN_BOX = 'oven-box'
 const DW_BOX = 'dishwasher-box'
 const WM_BOX = 'washing-machine-box'
 const TALL = 'tall-cabinet'
+// کافی بار و لوازم داخل نیچ آن
+const COFFEE_BAR = 'coffee-bar'
+const COFFEE = 'coffee-machine'
 
 const PLINTH = 100
 const CROWN = 80
@@ -47,6 +50,12 @@ const door = (depth) => [floorOf(depth, { mode: 'door', shelfCount: 1 })]
 const drainer = (depth) => [floorOf(depth, { mode: 'drainer', doorType: 'vertical' })]
 // حفره‌ی باز برای فر/مایکروویو: بدون درب و بدون قفسه
 const cavity = (depth) => [floorOf(depth, { mode: 'open' })]
+// کافی بار: طبقه‌ی پایین کشوی ۳تایی (کپسول و لوازم) و طبقه‌ی بالا نیچ کافی بار؛
+// hidden=true نیچ را پشت درب بالابر (لولا عمودی، درب مخفی) پنهان می‌کند
+const coffeeFloors = (depth, hidden = false) => [
+  floorOf(depth, { mode: 'drawer', drawerCount: 3 }),
+  floorOf(depth, hidden ? { mode: 'door', doorType: 'vertical', doorCount: 1, coffee: true } : { mode: 'open', shelfCount: 0, coffee: true }),
+]
 
 // یک ماژول در جای دقیق. left = لبه‌ی چپ در نمای همان دیوار (mm)
 function unit(wall, wallLength, moduleId, left, over = {}) {
@@ -751,6 +760,57 @@ export const BUILTIN_TEMPLATES = [
             [WALL, 600, { name: 'کابینت هوایی آب‌چکان', floors: drainer }],
           ]),
           unit('front', front, HOOD, 1200, { elevation: 1450, name: 'هود' }),
+        ],
+      }
+    },
+  },
+  {
+    id: 'kitchen-coffee-bar',
+    name: 'آشپزخانه با کافی بار',
+    category: 'kitchen',
+    note: 'دیوار ۲۹۰۰: کافی بار ۸۰۰ با نیچ باز و اسپرسوساز داخلش، بین کابینت‌های زمینی؛ صفحه و پاخور زیر کافی بار بریده می‌شود و بالای کابینت‌ها هوایی و آب‌چکان است.',
+    build() {
+      const front = 2900
+      return {
+        roomHeight: ROOM_HEIGHT,
+        plinth: PLINTH,
+        crown: CROWN,
+        walls: { front },
+        placements: [
+          ...run('front', front, 0, [
+            [BASE, 600, { floors: (d) => drawers(d, 3) }],
+            [COFFEE_BAR, 800, { floors: (d) => coffeeFloors(d), insert: COFFEE }],
+            [BASE, 900, { name: 'کابینت زمینی سینک', floors: door }],
+            [BASE, 600, { floors: (d) => drawers(d, 3) }],
+          ]),
+          unit('front', front, SINK, 1650, { name: 'سینک', width: 500, elevation: 820 }),
+          ...run('front', front, 0, [[WALL, 600, { floors: door }]]),
+          ...run('front', front, 1400, [
+            [WALL, 900, { name: 'کابینت هوایی آب‌چکان', floors: drainer }],
+            [WALL, 600, { floors: door }],
+          ]),
+        ],
+      }
+    },
+  },
+  {
+    id: 'coffee-bar-hidden',
+    name: 'کافی بار مخفی با درب بالابر',
+    category: 'kitchen',
+    note: 'دیوار ۱۴۰۰: کافی بار ۸۰۰ با نیچ پشت درب بالابر (مخفی) و اسپرسوساز داخل آن، کنار کابینت زمینی کشو و کابینت هوایی بالای آن.',
+    build() {
+      const front = 1400
+      return {
+        roomHeight: ROOM_HEIGHT,
+        plinth: PLINTH,
+        crown: CROWN,
+        walls: { front },
+        placements: [
+          ...run('front', front, 0, [
+            [COFFEE_BAR, 800, { floors: (d) => coffeeFloors(d, true), insert: COFFEE }],
+            [BASE, 600, { floors: (d) => drawers(d, 3) }],
+          ]),
+          ...run('front', front, 800, [[WALL, 600, { floors: door }]]),
         ],
       }
     },

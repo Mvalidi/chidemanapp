@@ -1,5 +1,5 @@
 import { cabinetPieces, isCabinetModule, blindInfo, handleTypeOf } from './cabinet.js'
-import { wallsOf, leftEdge, plinthLift, isBuiltModule, EXTRA_PANEL_IDS } from './layout.js'
+import { wallsOf, leftEdge, plinthLift, isBuiltModule, EXTRA_PANEL_IDS, isCoffeeBar } from './layout.js'
 import { HARDWARE_ITEMS, DEFAULT_HARDWARE_RULES } from './hardwareConfig.js'
 
 const round2 = (x) => Math.round(x * 100) / 100
@@ -61,8 +61,8 @@ export function hardwareMarkers(layout, t, rulesIn, profile) {
         push('leveler', u, lift + 15, i % 2 === 0 ? 40 : p.depth - 40),
       )
     }
-    // کمد ایستاده و کمد دیواری روی زمین می‌ایستند و پاخور ندارند؛ مثل کابینت زمینی پایه‌ی تنظیم می‌گیرند
-    if (p.moduleId === 'tall-cabinet' || p.moduleId === 'wardrobe-wall') {
+    // کمد ایستاده و کمد دیواری و «کافی بار» روی زمین می‌ایستند و پاخور ندارند؛ مثل کابینت زمینی پایه‌ی تنظیم می‌گیرند
+    if (p.moduleId === 'tall-cabinet' || p.moduleId === 'wardrobe-wall' || (isCoffeeBar(p.moduleId) && (Number(p.elevation) || 0) <= 5)) {
       spread(rules.levelersPerBase, t + 40, p.width - t - 40).forEach((u, i) =>
         push('leveler', u, lift + 15, i % 2 === 0 ? 40 : p.depth - 40),
       )

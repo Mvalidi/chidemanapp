@@ -1,5 +1,7 @@
-import { useId } from 'react'
-import { leftEdge, plinthLift, crownBands, boxPanels, boxInsertShapes, isBuiltModule, wallLabel, roomGeometry, placementCorners } from '../lib/layout.js'
+import { useId, useMemo } from 'react'
+import { hasCustomGeometry, frontProjection } from '../lib/sketchupBridge.js'
+import { leftEdge, plinthLift, crownBands, boxPanels, boxInsertShapes, isBuiltModule, wallLabel, roomGeometry, placementCorners, isCoffeeBar } from '../lib/layout.js'
+import { coffeeInsertShapes } from '../lib/cabinet.js'
 import { wallBandPoints } from '../lib/room.js'
 import { isApplianceModule } from '../lib/modules.js'
 import { fitLabel } from '../lib/format.js'
@@ -54,6 +56,14 @@ export function WallElevation({ layout, wall, title = null, showDims = true, bod
   const totalTextY = chainY - 30 - fontSize
   // شناسه‌ی یکتا برای کادرهای برش متن هر ماژول (چند نما در یک صفحه)
   const elClip = `el${useId().replace(/[^a-zA-Z0-9]/g, '')}`
+  // نمای جلو از هندسه‌ی دستی اسکچ‌آپ برای یونیت‌هایی که هندسه‌ی برگشتی دارند
+  const customProjections = useMemo(() => {
+    const map = new Map()
+    ;((layout && layout.placements) || []).forEach((p) => {
+      if (p.wall === wall && hasCustomGeometry(p)) map.set(p.id, frontProjection(p.customGeometry.pieces))
+    })
+    return map
+  }, [layout, wall])
 
   // زنجیره‌ی اندازه: مرز ماژول‌ها به ترتیب افقی + فاصله‌ی خالی بینشان
   const segments = []
@@ -124,7 +134,9 @@ export function WallElevation({ layout, wall, title = null, showDims = true, bod
         const base = (p.elevation || 0) + plinthLift(p.moduleId, plinth)
         const c = styleOf(p)
         const panels = boxPanels(layout, p)
-        const insides = boxInsertShapes({ ...p, offset: leftEdge(p, wallLength), walls: layout.walls }, wallLength, bodyThickness, panels, DEFAULT_TIES)
+        const insides = isCoffeeBar(p.moduleId)
+          ? coffeeInsertShapes({ ...p, offset: leftEdge(p, wallLength), walls: layout.walls }, wallLength, bodyThickness, panels)
+          : boxInsertShapes({ ...p, offset: leftEdge(p, wallLength), walls: layout.walls }, wallLength, bodyThickness, panels, DEFAULT_TIES)
         // نام در عرض کادر (یک یا دو خط) و ابعاد زیرش؛ کادر برش، سرریز متن را می‌بندد
         const nameFit = fitLabel(p.name, p.width, smallFont)
         const lineH = nameFit.size * 1.18
@@ -133,31 +145,57 @@ export function WallElevation({ layout, wall, title = null, showDims = true, bod
         const cx = x + p.width / 2
         const midY = Y(base + p.height / 2)
         const nameTop = midY - (nameFit.lines.length > 1 ? lineH * 0.45 : 0) - dimSize * 0.62
+        const custom = customProjections.get(p.id) || null
         return (
           <g key={p.id}>
-            <rect
-              x={x}
-              y={Y(base + p.height)}
-              width={p.width}
-              height={p.height}
-              fill={c.fill}
-              stroke={c.stroke}
-              strokeWidth={5}
-              strokeDasharray={c.dash || undefined}
-            />
-            {insides.map((inside) => (
-              <rect
-                key={`inside-${inside.moduleId}`}
-                x={margin + inside.left}
-                y={Y(inside.bottom + inside.height)}
-                width={inside.width}
-                height={inside.height}
-                fill="none"
-                stroke={COLORS.applianceStroke}
-                strokeWidth={3}
-                strokeDasharray="16 10"
-              />
-            ))}
+            {custom ? (
+              <g pointerEvents="none">
+                {custom.triangles.map((t, i) => (
+                  <polygon
+                    key={`ct-${i}`}
+                    points={`${x + t.pts[0][0]},${Y(base + t.pts[0][1])} ${x + t.pts[1][0]},${Y(base + t.pts[1][1])} ${x + t.pts[2][0]},${Y(base + t.pts[2][1])}`}
+                    fill={t.color}
+                  />
+                ))}
+                {custom.edges.map((e, i) => (
+                  <line
+                    key={`ce-${i}`}
+                    x1={x + e[0]}
+                    y1={Y(base + e[1])}
+                    x2={x + e[2]}
+                    y2={Y(base + e[3])}
+                    stroke="#475569"
+                    strokeWidth={2.5}
+                  />
+                ))}
+              </g>
+            ) : (
+              <>
+                <rect
+                  x={x}
+                  y={Y(base + p.height)}
+                  width={p.width}
+                  height={p.height}
+                  fill={c.fill}
+                  stroke={c.stroke}
+                  strokeWidth={5}
+                  strokeDasharray={c.dash || undefined}
+                />
+                {insides.map((inside) => (
+                  <rect
+                    key={`inside-${inside.moduleId}`}
+                    x={margin + inside.left}
+                    y={Y(inside.bottom + inside.height)}
+                    width={inside.width}
+                    height={inside.height}
+                    fill="none"
+                    stroke={COLORS.applianceStroke}
+                    strokeWidth={3}
+                    strokeDasharray="16 10"
+                  />
+                ))}
+              </>
+            )}
             <g clipPath={`url(#${elClip}-${p.id})`}>
               <text x={cx} y={nameTop} textAnchor="middle" dominantBaseline="middle" fontSize={nameFit.size} fill={COLORS.text} fontFamily={FONT}>
                 {nameFit.lines.map((line, i) => (

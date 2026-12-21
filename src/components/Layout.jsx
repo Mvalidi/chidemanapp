@@ -2,14 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { DEFAULT_BODY_THICKNESS } from '../lib/parts.js'
 import { MODULES, MODULE_GROUPS, boxInsertOptions, boxInsertTopOptions } from '../lib/modules.js'
 import { createId } from '../lib/storage.js'
-import { wallsOf, getModuleDefaults, validatePlacement, suggestPlacement, getDefaultElevation, findFreeSpot, isFromRight, crownBands, stackedCandidate, isBuiltModule, adjacentSpans, fitBoxToInsert, wallBlockedSpans, wallFillers, SURFACE_APPLIANCE_IDS, SURFACE_APPLIANCE_RIM, surfaceRimOf, isTowerBox, TOWER_SPLIT_DEFAULT, isExtraPanel, EXTRA_PANEL_THICKNESS } from '../lib/layout.js'
+import { wallsOf, getModuleDefaults, validatePlacement, suggestPlacement, getDefaultElevation, findFreeSpot, isFromRight, crownBands, stackedCandidate, isBuiltModule, adjacentSpans, fitBoxToInsert, wallBlockedSpans, wallFillers, SURFACE_APPLIANCE_IDS, SURFACE_APPLIANCE_RIM, surfaceRimOf, isTowerBox, TOWER_SPLIT_DEFAULT, isExtraPanel, EXTRA_PANEL_THICKNESS, isCoffeeBar } from '../lib/layout.js'
 import LayoutPreview from './LayoutPreview.jsx'
 import ModuleTable from './ModuleTable.jsx'
 import CabinetFloors from './CabinetFloors.jsx'
 import ModuleSheets from './ModuleSheets.jsx'
 import BlindCorner from './BlindCorner.jsx'
 import CurveSettings from './CurveSettings.jsx'
-import { isCabinetModule, createFloor } from '../lib/cabinet.js'
+import { isCabinetModule, createFloor, createCoffeeFloors } from '../lib/cabinet.js'
 import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE } from '../lib/storage.js'
 import { applyTemplate } from '../lib/templates.js'
 import PresetGallery from './PresetGallery.jsx'
@@ -81,7 +81,9 @@ function placementFromLibrary(layout, item, wall) {
     floors: item.floors
       ? JSON.parse(JSON.stringify(item.floors))
       : isCabinetModule(item.moduleId)
-        ? [createFloor(item.depth)]
+        ? isCoffeeBar(item.moduleId)
+          ? createCoffeeFloors(item.depth)
+          : [createFloor(item.depth)]
         : undefined,
     blindCorner: item.blindCorner,
     blindSide: item.blindSide,
@@ -89,7 +91,8 @@ function placementFromLibrary(layout, item, wall) {
     // حاشیه‌ی نشیمن ذخیره‌شده در کتابخانه‌ی ماژول (برای سینک/گاز)
     surfaceRim: item.surfaceRim,
     // انتخاب «دستگیره‌ی مخفی برای همه» در همین پروژه برای ماژول تازه هم اعمال می‌شود
-    handleType: layout.handleAll && isCabinetModule(item.moduleId) ? 'hidden-l' : undefined,
+    // (کافی بار یونیت ایستاده است و دستگیره‌ی مخفی L ندارد)
+    handleType: layout.handleAll && isCabinetModule(item.moduleId) && !isCoffeeBar(item.moduleId) ? 'hidden-l' : undefined,
   }
   return { placement, spot: offset }
 }
@@ -191,7 +194,7 @@ export default function Layout({
     setInsert(id)
     // ماژول‌های باکس فر روی کابینت زمینی ابعادشان قاعده‌ی خودش را دارد (عرض/ارتفاع پیش‌فرض و
     // عمق خودکار از کابینت زیر)؛ با انتخاب لوازم، ابعادشان عوض نمی‌شود
-    if (isTowerBox(moduleId)) return
+    if (isTowerBox(moduleId) || isCoffeeBar(moduleId)) return
     const def = id ? getModuleDefaults(id) : null
     if (!def) return
     const fit = fitBoxToInsert(def, bodyThickness)
@@ -209,7 +212,9 @@ export default function Layout({
     const next = applyTemplate(layout, snapshot)
     // گزینه‌ی «دستگیره‌ی مخفی برای همه» روی ماژول‌های الگو هم اعمال می‌شود
     if (next.handleAll) {
-      next.placements = next.placements.map((p) => (isCabinetModule(p.moduleId) ? { ...p, handleType: 'hidden-l' } : p))
+      next.placements = next.placements.map((p) =>
+        isCabinetModule(p.moduleId) && !isCoffeeBar(p.moduleId) ? { ...p, handleType: 'hidden-l' } : p,
+      )
     }
     setSelectedId(null)
     setEditingId(null)
@@ -249,7 +254,7 @@ export default function Layout({
   // بعد از این هم می‌شود برای یک کابینت خاص از فرم «طبقات و درب» استثنا گذاشت.
   function setHandleAll(on) {
     const placements = layout.placements.map((p) =>
-      isCabinetModule(p.moduleId) ? { ...p, handleType: on ? 'hidden-l' : undefined } : p,
+      isCabinetModule(p.moduleId) && !isCoffeeBar(p.moduleId) ? { ...p, handleType: on ? 'hidden-l' : undefined } : p,
     )
     update({ handleAll: Boolean(on), placements })
   }
@@ -291,11 +296,18 @@ export default function Layout({
         previous && previous.floors
           ? previous.floors
           : isCabinetModule(base.id)
-            ? [createFloor(Number(form.depth) || Number(base.depth) || 1)]
+            ? isCoffeeBar(base.id)
+              ? createCoffeeFloors(Number(form.depth) || Number(base.depth) || 1)
+              : [createFloor(Number(form.depth) || Number(base.depth) || 1)]
             : undefined,
       doorCount: previous && previous.doorCount ? previous.doorCount : undefined,
       // نوع دستگیره: انتخاب «مخفی برای همه» پروژه بر فرم ویرایش اولویت دارد، وگرنه مقدار قبلی می‌ماند
-      handleType: layout.handleAll && isCabinetModule(base.id) ? 'hidden-l' : previous ? previous.handleType : undefined,
+      handleType:
+        layout.handleAll && isCabinetModule(base.id) && !isCoffeeBar(base.id)
+          ? 'hidden-l'
+          : previous
+            ? previous.handleType
+            : undefined,
       // ورق‌های اختصاصی ماژول هنگام ویرایش ابعاد حفظ می‌شوند
       bodySheetId: previous ? previous.bodySheetId : undefined,
       facadeSheetId: previous ? previous.facadeSheetId : undefined,
@@ -425,10 +437,11 @@ export default function Layout({
       depth: next.depth,
       hasFront: next.hasFront,
       hasBack: next.hasBack,
-      // ماژول کابینتی تازه: یک طبقه‌ی درب‌دار بدون قفسه (تعداد فضا = تعداد طبقات)
-      floors: isCabinetModule(next.id) ? [createFloor(next.depth)] : undefined,
+      // ماژول کابینتی تازه: یک طبقه‌ی درب‌دار بدون قفسه (تعداد فضا = تعداد طبقات)؛
+      // کافی بار با طبقات پیش‌فرض خودش (کشو + نیچ کافی بار) ساخته می‌شود
+      floors: isCabinetModule(next.id) ? (isCoffeeBar(next.id) ? createCoffeeFloors(next.depth) : [createFloor(next.depth)]) : undefined,
       // انتخاب «دستگیره‌ی مخفی برای همه» پروژه برای ماژول روی/زیر هم اعمال می‌شود
-      handleType: layout.handleAll && isCabinetModule(next.id) ? 'hidden-l' : undefined,
+      handleType: layout.handleAll && isCabinetModule(next.id) && !isCoffeeBar(next.id) ? 'hidden-l' : undefined,
     }
     const problem = validatePlacement(candidate, layout, null, { blockedSpans, adjacentSpans: adjacentWallSpans })
     if (problem) {
@@ -645,7 +658,7 @@ export default function Layout({
           )}
           {insertOptions.length > 0 && (
             <label className="module-insert">
-              لوازم داخل باکس
+              {isCoffeeBar(moduleId) ? 'لوازم داخل نیچ کافی بار' : 'لوازم داخل باکس'}
               <select value={insert} onChange={(e) => changeInsert(e.target.value)}>
                 <option value="">خالی (بدون لوازم)</option>
                 {insertOptions.map((m) => (
@@ -653,6 +666,13 @@ export default function Layout({
                 ))}
               </select>
             </label>
+          )}
+          {isCoffeeBar(moduleId) && (
+            <div className="hint">
+              یونیت ایستاده‌ی کافی بار: طبقه‌های پایین کشو/درب و یکی از طبقه‌ها نیچ قهوه‌ساز است. در «طبقات و درب» طبقه‌ی
+              نیچ را «بدون درب (باز)»، «درب» (مخفی) یا «درب با لولا عمودی» (درب بالابر) بگذارید و «نیچ کافی بار» را
+              علامت بزنید؛ اسپرسوساز/آسیاب با ابعاد واقعی خودش داخل همان نیچ می‌نشیند.
+            </div>
           )}
           {insertTopOptions.length > 0 && (
             <label className="module-insert">

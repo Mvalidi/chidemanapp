@@ -1,9 +1,9 @@
 // چک‌لیست طراحی: هشدارهایی که یک طراح باتجربه پیش از تحویل نقشه نگاه می‌کند.
 // خطا = چیزی که باید درست شود (مثل بیرون‌زدگی از دیوار)؛ هشدار = چیزی که ممکن است اشتباه باشد.
 // این تابع فقط می‌خواند و هیچ‌چیز را تغییر نمی‌دهد.
-import { wallsOf, wallLabel as labelOfWall, crossWallClashes, roomGeometry, leftEdge, actualBottom, validatePlacement, isBuiltModule, boxPanels, wallBlockedSpans, adjacentSpans, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS } from './layout.js'
+import { wallsOf, wallLabel as labelOfWall, crossWallClashes, roomGeometry, leftEdge, actualBottom, validatePlacement, isBuiltModule, boxPanels, wallBlockedSpans, adjacentSpans, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS, isCoffeeBar } from './layout.js'
 import { boxInsertDef, boxInsertTopDef } from './modules.js'
-import { cabinetPieces, isCabinetModule } from './cabinet.js'
+import { cabinetPieces, isCabinetModule, coffeeNicheSpace } from './cabinet.js'
 
 const mm = (v) => Math.round(Number(v) || 0)
 
@@ -99,7 +99,13 @@ export function designChecklist(layout, { bodyThickness = 18, countertop = null,
             { insert: boxInsertTopDef(p), height: comp.upper.height, where: 'طبقه‌ی بالا' },
           ]
         })()
-      : [{ insert: boxInsertDef(p), height: p.height, where: '' }]
+      : isCoffeeBar(p.moduleId)
+        ? (() => {
+            // لوازم داخل نیچ کافی بار باید در ارتفاع همان نیچ (زیر اولین قفسه) جا شود
+            const space = coffeeNicheSpace(p, layout.walls[p.wall] || 0, bodyThickness, pn)
+            return [{ insert: boxInsertDef(p), height: space ? space.height : p.height, where: 'نیچ کافی بار' }]
+          })()
+        : [{ insert: boxInsertDef(p), height: p.height, where: '' }]
     areas.forEach(({ insert, height, where }) => {
       if (!insert) return
       const suffix = where ? `-${where}` : ''
