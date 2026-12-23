@@ -30,9 +30,11 @@
 ## محیط و دستورها
 - `npm run lint`، `npm test`، `npm run build`؛ selftest: `env -u ELECTRON_RUN_AS_NODE CABINET_DEV=1 CABINET_STORE_DIR=/tmp/cabinet-selftest ./node_modules/.bin/electron . --selftest`.
 - انتشار: تگ `v*` → `.github/workflows/build-windows.yml` → `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv/`.
+- پنل لایسنس روی هاست: `https://chidmanvalidi.ir/licensing/admin.php` (آدرس سرور برنامه: `https://chidmanvalidi.ir/licensing`)؛ لوکال: `ADMIN_PASSWORD=... npm run server` → `http://localhost:4100/admin`.
 - سایت `chidemanapp.ir` در `../chidemanapp-site`؛ `site-upload.zip` آماده ولی آپلود نشده.
 
 ## باقی‌مانده / باز
 1. سایت (`../chidemanapp-site`) به ۱٫۲٫۳ به‌روز شد و `site-upload.zip` بازسازی شد؛ فقط آپلود آن با cPanel (Extract در ریشه‌ی `chidemanapp.ir`) باقی است.
 2. کاربر: اسکریپت تازه را `load` کند، JSON تازه را در مدل تازه وارد کند؛ قطعه‌ی تازه را در اسکچ‌آپ **در یک گروه با نام** اضافه کند تا ردیف برش بگیرد؛ پس از هر تغییر، «تولید لیست قطعات از چیدمان» یا تغییر چیدمان لازم است تا ردیف‌های تازه ساخته شوند.
 3. تصمیم درباره‌ی ردیف برگشت بیرونی قاب یخچال (~۲٫۴۲ m² کاهش)؛ code signing ویندوز؛ جزیره‌ی آزاد/دیوار منحنی.
+4. کاربر: حذف `install.php` و `selftest.php` از `public_html/licensing` روی هاست (الان هر دو ۲۰۰ برمی‌گردانند؛ طبق README باید بعد از نصب پاک شوند).
