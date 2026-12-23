@@ -3,7 +3,7 @@
 ## هدف
 نرم‌افزار طراحی/تولید کابینت (React + Vite + Three.js، دسکتاپ Electron با لایسنس). نسخه‌ی `v1.2.3` منتشر شد (تگ `v1.2.3`، اکشن `build-windows` سبز: exe ساخته و روی هاست آپلود شد؛ `latest.yml` سایت نسخه 1.2.3 را نشان می‌دهد).
 
-## کارهای انجام‌شده (کامیت‌نشده)
+## کارهای انجام‌شده (منتشرشده در `v1.2.3` — کامیت `875c7d2`)
 1. **کافی بار** (`coffee-bar`، نیچ میانی، `createCoffeeFloors`/`coffeeInsertShapes`/`coffeeNicheSpace`).
 2. **ارتفاع دستی طبقات/کشو/قفسه‌ها**: `fillCustomHeights`/`shelfSpaceHeights` در `cabinet.js` + UI `CabinetFloors.jsx`.
 3. **پل اسکچ‌آپ**: `sketchup/chideman_sketchup.rb` + `src/lib/sketchupBridge.js` + `addCustomGeometry` در `scene3d.js` + خروجی/ورودی در `View3D.jsx`/`LayoutPreview.jsx`/`PlanViews.jsx`/`exportDae.js`. هندسه در مختصات محلی یونیت (u/v/w به mm).
