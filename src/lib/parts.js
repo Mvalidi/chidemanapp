@@ -5,6 +5,7 @@ import { frontLength, cornerPiece, curveInfo } from './curve.js'
 import { fridgeFramePieces, fridgeFrameCleats } from './fridgeFrame.js'
 import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, backGrooveOf } from './storage.js'
 import { profileShapeOf, profileOutline } from './profiles.js'
+import { doorFrameParts } from './classicDoor.js'
 
 // ضخامت پیش‌فرض ورق بدنه (mm) وقتی ورق بدنه انتخاب نشده باشد
 export const DEFAULT_BODY_THICKNESS = 18
@@ -104,7 +105,7 @@ function pieceBoardBox(piece) {
 // - کابینت زمینی: دو قید بالای بدنه (لبه‌ی جلو و لبه‌ی انتهایی) برای اتصال بدنه‌های مجاور
 // - بقیه‌ی ماژول‌ها با جلو: یک درب روی کل جلو
 // - «باکس یخچال با قاب»: همان قطعات باکس یخچال + سه قطعه‌ی «قاب یخچال» (چپ، بالا، راست) با فارسی‌بر ۴۵°
-export function generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, frameProfile = DEFAULT_FRAME_PROFILE, crownProfile = null, plinthProfile = null) {
+export function generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, frameProfile = DEFAULT_FRAME_PROFILE, crownProfile = null, plinthProfile = null, doorFrame = 0) {
   const parts = []
 
   layout.placements.forEach((pm) => {
@@ -264,7 +265,14 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
         (pc) => wallCutRects(layout, pm.wall, baseLeft + pc.u[0], baseLeft + pc.u[1], pc.w[0], pc.w[1], { ignoreColumns: true }),
         (pc) => localNotches(layout, pm.wall, baseLeft, pc.u[0], pc.u[1], pc.w[0], pc.w[1], pc.v[0], pc.v[1]),
         handleProfile,
-      ).forEach((r) => row(r.partName, r.length, r.width, r.quantity, r.material, false, { notches: r.notches, outline: uOutline(r.length, r.width, r.notches) }))
+        doorFrame,
+      ).forEach((r) =>
+        row(r.partName, r.length, r.width, r.quantity, r.material, false, {
+          notches: r.notches,
+          outline: uOutline(r.length, r.width, r.notches),
+          ...(r.edges !== undefined ? { edges: r.edges } : {}),
+        }),
+      )
       // پروفیل دستگیره‌ی مخفی کابینت زمینی: دو نوار MDF (عمودی ۵۰ و برگشت افقی ۲۰) بین دو بغل،
       // همان قطعاتی که در سه‌بعدی به شکل یک منشور L دیده می‌شوند. ورق بدنه، نوار لبه نمی‌خورد.
       if (handle.baseRecess && height > handle.baseHeight + 2 * t && depth > handle.projection + handle.thickness + 40) {
@@ -273,7 +281,16 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
         row('دستگیره مخفی L (برگشت افقی)', stripLen, handle.projection, 1, 'body', false, { edges: 0 })
       }
     } else if (pm.hasFront) {
-      row('درب', height, Math.max(1, frontLength(pm, 0, width)), 1, 'facade', true)
+      const doorSpan = Math.max(1, frontLength(pm, 0, width))
+      // سبک کلاسیک: درب این ماژول هم قابدار می‌شود (۴ ترکه + پنل وسط) اگر ابعادش اجازه بدهد
+      const ff = doorFrameParts(doorSpan, height, doorFrame)
+      if (ff) {
+        row('درب · قاب عمودی', ff.stile.length, ff.stile.width, ff.stile.quantity, 'facade', false, { edges: ff.stile.edges })
+        row('درب · قاب افقی', ff.rail.length, ff.rail.width, ff.rail.quantity, 'facade', false, { edges: ff.rail.edges })
+        row('درب · پنل وسط', ff.field.length, ff.field.width, ff.field.quantity, 'facade', false, { edges: ff.field.edges })
+      } else {
+        row('درب', height, doorSpan, 1, 'facade', true)
+      }
     }
   })
 

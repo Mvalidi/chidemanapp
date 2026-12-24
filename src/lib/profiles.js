@@ -5,6 +5,8 @@
 // اندازه‌ی واقعی از «ارتفاع نوار» همان جا (ارتفاع تاج/پاخور چیدمان) گرفته می‌شود:
 // ارتفاع = height و عمق پیش‌آمدگی = height × ratio. پس کاربر ارتفاع تاج/پاخور را مثل قبل
 // در طراحی چیدمان تعیین می‌کند و این‌جا فقط «مدل» پروفیل را انتخاب می‌کند.
+import { DEFAULT_DOOR_FRAME } from './classicDoor.js'
+
 export const PROFILE_SHAPES = [
   // ---------- تاج (بالای کابینت هوایی) ----------
   // پایین باریک و چسبیده به جلوی کابینت، هرچه بالا می‌رود پیش‌آمدگی بیشتر تا لبه‌ی بالایی
@@ -82,17 +84,19 @@ export function profileOutline(shape, height, maxDepth = Infinity) {
 }
 
 // ---------- سبک پروژه ----------
-// سبک روی خود پروژه است: «ساده» = ورق تاج/پاخور ساده (رفتار قبلی)، «کلاسیک» = پروفیل تزئینی خطی.
-// تنظیمات انبار (data.crownProfile/data.plinthProfile) فقط مدل و قیمت پیش‌فرض کلاسیک را تعیین می‌کند؛
-// پس یک کارگاه می‌تواند هم‌زمان یک پروژه‌ی ساده و یک پروژه‌ی کلاسیک داشته باشد.
+// سبک روی خود پروژه است و دو حالت دارد:
+// - «مدرن»: ورق ساده‌ی تاج/پاخور و درب/جلوی کشوی صاف (رفتار قبلی، پیش‌فرض)
+// - «کلاسیک»: همه‌ی تغییرات فاز ۱ و ۲ — پروفیل تزئینی خطی تاج و پاخور + درب و جلوی کشوی قابدار (فیلد)
+// تنظیمات انبار (data.crownProfile/data.plinthProfile/data.classicStyle) فقط پیش‌فرض کلاسیک را تعیین می‌کند؛
+// پس یک کارگاه می‌تواند هم‌زمان یک پروژه‌ی مدرن و یک پروژه‌ی کلاسیک داشته باشد.
 export const PROJECT_STYLES = [
-  { id: 'simple', label: 'ساده (ورق تاج و پاخور)' },
-  { id: 'classic', label: 'کلاسیک (پروفیل تزئینی خطی)' },
+  { id: 'modern', label: 'مدرن (ورق ساده و درب صاف)' },
+  { id: 'classic', label: 'کلاسیک (پروفیل تزئینی و درب قابدار)' },
 ]
 
-// سبک معتبر پروژه؛ هر مقدار ناشناخته/خالی = ساده (سازگاری با پروژه‌های قدیمی)
+// سبک معتبر پروژه؛ هر مقدار ناشناخته/خالی (و مقدار قدیمی simple) = مدرن
 export function styleOf(project) {
-  return project && project.style === 'classic' ? 'classic' : 'simple'
+  return project && project.style === 'classic' ? 'classic' : 'modern'
 }
 
 // مدل پیش‌فرض هر نوع (اولین مقطع همان نوع در کاتالوگ)
@@ -101,19 +105,23 @@ export function defaultShapeId(kind) {
   return shape ? shape.id : ''
 }
 
-// پروفیل مؤثر یک پروژه برای تولید قطعات/سه‌بعدی/پیش‌فاکتور:
-// - سبک ساده → هر دو null (ردیف ورق ساده‌ی تاج و پاخور)
-// - سبک کلاسیک → مدل و قیمت پیش‌فرض انبار؛ اگر مدل ذخیره‌شده خالی/ناشناخته/غیرهم‌نوع بود، مدل پیش‌فرض همان نوع
-export function profilesFor(project, data) {
-  if (styleOf(project) !== 'classic') return { crownProfile: null, plinthProfile: null }
+// تنظیمات مؤثر سبک کلاسیک برای یک پروژه (تولید قطعات، سه‌بعدی، پیش‌فاکتور):
+// - سبک مدرن → پروفیل‌ها null و doorFrame صفر (ورق ساده‌ی تاج/پاخور و درب صاف)
+// - سبک کلاسیک → مدل و قیمت پیش‌فرض انبار (اگر مدل ذخیره‌شده خالی/ناشناخته/غیرهم‌نوع بود، مدل پیش‌فرض
+//   همان نوع) + عرض قاب درب قابدار (فاز ۲)
+export function styleConfigFor(project, data) {
+  if (styleOf(project) !== 'classic') return { crownProfile: null, plinthProfile: null, doorFrame: 0 }
   const of = (kind, saved) => {
     const src = saved && typeof saved === 'object' ? saved : {}
     const valid = profileShapeOf(src, kind)
     return { ...src, shapeId: valid ? valid.id : defaultShapeId(kind) }
   }
+  const raw = Math.round(Number(data && data.classicStyle && data.classicStyle.doorFrame))
   return {
     crownProfile: of('crown', data && data.crownProfile),
     plinthProfile: of('plinth', data && data.plinthProfile),
+    // عرض قاب درب قابدار (mm)؛ صفر یا نامعتبر = پیش‌فرض
+    doorFrame: Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_DOOR_FRAME,
   }
 }
 

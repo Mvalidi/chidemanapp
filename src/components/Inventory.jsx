@@ -4,6 +4,7 @@ import { num } from '../lib/format.js'
 import CountertopSettings from './CountertopSettings.jsx'
 import PlinthSheetSettings from './PlinthSheetSettings.jsx'
 import CrownSheetSettings from './CrownSheetSettings.jsx'
+import ClassicStyleSettings from './ClassicStyleSettings.jsx'
 import HardwareSettings from './HardwareSettings.jsx'
 import CncSettings from './CncSettings.jsx'
 import EdgeBandSettings from './EdgeBandSettings.jsx'
@@ -42,6 +43,8 @@ export default function Inventory({
   onPlinthProfileChange,
   crownProfile,
   onCrownProfileChange,
+  classicStyle,
+  onClassicStyleChange,
   hardware,
   onHardwareChange,
   cnc,
@@ -245,6 +248,7 @@ export default function Inventory({
         crownProfile={crownProfile}
         onProfileChange={onCrownProfileChange}
       />
+      <ClassicStyleSettings classicStyle={classicStyle} onChange={onClassicStyleChange} />
       <HardwareSettings hardware={hardware} onChange={onHardwareChange} />
       <CncSettings cnc={cnc} onChange={onCncChange} />
       <GapSettings gaps={gaps || {}} onChange={onGapsChange} />

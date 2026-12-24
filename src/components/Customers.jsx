@@ -18,7 +18,7 @@ export default function Customers({
 }) {
   const [customerForm, setCustomerForm] = useState(EMPTY_CUSTOMER)
   const [projectName, setProjectName] = useState('')
-  // سبک پروژه‌ی تازه: ساده (ورق تاج/پاخور) یا کلاسیک (پروفیل تزئینی خطی)
+  // سبک پروژه‌ی تازه: مدرن (ورق ساده و درب صاف) یا کلاسیک (پروفیل تزئینی و درب قاب‌دار)
   const [projectStyle, setProjectStyle] = useState('simple')
   const [error, setError] = useState('')
   // کپی پروژه به مشتری دیگر: پروژه‌ی مبدأ، مشتری مقصد و نام پروژه در مقصد
@@ -149,7 +149,7 @@ export default function Customers({
                     <td>
                       <button type="button" className="link" onClick={() => onOpenProject(p.id)}>{p.name}</button>
                     </td>
-                    <td>{styleOf(p) === 'classic' ? 'کلاسیک' : 'ساده'}</td>
+                    <td>{styleOf(p) === 'classic' ? 'کلاسیک' : 'مدرن'}</td>
                     <td>{new Date(p.createdAt).toLocaleDateString('fa-IR')}</td>
                     <td className="actions">
                       <button type="button" onClick={() => onCopyProject(p.id)}>کپی</button>

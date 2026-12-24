@@ -20,6 +20,7 @@ export function renderLayoutViews({
   frameProfile,
   crownProfile,
   plinthProfile,
+  doorFrame = 0,
   views = ['iso', 'front'],
   width = 1400,
   height = 900,
@@ -114,7 +115,7 @@ export function renderLayoutViews({
       colors,
       gaps,
       ties,
-      { backGroove, handleProfile, frameProfile, crownProfile, plinthProfile },
+      { backGroove, handleProfile, frameProfile, crownProfile, plinthProfile, doorFrame },
     )
     scene.add(content)
     renderer.render(scene, camera)

@@ -62,6 +62,18 @@ export function profileSettingOf(saved, fallback = DEFAULT_CROWN_PROFILE) {
   return merged
 }
 
+// سبک کلاسیک — فاز ۲ (درب قابدار/فیلد): عرض قاب برای همه‌ی درب‌ها و جلوی کشوهای پروژه‌های کلاسیک.
+// در پروژه‌های مدرن اثری ندارد؛ انتخاب «مدرن/کلاسیک» روی خود پروژه است (project.style).
+export const DEFAULT_CLASSIC_STYLE = { doorFrame: 60 } // mm
+
+// مقدار امن تنظیمات سبک کلاسیک: خالی/نامعتبر → پیش‌فرض، خارج از بازه‌ی ۲۰..۲۰۰ → هم‌مرز
+export function classicStyleOf(saved) {
+  const src = saved && typeof saved === 'object' ? saved : {}
+  const raw = Math.round(Number(src.doorFrame))
+  const doorFrame = Number.isFinite(raw) && raw > 0 ? Math.max(20, Math.min(200, raw)) : DEFAULT_CLASSIC_STYLE.doorFrame
+  return { doorFrame }
+}
+
 // نرخ‌های پیش‌فاکتور. قیمت ورق بدنه و نما برای هر ورق کامل است.
 // ۰ یعنی «از قیمت موجودی انبار» (ورق انتخاب‌شده‌ی همان نوع)؛ عدد مثبت = قیمت دستی برای همین پروژه.
 export const DEFAULT_ESTIMATE = {
@@ -219,6 +231,7 @@ export function createDefaultData() {
     crownSheet: { ...DEFAULT_CROWN_SHEET },
     plinthProfile: { ...DEFAULT_PLINTH_PROFILE },
     crownProfile: { ...DEFAULT_CROWN_PROFILE },
+    classicStyle: { ...DEFAULT_CLASSIC_STYLE },
     cnc: { ...DEFAULT_CNC },
     gaps: { ...DEFAULT_GAPS },
     ties: { ...DEFAULT_TIES },
@@ -268,6 +281,7 @@ export function normalizeData(parsed) {
     crownSheet: { ...defaults.crownSheet, ...(src.crownSheet || {}) },
     plinthProfile: profileSettingOf(src.plinthProfile, defaults.plinthProfile),
     crownProfile: profileSettingOf(src.crownProfile, defaults.crownProfile),
+    classicStyle: classicStyleOf(src.classicStyle),
     cnc: { ...defaults.cnc, ...(src.cnc || {}) },
     gaps: { ...defaults.gaps, ...(src.gaps || {}) },
     ties: { ...defaults.ties, ...(src.ties || {}) },

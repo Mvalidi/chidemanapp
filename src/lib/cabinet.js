@@ -2,6 +2,7 @@ import { createId, DEFAULT_GAPS, DEFAULT_HANDLE_PROFILE, handleProfileOf } from 
 import { hasTopPanel, hasBottomPanel, blindInfo, leftEdge, isCoffeeBar } from './layout.js'
 import { boxInsertDef } from './modules.js'
 import { frontLength } from './curve.js'
+import { doorFrameParts } from './classicDoor.js'
 
 // کنج کور در layout.js تعریف شده (برای بررسی هم‌پوشانی)؛ این‌جا برای سازگاری دوباره صادر می‌شود
 export { blindInfo, BLIND_SIDES, DEFAULT_BLIND_WIDTH, MIN_OPEN_WIDTH } from './layout.js'
@@ -599,11 +600,35 @@ export function cabinetPieces(p, t, gaps = DEFAULT_GAPS, profile = DEFAULT_HANDL
 
 // قطعات داخلی برای لیست برش: قفسه‌ها، تقسیم‌ها، درب‌ها و جعبه‌ی کشوها
 // قطعات مشابه یکی می‌شوند و تعدادشان جمع می‌شود.
-export function cabinetPartRows(p, t, gaps = DEFAULT_GAPS, cutRows = null, notchRows = null, profile = DEFAULT_HANDLE_PROFILE) {
+// doorFrame > 0 (سبک کلاسیک، فاز ۲): هر درب/درب آب‌چکان/جلوی کشو قابدار می‌شود — دو ترکه‌ی عمودی،
+// دو ترکه‌ی افقی و یک پنل وسط (به جای یک ردیف درب صاف).
+export function cabinetPartRows(p, t, gaps = DEFAULT_GAPS, cutRows = null, notchRows = null, profile = DEFAULT_HANDLE_PROFILE, doorFrame = 0) {
   // همه‌ی ردیف‌ها از همان قطعاتی ساخته می‌شوند که در سه‌بعدی دیده می‌شوند؛ پس جعبه‌ی کشو
   // (کف، بغل سمت راست، بغل سمت چپ و پشت) هم دقیقاً همان‌جا هست که در نقشه‌ی انفجاری می‌بینید.
   const { pieces } = cabinetPieces(p, t, gaps, profile)
   const rows = pieces.flatMap((pc) => {
+    // نما (درب، درب آب‌چکان، جلوی کشو): برش مانع دیوار/ستون روی نما نمی‌افتد و ابعاد برش همان
+    // طول و ارتفاع خود قطعه است (بازه‌ی w برای نما فقط ضخامت درب است، نه عرض آن).
+    if (pc.material === 'facade') {
+      const label = pieceLabel(pc.kind)
+      const ff = doorFrameParts(pc.len, pc.wid, doorFrame)
+      if (ff) {
+        return [
+          { partName: `${label} · قاب عمودی`, ...ff.stile, material: 'facade' },
+          { partName: `${label} · قاب افقی`, ...ff.rail, material: 'facade' },
+          { partName: `${label} · پنل وسط`, ...ff.field, material: 'facade' },
+        ]
+      }
+      return [
+        {
+          partName: label,
+          length: Math.max(1, Math.round(pc.len)),
+          width: Math.max(1, Math.round(pc.wid)),
+          quantity: 1,
+          material: 'facade',
+        },
+      ]
+    }
     const cuts = cutRows ? cutRows(pc) : null
     const ranges = cuts && cuts.length ? cuts : [{ u0: pc.u[0], u1: pc.u[1], w0: pc.w[0], w1: pc.w[1] }]
     const notches = notchRows ? notchRows(pc) : null

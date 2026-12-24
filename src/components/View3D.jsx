@@ -89,7 +89,7 @@ function rebuild(engine, hidden) {
     facade: engine.facadeColor,
     back: engine.backColor,
     sheetColors: engine.sheetColors,
-  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly), backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile, crownProfile: engine.crownProfile, plinthProfile: engine.plinthProfile })
+  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly), backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile, crownProfile: engine.crownProfile, plinthProfile: engine.plinthProfile, doorFrame: engine.doorFrame })
   content.name = 'content'
   fadeDoors(content, engine.doorsFaded)
   highlightPlacement(content, engine.picked)
@@ -368,6 +368,8 @@ export default function View3D({
   // پروفیل تزئینی از سبک پروژه می‌آید (App می‌فرستد)؛ null یعنی ورق ساده‌ی تاج/پاخور
   crownProfile = null,
   plinthProfile = null,
+  // عرض قاب درب قابدار (سبک کلاسیک، فاز ۲)؛ ۰ یعنی درب صاف
+  doorFrame = 0,
   showHardware = true,
   onToggleHardware = () => {},
 }) {
@@ -427,13 +429,14 @@ export default function View3D({
     engine.frameProfile = frameProfile
     engine.crownProfile = crownProfile
     engine.plinthProfile = plinthProfile
+    engine.doorFrame = doorFrame
     engine.sheetOnly = sheetOnly
     engine.camera.position.set(...cam.position)
     engine.controls.target.set(...cam.target)
     engine.controls.update()
     const hidden = fixedWalls ? {} : hiddenWallsOf(cam.position, room)
     rebuild(engine, hidden)
-  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, crownProfile, plinthProfile])
+  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, crownProfile, plinthProfile, doorFrame])
 
   // تغییر کارکرد کلیک چپ
   useEffect(() => {
@@ -629,7 +632,7 @@ export default function View3D({
       },
       engine.gaps,
       engine.ties,
-      { backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile, crownProfile: engine.crownProfile, plinthProfile: engine.plinthProfile },
+      { backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile, crownProfile: engine.crownProfile, plinthProfile: engine.plinthProfile, doorFrame: engine.doorFrame },
     )
   }
   function disposeScene(content) {
@@ -909,6 +912,7 @@ export default function View3D({
             backGroove={backGroove}
             handleProfile={handleProfile}
             frameProfile={frameProfile}
+            doorFrame={doorFrame}
             bodyColor={bodyColor}
             facadeColor={facadeColor}
             backColor={backColor}
