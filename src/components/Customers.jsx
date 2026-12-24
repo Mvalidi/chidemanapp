@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { createId } from '../lib/storage.js'
+import { PROJECT_STYLES, styleOf } from '../lib/profiles.js'
 import Icon from './Icon.jsx'
 
 const EMPTY_CUSTOMER = { name: '', phone: '', address: '' }
@@ -17,6 +18,8 @@ export default function Customers({
 }) {
   const [customerForm, setCustomerForm] = useState(EMPTY_CUSTOMER)
   const [projectName, setProjectName] = useState('')
+  // سبک پروژه‌ی تازه: ساده (ورق تاج/پاخور) یا کلاسیک (پروفیل تزئینی خطی)
+  const [projectStyle, setProjectStyle] = useState('simple')
   const [error, setError] = useState('')
   // کپی پروژه به مشتری دیگر: پروژه‌ی مبدأ، مشتری مقصد و نام پروژه در مقصد
   const [copy, setCopy] = useState({ projectId: '', customerId: '', name: '' })
@@ -57,10 +60,12 @@ export default function Customers({
         id: createId(),
         customerId: selected.id,
         name: projectName.trim(),
+        style: projectStyle,
         createdAt: new Date().toISOString(),
       },
     ])
     setProjectName('')
+    setProjectStyle('simple')
     setError('')
   }
 
@@ -103,6 +108,14 @@ export default function Customers({
             نام پروژه
             <input value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="مثلاً آشپزخانه‌ی واحد ۴" />
           </label>
+          <label>
+            سبک پروژه
+            <select value={projectStyle} onChange={(e) => setProjectStyle(e.target.value)}>
+              {PROJECT_STYLES.map((s) => (
+                <option key={s.id} value={s.id}>{s.label}</option>
+              ))}
+            </select>
+          </label>
           {error && <p className="error">{error}</p>}
           <div className="actions">
             <button type="submit" className="primary">افزودن پروژه</button>
@@ -125,6 +138,7 @@ export default function Customers({
               <thead>
                 <tr>
                   <th>نام پروژه</th>
+                  <th>سبک</th>
                   <th>تاریخ ایجاد</th>
                   <th>عملیات</th>
                 </tr>
@@ -135,6 +149,7 @@ export default function Customers({
                     <td>
                       <button type="button" className="link" onClick={() => onOpenProject(p.id)}>{p.name}</button>
                     </td>
+                    <td>{styleOf(p) === 'classic' ? 'کلاسیک' : 'ساده'}</td>
                     <td>{new Date(p.createdAt).toLocaleDateString('fa-IR')}</td>
                     <td className="actions">
                       <button type="button" onClick={() => onCopyProject(p.id)}>کپی</button>

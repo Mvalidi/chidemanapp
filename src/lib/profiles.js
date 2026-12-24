@@ -80,3 +80,45 @@ export function profileOutline(shape, height, maxDepth = Infinity) {
     points: shape.points.map(([w, v]) => [Math.round(w * depth * 100) / 100, Math.round(v * h * 100) / 100]),
   }
 }
+
+// ---------- سبک پروژه ----------
+// سبک روی خود پروژه است: «ساده» = ورق تاج/پاخور ساده (رفتار قبلی)، «کلاسیک» = پروفیل تزئینی خطی.
+// تنظیمات انبار (data.crownProfile/data.plinthProfile) فقط مدل و قیمت پیش‌فرض کلاسیک را تعیین می‌کند؛
+// پس یک کارگاه می‌تواند هم‌زمان یک پروژه‌ی ساده و یک پروژه‌ی کلاسیک داشته باشد.
+export const PROJECT_STYLES = [
+  { id: 'simple', label: 'ساده (ورق تاج و پاخور)' },
+  { id: 'classic', label: 'کلاسیک (پروفیل تزئینی خطی)' },
+]
+
+// سبک معتبر پروژه؛ هر مقدار ناشناخته/خالی = ساده (سازگاری با پروژه‌های قدیمی)
+export function styleOf(project) {
+  return project && project.style === 'classic' ? 'classic' : 'simple'
+}
+
+// مدل پیش‌فرض هر نوع (اولین مقطع همان نوع در کاتالوگ)
+export function defaultShapeId(kind) {
+  const shape = PROFILE_SHAPES.find((s) => s.kind === kind)
+  return shape ? shape.id : ''
+}
+
+// پروفیل مؤثر یک پروژه برای تولید قطعات/سه‌بعدی/پیش‌فاکتور:
+// - سبک ساده → هر دو null (ردیف ورق ساده‌ی تاج و پاخور)
+// - سبک کلاسیک → مدل و قیمت پیش‌فرض انبار؛ اگر مدل ذخیره‌شده خالی/ناشناخته/غیرهم‌نوع بود، مدل پیش‌فرض همان نوع
+export function profilesFor(project, data) {
+  if (styleOf(project) !== 'classic') return { crownProfile: null, plinthProfile: null }
+  const of = (kind, saved) => {
+    const src = saved && typeof saved === 'object' ? saved : {}
+    const valid = profileShapeOf(src, kind)
+    return { ...src, shapeId: valid ? valid.id : defaultShapeId(kind) }
+  }
+  return {
+    crownProfile: of('crown', data && data.crownProfile),
+    plinthProfile: of('plinth', data && data.plinthProfile),
+  }
+}
+
+// نام مدل پروفیل انتخاب‌شده (برای نمایش در سرصفحه‌ی پروژه و تنظیمات)
+export function profileName(profile, kind = null) {
+  const shape = profileShapeOf(profile, kind)
+  return shape ? shape.name : ''
+}

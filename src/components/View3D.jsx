@@ -18,7 +18,7 @@ import {
   downloadTextFile,
 } from '../lib/sketchupBridge.js'
 import sketchupScript from '../../sketchup/chideman_sketchup.rb?raw'
-import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, DEFAULT_CROWN_PROFILE, DEFAULT_PLINTH_PROFILE } from '../lib/storage.js'
+import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE } from '../lib/storage.js'
 import { arcDescriptor } from '../lib/curve.js'
 import { bandMeters, canonicalEdges, edgeLabel } from '../lib/nesting.js'
 import { isApplianceModule } from '../lib/modules.js'
@@ -365,8 +365,9 @@ export default function View3D({
   backGroove = DEFAULT_BACK_GROOVE,
   handleProfile = DEFAULT_HANDLE_PROFILE,
   frameProfile = DEFAULT_FRAME_PROFILE,
-  crownProfile = DEFAULT_CROWN_PROFILE,
-  plinthProfile = DEFAULT_PLINTH_PROFILE,
+  // پروفیل تزئینی از سبک پروژه می‌آید (App می‌فرستد)؛ null یعنی ورق ساده‌ی تاج/پاخور
+  crownProfile = null,
+  plinthProfile = null,
   showHardware = true,
   onToggleHardware = () => {},
 }) {

@@ -30,6 +30,7 @@ import { repairLegacyCustomGrooves } from './lib/sketchupBridge.js'
 import { nowMs, clockText } from './lib/format.js'
 import { readNavCollapsed, saveNavCollapsed } from './lib/theme.js'
 import { cncMeters } from './lib/cnc.js'
+import { PROJECT_STYLES, profilesFor, profileName, styleOf } from './lib/profiles.js'
 import packageInfo from '../package.json'
 
 // بخش‌های بخش کارفرما. بخش‌های بدون پیاده‌سازی در مراحل بعد تکمیل می‌شوند.
@@ -71,6 +72,8 @@ function normalizeProject(p, profile = null) {
     layout: syncLayout(p.layout || createDefaultLayout(profile)),
     parts: Array.isArray(p.parts) ? p.parts : [],
     sheetIds,
+    // سبک پروژه: «ساده» (ورق تاج/پاخور) یا «کلاسیک» (پروفیل تزئینی خطی)؛ پروژه‌های قدیمی = ساده
+    style: styleOf(p),
   }
 }
 
@@ -264,6 +267,8 @@ export default function App() {
     () => buildSheetMap(data.inventory, sheetIds, data.cutRules),
     [data.inventory, sheetIds, data.cutRules],
   )
+  // پروفیل مؤثر همین پروژه: سبک ساده → null (ورق تاج/پاخور)، سبک کلاسیک → پروفیل پیش‌فرض انبار
+  const projectProfiles = profilesFor(selectedProject, data)
   const projectLayout = selectedProject ? selectedProject.layout : null
   // متراژ مسیر CNC و خم پروژه برای پیش‌فاکتور
   const cncUsage = projectLayout ? cncMeters(projectLayout, bodyThickness) : { arc: 0, bend: 0 }
@@ -294,10 +299,12 @@ export default function App() {
   }
 
   // لیست قطعات از چیدمان فعلی پروژه بازتولید می‌شود (در «پروژه و قطعات» و «لیست برش»)
-  function partsFor(layout) {
-    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(selectedProject), data.handleProfile, data.frameProfile, data.crownProfile, data.plinthProfile)
+  function partsFor(layout, project = selectedProject) {
+    // پروفیل تزئینی/ورق ساده از سبک همان پروژه می‌آید (ساده → null یعنی ورق ساده)
+    const { crownProfile, plinthProfile } = profilesFor(project, data)
+    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(project), data.handleProfile, data.frameProfile, crownProfile, plinthProfile)
     // تنظیمات دستی قطعه‌ها (رگه، وجه نوار، ورق) و ردیف‌های دستی حفظ می‌شوند
-    return mergeParts(selectedProject ? selectedProject.parts : [], fresh)
+    return mergeParts(project ? project.parts : [], fresh)
   }
 
   // الگوهای آماده: ذخیره‌ی چیدمان روی یک الگو (یا ساخت الگوی جدید) و حذف آن.
@@ -355,6 +362,18 @@ export default function App() {
     updateProject({ parts: partsFor(selectedProject.layout) })
   }
 
+  // تغییر سبک پروژه (ساده/کلاسیک): ردیف‌های تاج/پاخور (ورق ساده یا پروفیل متری) از نو ساخته می‌شوند؛
+  // مثل «تولید لیست قطعات از چیدمان» با mergeParts تا ویرایش‌های دستی و ردیف‌های دستی حفظ شوند.
+  function setProjectStyle(style) {
+    if (!selectedProject) return
+    const next = normalizeProject({ ...selectedProject, style }, data.profile)
+    updateProject({ style: next.style, parts: partsFor(next.layout, next) })
+    setToast({
+      kind: 'ok',
+      text: next.style === 'classic' ? 'سبک پروژه: کلاسیک — لیست قطعات بازتولید شد.' : 'سبک پروژه: ساده — لیست قطعات بازتولید شد.',
+    })
+  }
+
   // هر تغییر چیدمان، لیست قطعات و ریز قطعات یونیت‌ها را هم‌گام می‌کند و
   // نام ماژول‌های هم‌نوع را شماره می‌زند («کابینت هوایی ۱»، «کابینت هوایی ۲»، …)
   function applyLayout(layout) {
@@ -389,6 +408,7 @@ export default function App() {
     // تنظیمات دستی هر قطعه با تطبیق نام و ابعاد منتقل می‌شود.
     if (Array.isArray(project.parts)) {
       const sheet = data.inventory.find((sh) => sh.id === (project.sheetIds || {}).body)
+      const { crownProfile, plinthProfile } = profilesFor(project, data)
       patch.parts = mergeParts(
         project.parts,
         generateParts(
@@ -402,8 +422,8 @@ export default function App() {
           backGrooveFor(project),
           data.handleProfile,
           data.frameProfile,
-          data.crownProfile,
-          data.plinthProfile,
+          crownProfile,
+          plinthProfile,
         ),
       )
     }
@@ -468,8 +488,25 @@ export default function App() {
         </section>
       )
     }
+    const style = styleOf(selectedProject)
     return (
       <>
+        {/* سبک همین پروژه: ساده (ورق تاج/پاخور) یا کلاسیک (پروفیل تزئینی خطی از تنظیمات انبار) */}
+        <div className="card form-grid no-print project-style">
+          <label>
+            سبک پروژه
+            <select value={style} onChange={(e) => setProjectStyle(e.target.value)}>
+              {PROJECT_STYLES.map((s) => (
+                <option key={s.id} value={s.id}>{s.label}</option>
+              ))}
+            </select>
+          </label>
+          <p className="hint">
+            {style === 'classic'
+              ? `تاج: ${profileName(projectProfiles.crownProfile, 'crown')} · پاخور: ${profileName(projectProfiles.plinthProfile, 'plinth')} — مدل و قیمت هر متر از «موجودی انبار» خوانده می‌شود.`
+              : 'تاج و پاخور از ورق ساده ساخته می‌شوند (ردیف متر مربعی در لیست قطعات و پیش‌فاکتور).'}
+          </p>
+        </div>
         {copyForm && copyForm.sourceId === selectedProjectId && (
           <form className="card form-grid" onSubmit={submitCopyForm}>
             <label>
@@ -563,8 +600,8 @@ export default function App() {
       backGroove: backGrooveFor(selectedProject),
       handleProfile: data.handleProfile,
       frameProfile: data.frameProfile,
-      crownProfile: data.crownProfile,
-      plinthProfile: data.plinthProfile,
+      crownProfile: projectProfiles.crownProfile,
+      plinthProfile: projectProfiles.plinthProfile,
     }
   }
 
@@ -687,8 +724,8 @@ export default function App() {
               backGrooveFor(selectedProject),
               data.handleProfile,
               data.frameProfile,
-              data.crownProfile,
-              data.plinthProfile,
+              projectProfiles.crownProfile,
+              projectProfiles.plinthProfile,
             )
           : [],
       })
@@ -718,8 +755,8 @@ export default function App() {
         backGroove: backGrooveFor(selectedProject),
         handleProfile: data.handleProfile,
         frameProfile: data.frameProfile,
-        crownProfile: data.crownProfile,
-        plinthProfile: data.plinthProfile,
+        crownProfile: projectProfiles.crownProfile,
+        plinthProfile: projectProfiles.plinthProfile,
         sheetColors,
         hardwareList: selectedProject
           ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile)
@@ -802,8 +839,8 @@ export default function App() {
               backGrooveFor(selectedProject),
               data.handleProfile,
               data.frameProfile,
-              data.crownProfile,
-              data.plinthProfile,
+              projectProfiles.crownProfile,
+              projectProfiles.plinthProfile,
             )
           : [],
       })
@@ -816,8 +853,8 @@ export default function App() {
         countertop: data.countertop,
         plinthSheet: data.plinthSheet,
         crownSheet: data.crownSheet,
-        crownProfile: data.crownProfile,
-        plinthProfile: data.plinthProfile,
+        crownProfile: projectProfiles.crownProfile,
+        plinthProfile: projectProfiles.plinthProfile,
         hardwareList: selectedProject ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile) : [],
         estimate: data.estimate,
         cnc: data.cnc,

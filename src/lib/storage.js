@@ -40,15 +40,26 @@ export const DEFAULT_CROWN_SHEET = {
   pricePerSquareMeter: 0, // تومان بر متر مربع
 }
 
-// پروفیل تزئینی تاج/پاخور (سبک کلاسیک): shapeId خالی یعنی غیرفعال و استفاده از همان ورق ساده.
-// مدل و مقطع از کاتالوگ src/lib/profiles.js می‌آید؛ این‌جا فقط انتخاب و قیمت هر متر است.
+// پیش‌فرض پروفیل تزئینی برای پروژه‌های «کلاسیک»: مدل مقطع + قیمت هر متر.
+// سبک هر پروژه روی خودش است (project.style در lib/profiles.js)؛ این‌ها فقط پیش‌فرض کلاسیکِ کارگاه‌اند.
+// مدل و مقطع از کاتالوگ src/lib/profiles.js می‌آید.
 export const DEFAULT_CROWN_PROFILE = {
-  shapeId: '', // یکی از PROFILE_SHAPES با kind='crown'؛ خالی = ورق تاج
+  shapeId: 'crown-classic', // یکی از PROFILE_SHAPES با kind='crown'
   pricePerMeter: 0, // تومان بر متر (نوار پروفیل، نه متر مربع ورق)
 }
 export const DEFAULT_PLINTH_PROFILE = {
-  shapeId: '', // یکی از PROFILE_SHAPES با kind='plinth'؛ خالی = ورق پاخور
+  shapeId: 'plinth-classic', // یکی از PROFILE_SHAPES با kind='plinth'
   pricePerMeter: 0, // تومان بر متر
+}
+
+// تنظیم پروفیل ذخیره‌شده با مقدار امن: مدل خالی/گم‌شده → مدل پیش‌فرض همان نوع
+// (داده‌ی فاز ۱ که shapeId خالی داشت با این مهاجرت به مدل پیش‌فرض کلاسیک می‌رسد)، قیمت منفی → ۰.
+export function profileSettingOf(saved, fallback = DEFAULT_CROWN_PROFILE) {
+  const src = saved && typeof saved === 'object' ? saved : {}
+  const merged = { ...fallback, ...src }
+  if (!merged.shapeId) merged.shapeId = fallback.shapeId
+  merged.pricePerMeter = Math.max(0, Number(merged.pricePerMeter) || 0)
+  return merged
 }
 
 // نرخ‌های پیش‌فاکتور. قیمت ورق بدنه و نما برای هر ورق کامل است.
@@ -255,8 +266,8 @@ export function normalizeData(parsed) {
     },
     plinthSheet: { ...defaults.plinthSheet, ...(src.plinthSheet || {}) },
     crownSheet: { ...defaults.crownSheet, ...(src.crownSheet || {}) },
-    plinthProfile: { ...defaults.plinthProfile, ...(src.plinthProfile || {}) },
-    crownProfile: { ...defaults.crownProfile, ...(src.crownProfile || {}) },
+    plinthProfile: profileSettingOf(src.plinthProfile, defaults.plinthProfile),
+    crownProfile: profileSettingOf(src.crownProfile, defaults.crownProfile),
     cnc: { ...defaults.cnc, ...(src.cnc || {}) },
     gaps: { ...defaults.gaps, ...(src.gaps || {}) },
     ties: { ...defaults.ties, ...(src.ties || {}) },

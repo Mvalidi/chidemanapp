@@ -15,6 +15,7 @@ import {
   DEFAULT_CROWN_SHEET,
   DEFAULT_CROWN_PROFILE,
   DEFAULT_PLINTH_PROFILE,
+  profileSettingOf,
   DEFAULT_GAPS,
   DEFAULT_TIES,
   DEFAULT_BACK_GROOVE,
@@ -28,7 +29,7 @@ import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisua
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall, connectedWalls, resizeAttachedWall, addColumn, updateColumn, removeColumn } from '../src/lib/room.js'
 import { jalaliOf, isoOfJalali, jalaliMonthGrid } from '../src/lib/jalali.js'
 import { generateParts, sumAreaByMaterial, mergeParts, profileMeters } from '../src/lib/parts.js'
-import { PROFILE_SHAPES, profileShape, profileShapeOf, profileOutline } from '../src/lib/profiles.js'
+import { PROFILE_SHAPES, profileShape, profileShapeOf, profileOutline, PROJECT_STYLES, styleOf, profilesFor, defaultShapeId } from '../src/lib/profiles.js'
 import { estimateRows } from '../src/lib/estimate.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
 import { fridgeFrameGeometry, fridgeFrameOutlines, fridgeFrameReturns, fridgeFramePieces, fridgeFrameCleats, FRIDGE_FRAME_TITLE, FRIDGE_FRAME_MITER, FRIDGE_FRAME_CLEAT_TITLE } from '../src/lib/fridgeFrame.js'
@@ -3197,8 +3198,48 @@ test('پروفیل تزئینی در داده‌ی پیش‌فرض و نرمال
   const normalized = normalizeData({ crownProfile: { shapeId: 'crown-classic', pricePerMeter: 120 } })
   assert.equal(normalized.crownProfile.shapeId, 'crown-classic')
   assert.equal(normalized.crownProfile.pricePerMeter, 120)
-  assert.equal(normalized.plinthProfile.shapeId, '')
+  assert.equal(normalized.plinthProfile.shapeId, 'plinth-classic')
+  // داده‌ی فاز ۱ (shapeId خالی) و قیمت منفی به مدل پیش‌فرض و ۰ مهاجرت می‌کند
+  const migrated = profileSettingOf({ shapeId: '', pricePerMeter: -5 }, DEFAULT_CROWN_PROFILE)
+  assert.equal(migrated.shapeId, 'crown-classic')
+  assert.equal(migrated.pricePerMeter, 0)
   const old = normalizeData({ projects: [] })
-  assert.equal(old.crownProfile.shapeId, '')
-  assert.equal(old.plinthProfile.shapeId, '')
+  assert.equal(old.crownProfile.shapeId, 'crown-classic')
+  assert.equal(old.plinthProfile.shapeId, 'plinth-classic')
+})
+
+test('سبک پروژه: ساده و کلاسیک جدا از هم، با پروفیل پیش‌فرض انبار', () => {
+  assert.deepEqual(PROJECT_STYLES.map((s) => s.id), ['simple', 'classic'])
+  assert.equal(styleOf({}), 'simple')
+  assert.equal(styleOf({ style: 'classic' }), 'classic')
+  assert.equal(styleOf({ style: 'xyz' }), 'simple')
+  assert.equal(defaultShapeId('crown'), 'crown-classic')
+  assert.equal(defaultShapeId('plinth'), 'plinth-classic')
+  const data = createDefaultData()
+  // سبک ساده: هیچ پروفیلی، یعنی همان ورق ساده‌ی تاج/پاخور
+  assert.deepEqual(profilesFor({ style: 'simple' }, data), { crownProfile: null, plinthProfile: null })
+  assert.deepEqual(profilesFor(null, data), { crownProfile: null, plinthProfile: null })
+  // سبک کلاسیک: مدل و قیمت پیش‌فرض انبار
+  const classic = profilesFor({ style: 'classic' }, data)
+  assert.equal(classic.crownProfile.shapeId, 'crown-classic')
+  assert.equal(classic.plinthProfile.shapeId, 'plinth-classic')
+  // مدل ذخیره‌شده‌ی معتبر حفظ می‌شود؛ مدل غیرهم‌نوع (تاج برای پاخور) به پیش‌فرض همان نوع برمی‌گردد
+  const custom = profilesFor(
+    { style: 'classic' },
+    { ...data, crownProfile: { shapeId: 'crown-step', pricePerMeter: 90000 }, plinthProfile: { shapeId: 'crown-step', pricePerMeter: 0 } },
+  )
+  assert.equal(custom.crownProfile.shapeId, 'crown-step')
+  assert.equal(custom.crownProfile.pricePerMeter, 90000)
+  assert.equal(custom.plinthProfile.shapeId, 'plinth-classic')
+  // تولید قطعات با پروفیل مؤثر: کلاسیک → ردیف متری، ساده → ردیف ورق ساده
+  const layout = sampleLayout()
+  layout.crown = 80
+  const make = (prof) => generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, prof.crownProfile, prof.plinthProfile)
+  const classicParts = make(classic)
+  assert.equal(classicParts.filter((p) => p.material === 'profile').length, 2)
+  assert.deepEqual(profileMeters(classicParts), { crown: 0.9, plinth: 1.2 })
+  const simpleParts = make(profilesFor({ style: 'simple' }, data))
+  assert.equal(simpleParts.filter((p) => p.material === 'profile').length, 0)
+  assert.equal(simpleParts.filter((p) => p.material === 'crown').length, 1)
+  assert.equal(simpleParts.filter((p) => p.material === 'plinth').length, 1)
 })
