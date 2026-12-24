@@ -1,9 +1,10 @@
-import { wallLabel, isBuiltModule, hasBottomPanel, hasBackSheet, hasFridgeFrame, boxPanels, countertopRuns, plinthSheetRuns, crownBands, wallCutRects, columnNotches, leftEdge, allFillers, actualBottom, TOWER_BOX_IDS, EXTRA_PANEL_IDS } from './layout.js'
+import { wallLabel, isBuiltModule, hasBottomPanel, hasBackSheet, hasFridgeFrame, boxPanels, countertopRuns, plinthSheetRuns, plinthProfileRuns, crownBands, wallCutRects, columnNotches, leftEdge, allFillers, actualBottom, TOWER_BOX_IDS, EXTRA_PANEL_IDS } from './layout.js'
 import { createId } from './storage.js'
 import { isCabinetModule, isBaseCabinet, isDrainer, cabinetPartRows, cabinetPieces, handleFit } from './cabinet.js'
 import { frontLength, cornerPiece, curveInfo } from './curve.js'
 import { fridgeFramePieces, fridgeFrameCleats } from './fridgeFrame.js'
 import { DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, backGrooveOf } from './storage.js'
+import { profileShapeOf, profileOutline } from './profiles.js'
 
 // ضخامت پیش‌فرض ورق بدنه (mm) وقتی ورق بدنه انتخاب نشده باشد
 export const DEFAULT_BODY_THICKNESS = 18
@@ -36,6 +37,8 @@ export const MATERIAL_LABELS = {
   top: 'صفحه‌ی کابینتی',
   plinth: 'ورق پاخور',
   crown: 'ورق تاج',
+  // پروفیل تزئینی خطی (تاج/پاخور کلاسیک): متری فروخته می‌شود، ورق نیست و در چیدمان ورق نمی‌آید
+  profile: 'پروفیل تزئینی',
 }
 
 // ---------- قطعه‌های تازه‌ی هندسه‌ی دستی (اسکچ‌آپ) ----------
@@ -101,7 +104,7 @@ function pieceBoardBox(piece) {
 // - کابینت زمینی: دو قید بالای بدنه (لبه‌ی جلو و لبه‌ی انتهایی) برای اتصال بدنه‌های مجاور
 // - بقیه‌ی ماژول‌ها با جلو: یک درب روی کل جلو
 // - «باکس یخچال با قاب»: همان قطعات باکس یخچال + سه قطعه‌ی «قاب یخچال» (چپ، بالا، راست) با فارسی‌بر ۴۵°
-export function generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, frameProfile = DEFAULT_FRAME_PROFILE) {
+export function generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, frameProfile = DEFAULT_FRAME_PROFILE, crownProfile = null, plinthProfile = null) {
   const parts = []
 
   layout.placements.forEach((pm) => {
@@ -334,8 +337,27 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     })
   })
 
-  // تاج: نوار بالای کابینت‌های هوایی هر دیوار (طول × ارتفاع تاج)
-  if (crownSheet) {
+  // تاج: بالای کابینت‌های هوایی هر دیوار — پروفیل تزئینی متری (سبک کلاسیک) یا ورق تاج ساده (طول × ارتفاع تاج)
+  const crownShape = profileShapeOf(crownProfile, 'crown')
+  if (crownShape) {
+    crownBands(layout).forEach((b) => {
+      const label = wallLabel(layout, b.wall)
+      const outline = profileOutline(crownShape, b.height)
+      parts.push({
+        id: createId(),
+        moduleName: 'کابینت هوایی',
+        sourceId: null,
+        partName: `${crownShape.name} (دیوار ${label})`,
+        // طول کل نوار پروفیل (mm)؛ همان مبنای متراژ در پیش‌فاکتور
+        length: Math.max(1, Math.round(b.length)),
+        width: outline.depth,
+        quantity: 1,
+        material: 'profile',
+        profileKind: 'crown',
+        grain: 'none',
+      })
+    })
+  } else if (crownSheet) {
     crownBands(layout).forEach((b) => {
       const label = wallLabel(layout, b.wall)
       parts.push({
@@ -352,21 +374,41 @@ export function generateParts(layout, t, countertop, plinthSheet, crownSheet, ga
     })
   }
 
-  // ورق پاخور: فضای خالی زیر هر دیوار با کابینت زمینی، با همان ابعاد نمای سه‌بعدی
-  plinthSheetRuns(layout, plinthSheet).forEach((r) => {
-    const label = wallLabel(layout, r.wall)
-    parts.push({
-      id: createId(),
-      moduleName: 'کابینت زمینی',
-      sourceId: null,
-      partName: `${plinthSheet.name} (دیوار ${label}${r.piece ? ` · قطعه ${r.piece}` : ''})`,
-      length: r.length,
-      width: r.height,
-      quantity: 1,
-      material: 'plinth',
-      grain: 'none',
+  // پاخور: فضای خالی زیر هر دیوار با کابینت زمینی — پروفیل تزئینی متری یا ورق پاخور ساده
+  const plinthShape = profileShapeOf(plinthProfile, 'plinth')
+  if (plinthShape) {
+    plinthProfileRuns(layout).forEach((r) => {
+      const label = wallLabel(layout, r.wall)
+      const outline = profileOutline(plinthShape, r.height, r.maxDepth)
+      parts.push({
+        id: createId(),
+        moduleName: 'کابینت زمینی',
+        sourceId: null,
+        partName: `${plinthShape.name} (دیوار ${label}${r.piece ? ` · قطعه ${r.piece}` : ''})`,
+        length: Math.round(r.length),
+        width: outline.depth,
+        quantity: 1,
+        material: 'profile',
+        profileKind: 'plinth',
+        grain: 'none',
+      })
     })
-  })
+  } else {
+    plinthSheetRuns(layout, plinthSheet).forEach((r) => {
+      const label = wallLabel(layout, r.wall)
+      parts.push({
+        id: createId(),
+        moduleName: 'کابینت زمینی',
+        sourceId: null,
+        partName: `${plinthSheet.name} (دیوار ${label}${r.piece ? ` · قطعه ${r.piece}` : ''})`,
+        length: r.length,
+        width: r.height,
+        quantity: 1,
+        material: 'plinth',
+        grain: 'none',
+      })
+    })
+  }
 
   // صفحه‌ی کابینتی: یک قطعه برای هر دیواری که کابینت زمینی دارد
   countertopRuns(layout, countertop, { ignoreColumns: true }).forEach((r) => {
@@ -484,11 +526,24 @@ export function mergeParts(prevParts, nextParts) {
   return merged
 }
 
-// مجموع مساحت (متر مربع) به تفکیک نوع ورق
+// مجموع مساحت (متر مربع) به تفکیک نوع ورق.
+// پروفیل تزئینی متری است و ورق نیست، پس در مساحت ورق‌ها شمرده نمی‌شود.
 export function sumAreaByMaterial(parts) {
   const totals = { body: 0, facade: 0, back: 0, top: 0, plinth: 0, crown: 0 }
   parts.forEach((p) => {
+    if (totals[p.material] === undefined) return
     totals[p.material] += (p.length * p.width * p.quantity) / 1e6
   })
   return totals
+}
+
+// مجموع طول پروفیل‌های تزئینی (متر) به تفکیک تاج و پاخور؛ مبنای ردیف متری پیش‌فاکتور
+export function profileMeters(parts) {
+  const out = { crown: 0, plinth: 0 }
+  ;(parts || []).forEach((p) => {
+    if (!p || p.material !== 'profile') return
+    const kind = p.profileKind === 'plinth' ? 'plinth' : 'crown'
+    out[kind] += ((Number(p.length) || 0) * Math.max(1, Math.round(Number(p.quantity) || 1))) / 1000
+  })
+  return out
 }

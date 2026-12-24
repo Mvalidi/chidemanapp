@@ -40,6 +40,17 @@ export const DEFAULT_CROWN_SHEET = {
   pricePerSquareMeter: 0, // تومان بر متر مربع
 }
 
+// پروفیل تزئینی تاج/پاخور (سبک کلاسیک): shapeId خالی یعنی غیرفعال و استفاده از همان ورق ساده.
+// مدل و مقطع از کاتالوگ src/lib/profiles.js می‌آید؛ این‌جا فقط انتخاب و قیمت هر متر است.
+export const DEFAULT_CROWN_PROFILE = {
+  shapeId: '', // یکی از PROFILE_SHAPES با kind='crown'؛ خالی = ورق تاج
+  pricePerMeter: 0, // تومان بر متر (نوار پروفیل، نه متر مربع ورق)
+}
+export const DEFAULT_PLINTH_PROFILE = {
+  shapeId: '', // یکی از PROFILE_SHAPES با kind='plinth'؛ خالی = ورق پاخور
+  pricePerMeter: 0, // تومان بر متر
+}
+
 // نرخ‌های پیش‌فاکتور. قیمت ورق بدنه و نما برای هر ورق کامل است.
 // ۰ یعنی «از قیمت موجودی انبار» (ورق انتخاب‌شده‌ی همان نوع)؛ عدد مثبت = قیمت دستی برای همین پروژه.
 export const DEFAULT_ESTIMATE = {
@@ -195,6 +206,8 @@ export function createDefaultData() {
     countertop: { ...DEFAULT_COUNTERTOP },
     plinthSheet: { ...DEFAULT_PLINTH_SHEET },
     crownSheet: { ...DEFAULT_CROWN_SHEET },
+    plinthProfile: { ...DEFAULT_PLINTH_PROFILE },
+    crownProfile: { ...DEFAULT_CROWN_PROFILE },
     cnc: { ...DEFAULT_CNC },
     gaps: { ...DEFAULT_GAPS },
     ties: { ...DEFAULT_TIES },
@@ -242,6 +255,8 @@ export function normalizeData(parsed) {
     },
     plinthSheet: { ...defaults.plinthSheet, ...(src.plinthSheet || {}) },
     crownSheet: { ...defaults.crownSheet, ...(src.crownSheet || {}) },
+    plinthProfile: { ...defaults.plinthProfile, ...(src.plinthProfile || {}) },
+    crownProfile: { ...defaults.crownProfile, ...(src.crownProfile || {}) },
     cnc: { ...defaults.cnc, ...(src.cnc || {}) },
     gaps: { ...defaults.gaps, ...(src.gaps || {}) },
     ties: { ...defaults.ties, ...(src.ties || {}) },

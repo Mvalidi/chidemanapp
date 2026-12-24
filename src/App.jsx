@@ -295,7 +295,7 @@ export default function App() {
 
   // لیست قطعات از چیدمان فعلی پروژه بازتولید می‌شود (در «پروژه و قطعات» و «لیست برش»)
   function partsFor(layout) {
-    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(selectedProject), data.handleProfile, data.frameProfile)
+    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(selectedProject), data.handleProfile, data.frameProfile, data.crownProfile, data.plinthProfile)
     // تنظیمات دستی قطعه‌ها (رگه، وجه نوار، ورق) و ردیف‌های دستی حفظ می‌شوند
     return mergeParts(selectedProject ? selectedProject.parts : [], fresh)
   }
@@ -402,6 +402,8 @@ export default function App() {
           backGrooveFor(project),
           data.handleProfile,
           data.frameProfile,
+          data.crownProfile,
+          data.plinthProfile,
         ),
       )
     }
@@ -561,6 +563,8 @@ export default function App() {
       backGroove: backGrooveFor(selectedProject),
       handleProfile: data.handleProfile,
       frameProfile: data.frameProfile,
+      crownProfile: data.crownProfile,
+      plinthProfile: data.plinthProfile,
     }
   }
 
@@ -608,6 +612,10 @@ export default function App() {
           onPlinthSheetChange={(plinthSheet) => update('plinthSheet', plinthSheet)}
           crownSheet={data.crownSheet}
           onCrownSheetChange={(crownSheet) => update('crownSheet', crownSheet)}
+          plinthProfile={data.plinthProfile}
+          onPlinthProfileChange={(plinthProfile) => update('plinthProfile', plinthProfile)}
+          crownProfile={data.crownProfile}
+          onCrownProfileChange={(crownProfile) => update('crownProfile', crownProfile)}
           hardware={data.hardware}
           onHardwareChange={(hardware) => update('hardware', hardware)}
           cnc={data.cnc}
@@ -679,6 +687,8 @@ export default function App() {
               backGrooveFor(selectedProject),
               data.handleProfile,
               data.frameProfile,
+              data.crownProfile,
+              data.plinthProfile,
             )
           : [],
       })
@@ -708,6 +718,8 @@ export default function App() {
         backGroove: backGrooveFor(selectedProject),
         handleProfile: data.handleProfile,
         frameProfile: data.frameProfile,
+        crownProfile: data.crownProfile,
+        plinthProfile: data.plinthProfile,
         sheetColors,
         hardwareList: selectedProject
           ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile)
@@ -790,6 +802,8 @@ export default function App() {
               backGrooveFor(selectedProject),
               data.handleProfile,
               data.frameProfile,
+              data.crownProfile,
+              data.plinthProfile,
             )
           : [],
       })
@@ -802,6 +816,8 @@ export default function App() {
         countertop: data.countertop,
         plinthSheet: data.plinthSheet,
         crownSheet: data.crownSheet,
+        crownProfile: data.crownProfile,
+        plinthProfile: data.plinthProfile,
         hardwareList: selectedProject ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile) : [],
         estimate: data.estimate,
         cnc: data.cnc,

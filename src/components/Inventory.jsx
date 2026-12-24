@@ -38,6 +38,10 @@ export default function Inventory({
   onPlinthSheetChange,
   crownSheet,
   onCrownSheetChange,
+  plinthProfile,
+  onPlinthProfileChange,
+  crownProfile,
+  onCrownProfileChange,
   hardware,
   onHardwareChange,
   cnc,
@@ -229,8 +233,18 @@ export default function Inventory({
         </div>
       )}
       <CountertopSettings countertop={countertop} onChange={onCountertopChange} />
-      <PlinthSheetSettings plinthSheet={plinthSheet} onChange={onPlinthSheetChange} />
-      <CrownSheetSettings crownSheet={crownSheet} onChange={onCrownSheetChange} />
+      <PlinthSheetSettings
+        plinthSheet={plinthSheet}
+        onChange={onPlinthSheetChange}
+        plinthProfile={plinthProfile}
+        onProfileChange={onPlinthProfileChange}
+      />
+      <CrownSheetSettings
+        crownSheet={crownSheet}
+        onChange={onCrownSheetChange}
+        crownProfile={crownProfile}
+        onProfileChange={onCrownProfileChange}
+      />
       <HardwareSettings hardware={hardware} onChange={onHardwareChange} />
       <CncSettings cnc={cnc} onChange={onCncChange} />
       <GapSettings gaps={gaps || {}} onChange={onGapsChange} />

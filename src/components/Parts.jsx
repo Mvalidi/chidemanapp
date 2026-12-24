@@ -11,6 +11,8 @@ import { CHANGE_LABELS, revertPart, reviewParts } from '../lib/review.js'
 import ReviewCard from './ReviewCard.jsx'
 import Icon from './Icon.jsx'
 const EMPTY_FORM = { partName: '', length: '', width: '', quantity: '1', material: 'body', grain: 'none' }
+// انواع ردیف‌های لیست قطعات: ورق‌ها + پروفیل تزئینی متری (در چیدمان ورق نمی‌آید)
+const PARTS_MATERIALS = [...MATERIAL_ORDER, 'profile']
 
 // برچسب کوتاه پرچم‌های کنترل کنار نام قطعه (چیپ کوچک روی خود ردیف)
 const ROW_TAGS = {
@@ -170,7 +172,7 @@ export default function Parts({
     return 0
   })
   const groups = grouped
-    ? MATERIAL_ORDER.map((material) => ({ material, rows: sorted.filter((p) => p.material === material) })).filter((g) => g.rows.length > 0)
+    ? PARTS_MATERIALS.map((material) => ({ material, rows: sorted.filter((p) => p.material === material) })).filter((g) => g.rows.length > 0)
     : [{ material: null, rows: sorted }]
 
   return (
@@ -292,7 +294,7 @@ export default function Parts({
             />
             <select value={materialFilter} onChange={(e) => setMaterialFilter(e.target.value)} aria-label="فیلتر نوع ورق">
               <option value="all">همه‌ی ورق‌ها</option>
-              {MATERIAL_ORDER.map((m) => (
+              {PARTS_MATERIALS.map((m) => (
                 <option key={m} value={m}>{MATERIAL_LABELS[m]}</option>
               ))}
             </select>
@@ -338,6 +340,9 @@ export default function Parts({
                     (s, p) => s + bandMeters(edgesOf(p), p.length, p.width) * Math.max(1, Number(p.quantity) || 1),
                     0,
                   )
+                  // پروفیل تزئینی متری است: جمع گروه بر حسب متر طول، نه متر مربع و نوار
+                  const groupMeters =
+                    group.rows.reduce((s, p) => s + (Number(p.length) || 0) * Math.max(1, Number(p.quantity) || 1), 0) / 1000
                   return (
                     <tbody key={group.material || 'all'}>
                       {group.material && (
@@ -345,8 +350,10 @@ export default function Parts({
                           <td colSpan={10}>
                             <strong>{MATERIAL_LABELS[group.material]}</strong>
                             <span className="hint">
-                              {' '}· {num(group.rows.length)} ردیف · {num(pieces)} قطعه · {groupArea.toFixed(2)} m² · نوار{' '}
-                              {groupBand.toFixed(2)} m
+                              {' '}· {num(group.rows.length)} ردیف · {num(pieces)} قطعه ·{' '}
+                              {group.material === 'profile'
+                                ? `${groupMeters.toFixed(2)} متر طول · بدون نوار`
+                                : `${groupArea.toFixed(2)} m² · نوار ${groupBand.toFixed(2)} m`}
                             </span>
                           </td>
                         </tr>
@@ -407,15 +414,21 @@ export default function Parts({
                               </select>
                             </td>
                             <td>
-                              <EdgePicker
-                                value={p.edges}
-                                material={p.material}
-                                caption={dimText(p.length, p.width)}
-                                onChange={(edges) => setEdges(p.id, edges)}
-                              />
-                              <span className="hint band-meters">
-                                {edgeLabel(p.edges, p.material)} · {bandMeters(edgesOf(p), p.length, p.width).toFixed(2)} م
-                              </span>
+                              {p.material === 'profile' ? (
+                                <span className="hint">پروفیل متری · بدون نوار</span>
+                              ) : (
+                                <>
+                                  <EdgePicker
+                                    value={p.edges}
+                                    material={p.material}
+                                    caption={dimText(p.length, p.width)}
+                                    onChange={(edges) => setEdges(p.id, edges)}
+                                  />
+                                  <span className="hint band-meters">
+                                    {edgeLabel(p.edges, p.material)} · {bandMeters(edgesOf(p), p.length, p.width).toFixed(2)} م
+                                  </span>
+                                </>
+                              )}
                             </td>
                             <td>
                               {ops.length > 0 && (

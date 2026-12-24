@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, hasBackSheet, hasFridgeFrame, plinthLift, plinthSheetRuns, crownSheetRuns, countertopRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShapes, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS, isCoffeeBar } from './layout.js'
+import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, hasBackSheet, hasFridgeFrame, plinthLift, plinthSheetRuns, plinthProfileRuns, crownBands, crownSheetRuns, countertopRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShapes, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS, isCoffeeBar } from './layout.js'
+import { profileShapeOf, profileOutline } from './profiles.js'
 import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf, handleFit, coffeeInsertShapes } from './cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece, bowOfPlacement, CORNER_FLAP } from './curve.js'
 import { MARKER_STYLE } from './hardware.js'
@@ -842,6 +843,31 @@ function addOnWall(parent, layout, wall, left, length, v, w, color, label = null
   addBox(group, size, center, color, { label, offset: DEPTH_SHEET })
 }
 
+// پروفیل تزئینی خطی (تاج/پاخور کلاسیک): مقطع دوبعدی [w, v] (mm) در طول دیوار اکسترود می‌شود.
+// w0 = صفحه‌ی پشت پروفیل از دیوار (mm)، v0 = کف نوار (mm)؛ مثل addOnWall در دستگاه همان دیوار.
+function addProfileRun(parent, layout, wall, left, length, points, v0, w0, color, label = null) {
+  const space = wallSpace(layout, wall)
+  if (!space || !(length > 0) || !points || points.length < 3) return null
+  const group = wallGroup(parent, space)
+  const sw = space.sw || 1
+  // پس از rotateY(π/2): x' = z (امتداد) و z' = -x (عمق)؛ برای z' = sw×(w0+w) باید x = -sw×(w0+w)
+  const shapePts = points.map(([w, v]) => new THREE.Vector2(-sw * (w0 + w), v0 + v))
+  const shape = new THREE.Shape(THREE.ShapeUtils.isClockWise(shapePts) ? [...shapePts].reverse() : shapePts)
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: Math.max(1, length), bevelEnabled: false, curveSegments: 1 })
+  geometry.rotateY(Math.PI / 2)
+  geometry.translate(Math.max(0, Math.min(space.length, left)), 0, 0)
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.04 })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  if (label) mesh.userData.name = label
+  group.add(mesh)
+  const edges = addEdges(geometry)
+  edges.userData = { ...mesh.userData }
+  group.add(edges)
+  return mesh
+}
+
 // صفحه‌ی کابینتی: تکه‌ی قابل ساخت (یا سطح پیوسته‌ی سه‌بعدی) در صفحه‌ی افقی با
 // - دوربرش ستون: لبه‌ی عقب (سمت دیوار) به اندازه‌ی عمق ستون کنده می‌شود
 // - حفره‌های سینک/گاز
@@ -1171,16 +1197,33 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
     addCountertopPiece(group, layout, r, TOP_COLOR, 'صفحه کابینت')
   })
 
-  // ورق پاخور: فضای خالی زیر کابینت‌های زمینی با رنگ متفاوت پوشانده می‌شود
+  // پاخور و تاج: اگر پروفیل تزئینی انتخاب شده باشد مقطع خطی در طول دیوار اکسترود می‌شود،
+  // وگرنه همان ورق ساده‌ی قبلی (نوار جعبه‌ای) رسم می‌شود.
   if (!onlyCountertop) {
-    plinthSheetRuns(layout, plinthSheet).forEach((r) => {
-      addOnWall(group, layout, r.wall, r.left, r.length, [0, r.height], [r.depthFrom, r.depthFrom + r.thickness], PLINTH_COLOR, 'پاخور')
-    })
+    const plinthShape = profileShapeOf(opts && opts.plinthProfile, 'plinth')
+    if (plinthShape) {
+      plinthProfileRuns(layout).forEach((r) => {
+        const outline = profileOutline(plinthShape, r.height, r.maxDepth)
+        addProfileRun(group, layout, r.wall, r.left, r.length, outline.points, 0, r.back, PLINTH_COLOR, 'پاخور')
+      })
+    } else {
+      plinthSheetRuns(layout, plinthSheet).forEach((r) => {
+        addOnWall(group, layout, r.wall, r.left, r.length, [0, r.height], [r.depthFrom, r.depthFrom + r.thickness], PLINTH_COLOR, 'پاخور')
+      })
+    }
 
-    // تاج: نوار صاف بالای کابینت‌های هوایی، از خط جلوی کم‌عمق‌ترین کابینت گروه شروع می‌شود
-    crownSheetRuns(layout, crownSheet).forEach((r) => {
-      addOnWall(group, layout, r.wall, r.left, r.length, [r.bottom, r.bottom + r.height], [r.depthFrom, r.depthFrom + r.thickness], CROWN_COLOR, 'تاج')
-    })
+    // تاج: نوار صاف بالای کابینت‌های هوایی از خط جلوی کم‌عمق‌ترین کابینت گروه — یا پروفیل تزئینی
+    const crownShape = profileShapeOf(opts && opts.crownProfile, 'crown')
+    if (crownShape) {
+      crownBands(layout).forEach((b) => {
+        const outline = profileOutline(crownShape, b.height)
+        addProfileRun(group, layout, b.wall, b.left, b.length, outline.points, b.bottom, b.front ?? b.depth, CROWN_COLOR, 'تاج')
+      })
+    } else {
+      crownSheetRuns(layout, crownSheet).forEach((r) => {
+        addOnWall(group, layout, r.wall, r.left, r.length, [r.bottom, r.bottom + r.height], [r.depthFrom, r.depthFrom + r.thickness], CROWN_COLOR, 'تاج')
+      })
+    }
 
     // پرکن و پنل برگشتی شکاف کنج: شکاف بین یونیت روی دیوار برگشتی و ردیف کابینت دیوار عمود
     // با یک پرکن هم‌جنس درب (هم‌سطح خط جلو) و یک پوستِ تمام‌شده روی کناره‌ی همسایه بسته می‌شود.

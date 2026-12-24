@@ -789,10 +789,14 @@ export default function CutList({
                     <td>{num(i + 1)}</td>
                     <td>{MATERIAL_LABELS[r.material]}</td>
                     <td className="code-cell">
-                      <span className="code-list" title={r.codes.join('، ')}>
-                        {r.codes.slice(0, 5).join('، ')}
-                        {r.codes.length > 5 ? ` +${num(r.codes.length - 5)}` : ''}
-                      </span>
+                      {r.codes.length ? (
+                        <span className="code-list" title={r.codes.join('، ')}>
+                          {r.codes.slice(0, 5).join('، ')}
+                          {r.codes.length > 5 ? ` +${num(r.codes.length - 5)}` : ''}
+                        </span>
+                      ) : (
+                        <span className="hint">{r.material === 'profile' ? 'متری — بدون کد ورق' : '—'}</span>
+                      )}
                     </td>
                     <td>{dimText(r.length, r.width)}</td>
                     <td>{num(r.count)}</td>

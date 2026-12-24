@@ -1,0 +1,82 @@
+// پروفیل‌های تزئینی خطی (فاز ۱ سبک کلاسیک): کاتالوگ مقطع‌های آماده برای تاج و پاخور.
+// هر پروفیل یک چندضلعی بسته در مختصات نرمال [w, v] است:
+// - w از ۰ (صفحه‌ی پشت/مرجع پروفیل) تا ۱ (بیشترین پیش‌آمدگی به سمت اتاق)
+// - v از ۰ (پایین نوار) تا ۱ (بالای نوار)
+// اندازه‌ی واقعی از «ارتفاع نوار» همان جا (ارتفاع تاج/پاخور چیدمان) گرفته می‌شود:
+// ارتفاع = height و عمق پیش‌آمدگی = height × ratio. پس کاربر ارتفاع تاج/پاخور را مثل قبل
+// در طراحی چیدمان تعیین می‌کند و این‌جا فقط «مدل» پروفیل را انتخاب می‌کند.
+export const PROFILE_SHAPES = [
+  // ---------- تاج (بالای کابینت هوایی) ----------
+  // پایین باریک و چسبیده به جلوی کابینت، هرچه بالا می‌رود پیش‌آمدگی بیشتر تا لبه‌ی بالایی
+  {
+    id: 'crown-classic',
+    kind: 'crown',
+    name: 'تاج کلاسیک (کمانی)',
+    ratio: 0.65,
+    points: [[0, 0], [0.2, 0], [0.28, 0.14], [0.56, 0.42], [0.82, 0.68], [0.94, 0.86], [1, 0.9], [1, 1], [0, 1]],
+  },
+  {
+    id: 'crown-step',
+    kind: 'crown',
+    name: 'تاج پله‌ای (رومی)',
+    ratio: 0.55,
+    points: [[0, 0], [0.18, 0], [0.18, 0.22], [0.42, 0.22], [0.42, 0.5], [0.72, 0.5], [0.72, 0.78], [1, 0.78], [1, 1], [0, 1]],
+  },
+  {
+    id: 'crown-simple',
+    kind: 'crown',
+    name: 'تاج ساده (پخ‌دار)',
+    ratio: 0.4,
+    points: [[0, 0], [0.25, 0], [0.25, 0.1], [1, 0.82], [1, 1], [0, 1]],
+  },
+  // ---------- پاخور (زیر کابینت زمینی، جلوی عقب‌نشینی پاخور) ----------
+  // پایین پهن (بیشترین پیش‌آمدگی روی کف) و هرچه بالا می‌رود باریک‌تر تا زیر کابینت
+  {
+    id: 'plinth-classic',
+    kind: 'plinth',
+    name: 'پاخور کلاسیک (کمانی)',
+    ratio: 0.32,
+    points: [[0, 0], [1, 0], [1, 0.16], [0.86, 0.3], [0.56, 0.56], [0.3, 0.78], [0.12, 0.94], [0, 1]],
+  },
+  {
+    id: 'plinth-step',
+    kind: 'plinth',
+    name: 'پاخور پله‌ای',
+    ratio: 0.32,
+    points: [[0, 0], [1, 0], [1, 0.3], [0.7, 0.3], [0.7, 0.6], [0.42, 0.6], [0.42, 0.85], [0.16, 0.85], [0.16, 1], [0, 1]],
+  },
+  {
+    id: 'plinth-simple',
+    kind: 'plinth',
+    name: 'پاخور ساده (پخ‌دار)',
+    ratio: 0.18,
+    points: [[0, 0], [1, 0], [1, 0.14], [0.14, 1], [0, 1]],
+  },
+]
+
+// پروفیل با شناسه‌ی داده‌شده (یا null اگر ناشناخته باشد)
+export function profileShape(id) {
+  return PROFILE_SHAPES.find((s) => s.id === id) || null
+}
+
+// پروفیل انتخاب‌شده‌ی پروژه اگر معتبر و هم‌نوع (crown/plinth) باشد؛ وگرنه null یعنی «ورق ساده»
+export function profileShapeOf(profile, kind = null) {
+  const shape = profileShape(profile && profile.shapeId)
+  if (!shape) return null
+  if (kind && shape.kind !== kind) return null
+  return shape
+}
+
+// مقطع نهایی به میلی‌متر برای ارتفاع داده‌شده. maxDepth سقف پیش‌آمدگی است
+// (پاخور بیشتر از عقب‌نشینی پاخور جلو نمی‌زند تا از جلوی کابینت بیرون نزند).
+export function profileOutline(shape, height, maxDepth = Infinity) {
+  const h = Math.max(1, Number(height) || 0)
+  const raw = Math.max(1, h * shape.ratio)
+  const cap = Number(maxDepth) > 0 ? Number(maxDepth) : Infinity
+  const depth = Math.max(1, Math.round(Math.min(raw, cap)))
+  return {
+    height: h,
+    depth,
+    points: shape.points.map(([w, v]) => [Math.round(w * depth * 100) / 100, Math.round(v * h * 100) / 100]),
+  }
+}

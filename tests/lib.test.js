@@ -13,6 +13,8 @@ import {
   DEFAULT_COUNTERTOP,
   DEFAULT_PLINTH_SHEET,
   DEFAULT_CROWN_SHEET,
+  DEFAULT_CROWN_PROFILE,
+  DEFAULT_PLINTH_PROFILE,
   DEFAULT_GAPS,
   DEFAULT_TIES,
   DEFAULT_BACK_GROOVE,
@@ -22,10 +24,12 @@ import {
   handleProfileOf,
   frameProfileOf,
 } from '../src/lib/storage.js'
-import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, withSyncedWalls, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf, hasFridgeFrame, hasTopPanel, hasBottomPanel, hasBackSheet, boxPanels, boxInsertShape, boxInsertShapes, towerCompartments, towerCountertopSpans, isTowerBox, TOWER_BOX_IDS, TOWER_DEPTH_CUTOFF, TOWER_SPLIT_DEFAULT, SIDELESS_BOX_SIDE_STRIP, SIDELESS_BOX_SIDE_THICKNESS, isExtraPanel, EXTRA_PANEL_IDS, EXTRA_PANEL_THICKNESS, isBuiltModule, isCoffeeBar, coffeeBarSpans } from '../src/lib/layout.js'
+import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, plinthProfileRuns, withSyncedWalls, KICK_SETBACK, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf, hasFridgeFrame, hasTopPanel, hasBottomPanel, hasBackSheet, boxPanels, boxInsertShape, boxInsertShapes, towerCompartments, towerCountertopSpans, isTowerBox, TOWER_BOX_IDS, TOWER_DEPTH_CUTOFF, TOWER_SPLIT_DEFAULT, SIDELESS_BOX_SIDE_STRIP, SIDELESS_BOX_SIDE_THICKNESS, isExtraPanel, EXTRA_PANEL_IDS, EXTRA_PANEL_THICKNESS, isBuiltModule, isCoffeeBar, coffeeBarSpans } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall, connectedWalls, resizeAttachedWall, addColumn, updateColumn, removeColumn } from '../src/lib/room.js'
 import { jalaliOf, isoOfJalali, jalaliMonthGrid } from '../src/lib/jalali.js'
-import { generateParts, sumAreaByMaterial, mergeParts } from '../src/lib/parts.js'
+import { generateParts, sumAreaByMaterial, mergeParts, profileMeters } from '../src/lib/parts.js'
+import { PROFILE_SHAPES, profileShape, profileShapeOf, profileOutline } from '../src/lib/profiles.js'
+import { estimateRows } from '../src/lib/estimate.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
 import { fridgeFrameGeometry, fridgeFrameOutlines, fridgeFrameReturns, fridgeFramePieces, fridgeFrameCleats, FRIDGE_FRAME_TITLE, FRIDGE_FRAME_MITER, FRIDGE_FRAME_CLEAT_TITLE } from '../src/lib/fridgeFrame.js'
 import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage } from '../src/lib/nesting.js'
@@ -3054,4 +3058,147 @@ test('قطعه‌ی تازه‌ی هندسه‌ی دستی اسکچ‌آپ در 
   const merged = mergeParts(rows, partsOf(layout).filter((r) => r.sourceId === 'p1'))
   assert.ok(merged.some((r) => r.partName === 'تکه چوب'))
   assert.ok(merged.some((r) => r.partName === 'درب چوبی'))
+})
+
+// ---------- فاز ۱ سبک کلاسیک: پروفیل تزئینی خطی تاج و پاخور ----------
+test('کاتالوگ پروفیل‌های تزئینی: مقطع نرمال، هم‌نوع بودن و مقیاس با ارتفاع', () => {
+  assert.ok(PROFILE_SHAPES.length >= 6)
+  for (const s of PROFILE_SHAPES) {
+    assert.ok(s.id && s.name && s.ratio > 0 && s.ratio < 2 && s.points.length >= 4, `پروفیل ${s.id} ناقص است`)
+    for (const [w, v] of s.points) assert.ok(w >= 0 && w <= 1 && v >= 0 && v <= 1, `مقطع ${s.id} خارج از ۰..۱ است`)
+  }
+  assert.equal(profileShape('crown-classic').kind, 'crown')
+  assert.equal(profileShape('nope'), null)
+  assert.equal(profileShapeOf({ shapeId: 'plinth-classic' }, 'crown'), null)
+  assert.equal(profileShapeOf({ shapeId: '' }, 'crown'), null)
+  assert.equal(profileShapeOf({ shapeId: 'crown-classic' }, 'crown').id, 'crown-classic')
+  const out = profileOutline(profileShape('crown-classic'), 80)
+  assert.equal(out.height, 80)
+  assert.equal(out.depth, Math.round(80 * 0.65))
+  assert.equal(Math.max(...out.points.map((p) => p[1])), 80)
+  assert.equal(Math.max(...out.points.map((p) => p[0])), out.depth)
+  // سقف پیش‌آمدگی: پاخور بلند بیشتر از عقب‌نشینی پاخور جلو نمی‌زند
+  assert.equal(profileOutline(profileShape('plinth-classic'), 200, KICK_SETBACK).depth, KICK_SETBACK)
+})
+
+test('پروفیل تزئینی تاج و پاخور: ردیف متری به جای ورق و متراژ درست', () => {
+  const layout = sampleLayout()
+  layout.crown = 80
+  const crownProfile = { ...DEFAULT_CROWN_PROFILE, shapeId: 'crown-classic', pricePerMeter: 250000 }
+  const plinthProfile = { ...DEFAULT_PLINTH_PROFILE, shapeId: 'plinth-classic', pricePerMeter: 180000 }
+  const parts = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, crownProfile, plinthProfile)
+  const crown = parts.filter((p) => p.material === 'profile' && p.profileKind === 'crown')
+  const plinth = parts.filter((p) => p.material === 'profile' && p.profileKind === 'plinth')
+  assert.equal(crown.length, 1)
+  assert.equal(plinth.length, 1)
+  assert.equal(crown[0].length, 900)
+  assert.equal(crown[0].width, Math.round(80 * 0.65))
+  assert.equal(plinth[0].length, 1200)
+  assert.equal(plinth[0].width, Math.round(100 * 0.32))
+  assert.ok(crown[0].partName.includes('تاج کلاسیک'))
+  assert.ok(plinth[0].partName.includes('پاخور کلاسیک'))
+  // ردیف ورق ساده‌ی تاج/پاخور دیگر ساخته نمی‌شود
+  assert.equal(parts.filter((p) => p.material === 'crown' || p.material === 'plinth').length, 0)
+  // متراژ متری پروفیل‌ها و صفر بودن سهم آن‌ها در مساحت ورق‌ها
+  assert.deepEqual(profileMeters(parts), { crown: 0.9, plinth: 1.2 })
+  const areas = sumAreaByMaterial(parts)
+  assert.equal('profile' in areas, false)
+  assert.equal(areas.crown, 0)
+  assert.equal(areas.plinth, 0)
+  // چیدمان ورق پروفیل را نمی‌چیند
+  const nest = nestParts(parts, SHEET_MAP)
+  assert.equal(nest.materials.some((m) => m.material === 'profile'), false)
+  // بدون پروفیل، همان رفتار قبلی (ردیف ورق ساده)
+  const plain = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES)
+  assert.equal(plain.filter((p) => p.material === 'crown').length, 1)
+  assert.equal(plain.filter((p) => p.material === 'plinth').length, 1)
+  assert.equal(plain.filter((p) => p.material === 'profile').length, 0)
+})
+
+test('پروفیل پاخور: اجرای همان محدوده‌ی ورق پاخور با مبنای خط جلوی پاخور', () => {
+  const layout = sampleLayout()
+  const runs = plinthProfileRuns(layout)
+  assert.equal(runs.length, 1)
+  assert.equal(runs[0].wall, 'front')
+  assert.equal(runs[0].length, 1200)
+  assert.equal(runs[0].height, 100)
+  assert.equal(runs[0].back, 560 - KICK_SETBACK)
+  assert.equal(runs[0].maxDepth, KICK_SETBACK)
+})
+
+test('پیش‌فاکتور: ردیف پروفیل تزئینی بر حسب متر و قیمت هر متر', () => {
+  const layout = sampleLayout()
+  layout.crown = 80
+  const crownProfile = { ...DEFAULT_CROWN_PROFILE, shapeId: 'crown-classic', pricePerMeter: 250000 }
+  const plinthProfile = { ...DEFAULT_PLINTH_PROFILE, shapeId: 'plinth-classic', pricePerMeter: 180000 }
+  const parts = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, crownProfile, plinthProfile)
+  const est = estimateRows({
+    layout,
+    parts,
+    sheetMap: SHEET_MAP,
+    countertop: DEFAULT_COUNTERTOP,
+    plinthSheet: DEFAULT_PLINTH_SHEET,
+    crownSheet: DEFAULT_CROWN_SHEET,
+    crownProfile,
+    plinthProfile,
+    hardwareList: [],
+    estimate: {},
+    cnc: {},
+    cncUsage: null,
+    edgeBands: [],
+    edgeBandIds: {},
+  })
+  const crownRow = est.rows.find((r) => r.key === 'crownProfile')
+  const plinthRow = est.rows.find((r) => r.key === 'plinthProfile')
+  assert.ok(crownRow && plinthRow)
+  assert.equal(crownRow.unit, 'متر')
+  assert.equal(crownRow.quantity, 0.9)
+  assert.equal(crownRow.unitPrice, 250000)
+  assert.equal(crownRow.total, 225000)
+  assert.equal(plinthRow.unit, 'متر')
+  assert.equal(plinthRow.quantity, 1.2)
+  assert.equal(plinthRow.total, 216000)
+  assert.equal(est.rows.some((r) => r.key === 'crown' || r.key === 'plinth'), false)
+})
+
+test('نمای سه‌بعدی: تاج و پاخور پروفیلی به شکل مقطع اکسترودشده ساخته می‌شوند', () => {
+  const layout = sampleLayout()
+  layout.crown = 80
+  const crownProfile = { ...DEFAULT_CROWN_PROFILE, shapeId: 'crown-classic' }
+  const plinthProfile = { ...DEFAULT_PLINTH_PROFILE, shapeId: 'plinth-classic' }
+  const content = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, { crownProfile, plinthProfile })
+  const byName = (name) => {
+    const list = []
+    content.traverse((obj) => {
+      if (obj.isMesh && obj.userData.name === name) list.push(obj)
+    })
+    return list
+  }
+  const crown = byName('تاج')
+  const plinth = byName('پاخور')
+  assert.equal(crown.length, 1)
+  assert.equal(plinth.length, 1)
+  assert.equal(crown[0].geometry.type, 'ExtrudeGeometry')
+  assert.equal(plinth[0].geometry.type, 'ExtrudeGeometry')
+  // بدون پروفیل، همان نوار ساده (جعبه) قبلی می‌آید
+  const plain = buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
+  let plainCrown = null
+  plain.traverse((obj) => {
+    if (obj.isMesh && obj.userData.name === 'تاج') plainCrown = obj
+  })
+  assert.ok(plainCrown)
+  assert.notEqual(plainCrown.geometry.type, 'ExtrudeGeometry')
+})
+
+test('پروفیل تزئینی در داده‌ی پیش‌فرض و نرمال‌سازی داده‌ی قدیمی', () => {
+  const data = createDefaultData()
+  assert.deepEqual(data.crownProfile, DEFAULT_CROWN_PROFILE)
+  assert.deepEqual(data.plinthProfile, DEFAULT_PLINTH_PROFILE)
+  const normalized = normalizeData({ crownProfile: { shapeId: 'crown-classic', pricePerMeter: 120 } })
+  assert.equal(normalized.crownProfile.shapeId, 'crown-classic')
+  assert.equal(normalized.crownProfile.pricePerMeter, 120)
+  assert.equal(normalized.plinthProfile.shapeId, '')
+  const old = normalizeData({ projects: [] })
+  assert.equal(old.crownProfile.shapeId, '')
+  assert.equal(old.plinthProfile.shapeId, '')
 })

@@ -376,6 +376,23 @@ export function crownSheetRuns(layout, crownSheet) {
   })
 }
 
+// پروفیل تزئینی پاخور (متری): همان محدوده‌ی ورق پاخور — تکه‌بندی دیوارهای جلوآمده و
+// شکاف قهوه‌بار — ولی مبنای عمق همان خط جلوی ورق پاخور است (depthFrom + thickness)؛
+// پروفیل از آن خط به سمت اتاق پیش می‌آید. maxDepth = عقب‌نشینی پاخور تا از جلوی کابینت بیرون نزند.
+export const PROFILE_PLINTH_BASE_THICKNESS = 18
+export function plinthProfileRuns(layout) {
+  return plinthSheetRuns(layout, { thickness: PROFILE_PLINTH_BASE_THICKNESS }).map((r) => ({
+    wall: r.wall,
+    left: r.left,
+    length: r.length,
+    height: r.height,
+    back: r.depthFrom + r.thickness,
+    maxDepth: KICK_SETBACK,
+    piece: r.piece,
+    pieces: r.pieces,
+  }))
+}
+
 // باکس‌هایی که بغل و سقفشان می‌تواند از همسایه‌ها/صفحه‌ی کابینتی تأمین شود:
 // ظرفشویی و لباسشویی توکار بین دو کابینت زمینی می‌نشینند و بدنه‌ی مستقل نمی‌خواهند.
 export const SIDELESS_BOX_IDS = ['dishwasher-box', 'washing-machine-box']

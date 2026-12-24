@@ -351,6 +351,8 @@ export function nestParts(parts, sheetMap) {
 
   const groups = new Map()
   parts.forEach((p) => {
+    // پروفیل تزئینی متری ورق نیست و روی ورق چیده نمی‌شود
+    if (!MATERIAL_ORDER.includes(p.material)) return
     const fallback = sheetMap.byMaterial[p.material] || sheetMap.byMaterial.body
     const ownSheet = p.sheetId && sheetMap.bySheet[p.sheetId] ? p.sheetId : null
     const sheetId = ownSheet || (fallback && fallback.sheetId) || null

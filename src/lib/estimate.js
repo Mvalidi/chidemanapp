@@ -1,5 +1,6 @@
 import { isBuiltModule, countertopRuns, EXTRA_PANEL_IDS } from './layout.js'
-import { sumAreaByMaterial } from './parts.js'
+import { sumAreaByMaterial, profileMeters } from './parts.js'
+import { profileShapeOf } from './profiles.js'
 import { nestParts, bandUsage } from './nesting.js'
 import { num } from './format.js'
 
@@ -26,6 +27,8 @@ export function estimateRows({
   countertop,
   plinthSheet,
   crownSheet,
+  plinthProfile,
+  crownProfile,
   hardwareList,
   estimate,
   cnc,
@@ -35,6 +38,7 @@ export function estimateRows({
 }) {
   const meters = projectMeters(layout, countertop)
   const areas = sumAreaByMaterial(parts)
+  const profileTotal = profileMeters(parts)
   const nest = nestParts(parts, sheetMap)
   const sheetsOf = (material) => nest.materials.filter((m) => m.material === material).reduce((s, m) => s + m.sheetCount, 0)
 
@@ -80,13 +84,24 @@ export function estimateRows({
   const cncBend = round2((cncUsage && cncUsage.bend) || 0)
   const rates = cnc || { cncPerMeter: 0, bendPerMeter: 0 }
 
+  // پاخور و تاج: اگر پروفیل تزئینی انتخاب شده باشد ردیف متری (طول × قیمت هر متر) می‌آید،
+  // وگرنه همان ردیف متر مربعی ورق. تعداد و ترتیب ردیف‌ها یکی است تا جای ردیف‌های CNC عوض نشود.
+  const plinthShape = profileShapeOf(plinthProfile, 'plinth')
+  const crownShape = profileShapeOf(crownProfile, 'crown')
+  const plinthRow = plinthShape
+    ? { key: 'plinthProfile', label: plinthShape.name, detail: `پروفیل متری · ${profileTotal.plinth.toFixed(2)} متر طول`, quantity: round2(profileTotal.plinth), unit: 'متر', unitPrice: Number(plinthProfile.pricePerMeter) || 0 }
+    : { key: 'plinth', label: plinthSheet.name, detail: `${areas.plinth.toFixed(2)} م²`, quantity: round2(areas.plinth), unit: 'م²', unitPrice: plinthSheet.pricePerSquareMeter }
+  const crownRow = crownShape
+    ? { key: 'crownProfile', label: crownShape.name, detail: `پروفیل متری · ${profileTotal.crown.toFixed(2)} متر طول`, quantity: round2(profileTotal.crown), unit: 'متر', unitPrice: Number(crownProfile.pricePerMeter) || 0 }
+    : { key: 'crown', label: crownSheet.name, detail: `${areas.crown.toFixed(2)} م²`, quantity: round2(areas.crown), unit: 'م²', unitPrice: crownSheet.pricePerSquareMeter }
+
   const rows = [
     { key: 'body', label: 'ورق بدنه', detail: `${areas.body.toFixed(2)} م²${priceNote(bodyPrice)}`, quantity: bodyPrice.count, unit: 'ورق', unitPrice: bodyPrice.unitPrice, totalOverride: bodyPrice.total },
     { key: 'facade', label: 'ورق نما', detail: `${areas.facade.toFixed(2)} م²${priceNote(facadePrice)}`, quantity: facadePrice.count, unit: 'ورق', unitPrice: facadePrice.unitPrice, totalOverride: facadePrice.total },
     { key: 'back', label: 'ورق پشت', detail: `${areas.back.toFixed(2)} م²${priceNote(backPrice)}`, quantity: backPrice.count, unit: 'ورق', unitPrice: backPrice.unitPrice, totalOverride: backPrice.total },
     { key: 'top', label: countertop.name, detail: `${meters.countertop.toFixed(2)} متر طول`, quantity: round2(meters.countertop), unit: 'متر', unitPrice: countertop.pricePerMeter },
-    { key: 'plinth', label: plinthSheet.name, detail: `${areas.plinth.toFixed(2)} م²`, quantity: round2(areas.plinth), unit: 'م²', unitPrice: plinthSheet.pricePerSquareMeter },
-    { key: 'crown', label: crownSheet.name, detail: `${areas.crown.toFixed(2)} م²`, quantity: round2(areas.crown), unit: 'م²', unitPrice: crownSheet.pricePerSquareMeter },
+    plinthRow,
+    crownRow,
     ...bandRows,
     { key: 'hardware', label: 'یراق‌آلات', detail: `${hardwareList.filter((h) => h.quantity > 0).length} قلم`, quantity: null, unit: 'مجموع', unitPrice: 0, fixed: hardwareTotal },
     { key: 'wage', label: 'دستمزد ساخت', detail: `${meters.total.toFixed(2)} متر طول`, quantity: round2(meters.total), unit: 'متر', unitPrice: estimate.wagePerMeter },
