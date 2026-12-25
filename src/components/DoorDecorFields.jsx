@@ -42,8 +42,8 @@ export default function DoorDecorFields({ value, onChange, showHint = true }) {
         </select>
         {showHint && <span className="hint">{doorDecorText(v)}</span>}
       </label>
-      {(mode === 'frame-in' || mode === 'frame-out') &&
-        numberField('doorFrame', 'عرض قاب (mm)', 'قاب داخلی: حاشیه‌ی دست‌نخورده‌ی خود درب — قاب خارجی: عرض ترکه‌ی روکار', 20, 200)}
+      {mode === 'frame-in' && numberField('doorFrame', 'عرض قاب (mm)', 'حاشیه‌ی دست‌نخورده‌ی خود درب تا شروع فرز', 20, 200)}
+      {mode === 'frame-out' && numberField('doorFrame', 'پهنای قاب روکار (mm)', 'عرض ترکه‌های قاب که روی درب چسبانده می‌شود', 20, 200)}
       {mode === 'frame-out' && (
         <label>
           اتصال ترکه‌های قاب روکار
@@ -56,10 +56,22 @@ export default function DoorDecorFields({ value, onChange, showHint = true }) {
       )}
       {(mode === 'frame-in' || mode === 'depth-in') &&
         numberField('cncDepth', 'عمق فرز CNC (mm)', 'وسط درب به این عمق پایین می‌رود (کمتر از ضخامت ورق نما)', 1, 16)}
-      {(mode === 'depth-in' || mode === 'depth-out') && (
+      {(mode === 'depth-in' || mode === 'depth-out' || mode === 'frame-out') && (
         <>
-          {numberField('marginX', 'حاشیه‌ی افقی ناحیه (mm)', 'از لبه‌ی چپ و راست درب', 0, 500)}
-          {numberField('marginY', 'حاشیه‌ی عمودی ناحیه (mm)', 'از لبه‌ی بالا و پایین درب (ناحیه وسط‌چین است)', 0, 500)}
+          {numberField(
+            'marginX',
+            mode === 'frame-out' ? 'فاصله‌ی افقی قاب از لبه (mm)' : 'حاشیه‌ی افقی ناحیه (mm)',
+            mode === 'frame-out' ? 'از لبه‌ی چپ و راست درب تا لبه‌ی بیرونی قاب' : 'از لبه‌ی چپ و راست درب',
+            0,
+            500,
+          )}
+          {numberField(
+            'marginY',
+            mode === 'frame-out' ? 'فاصله‌ی عمودی قاب از لبه (mm)' : 'حاشیه‌ی عمودی ناحیه (mm)',
+            mode === 'frame-out' ? 'از لبه‌ی بالا و پایین درب تا لبه‌ی بیرونی قاب' : 'از لبه‌ی بالا و پایین درب (ناحیه وسط‌چین است)',
+            0,
+            500,
+          )}
         </>
       )}
       {(mode === 'frame-out' || mode === 'depth-out') &&

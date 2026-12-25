@@ -606,9 +606,9 @@ function addDecorDoorFace(box, u, v, w, color, doorDecor, opts = {}, t = DOOR_TH
     return true
   }
   if (d.mode === 'frame-out') {
-    // درب تخت + قابِ یک‌تکه‌ی برجسته روی سطح جلو (به اندازه‌ی ضخامت قاب) — هم‌ساختار عمق خارجی، فقط به شکل قاب
+    // درب تخت + قابِ یک‌تکه‌ی برجسته با فاصله از لبه‌های درب (به اندازه‌ی ضخامت قاب) — هم‌ساختار عمق خارجی، فقط به شکل قاب
     box(u0, u1, v0, v1, w0, w1, color, opts)
-    box.ring(u0, u1, v0, v1, w1, w1 + d.thickness, d.inner, color, opts)
+    box.ring(u0 + d.marginX, u1 - d.marginX, v0 + d.marginY, v1 - d.marginY, w1, w1 + d.thickness, d.inner, color, opts)
     return true
   }
   // عمق خارجی: درب تخت + پنل برجسته‌ی وسط

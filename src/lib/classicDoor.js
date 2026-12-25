@@ -7,6 +7,7 @@
 // 4) عمق داخلی (CNC، بدون قاب): یک تکه؛ وسط درب به اندازه‌ی حاشیه‌ی افقی/عمودی و عمق دلخواه پایین می‌رود
 // 5) عمق خارجی (پنل برجسته): درب تخت یک‌تکه + یک پنل روی سطح جلو با حاشیه‌ی افقی/عمودی و ضخامت دلخواه
 // ناحیه‌ی عمق همیشه وسط درب است؛ کاربر فقط حاشیه‌ی افقی (چپ/راست) و عمودی (بالا/پایین) را می‌دهد.
+// قاب خارجی هم با همین فاصله‌ها از لبه‌های درب روی سطح جلو می‌نشیند (بازشوی وسط هم‌سطح خودِ درب است).
 // در حالت‌های CNC لیست برش فقط یک ردیف درب کامل دارد و کار فرز به شکل «متر طول مسیر» در پیش‌فاکتور می‌آید:
 // - قاب داخلی: دور تا دور بازشوی داخل قاب
 // - عمق داخلی: دور تا دور ناحیه + مساحت ÷ پیشروی هر پاس فرز (تبدیل مساحت خال به متر طول)
@@ -100,7 +101,10 @@ export function doorDecorParts(span, rise, decor) {
   }
 
   if (d.mode === 'frame-out') {
-    const inner = { width: W - 2 * d.frame, height: H - 2 * d.frame }
+    // قاب روکار با فاصله از لبه‌های درب روی سطح جلو می‌نشیند (مثل پنل برجسته‌ی عمق خارجی):
+    // بیرونی قاب = درب منهای فاصله‌های افقی/عمودی؛ بازشوی داخل قاب = بیرونی منهای ۲×عرض قاب
+    const outer = { width: W - 2 * d.marginX, height: H - 2 * d.marginY }
+    const inner = { width: outer.width - 2 * d.frame, height: outer.height - 2 * d.frame }
     if (!(inner.width >= MIN_DOOR_FIELD && inner.height >= MIN_DOOR_FIELD)) return null
     const miter = d.join === 'miter'
     // فارسی‌بر دو سر: طول برش روی لبه‌ی بلندتر (بیرونی) اندازه گرفته می‌شود؛ برش از فاصله‌ی
@@ -111,10 +115,13 @@ export function doorDecorParts(span, rise, decor) {
       frame: d.frame,
       join: d.join,
       thickness: d.thickness,
+      marginX: d.marginX,
+      marginY: d.marginY,
+      outer,
       inner,
-      // ترکه‌ی عمودی: طول = ارتفاع درب؛ افقی: ساده = بین دو ترکه‌ی عمودی، فارسی‌بر = کل عرض درب
-      stile: { length: H, width: d.frame, quantity: 2, ...cut },
-      rail: { length: miter ? W : inner.width, width: d.frame, quantity: 2, ...cut },
+      // ترکه‌ی عمودی: طول = ارتفاع بیرونی قاب؛ افقی: ساده = بین دو ترکه‌ی عمودی، فارسی‌بر = کل عرض بیرونی قاب
+      stile: { length: outer.height, width: d.frame, quantity: 2, ...cut },
+      rail: { length: miter ? outer.width : inner.width, width: d.frame, quantity: 2, ...cut },
     }
   }
 
@@ -171,7 +178,7 @@ export function doorDecorRows(label, span, rise, decor) {
 export function doorDecorText(decor) {
   const d = doorDecorOf(decor)
   if (d.mode === 'frame-in') return `قاب داخلی (CNC) — قاب ${d.frame} mm، عمق فرز ${d.depth} mm`
-  if (d.mode === 'frame-out') return `قاب خارجی (روکار) — قاب ${d.frame} mm، ${d.join === 'miter' ? 'فارسی‌بر ۴۵°' : 'اتصال ساده'}، ضخامت ${d.thickness} mm`
+  if (d.mode === 'frame-out') return `قاب خارجی (روکار) — قاب ${d.frame} mm، فاصله از لبه ${d.marginX}/${d.marginY} mm، ${d.join === 'miter' ? 'فارسی‌بر ۴۵°' : 'اتصال ساده'}، ضخامت ${d.thickness} mm`
   if (d.mode === 'depth-in') return `عمق داخلی (CNC) — حاشیه‌ی افقی ${d.marginX} mm و عمودی ${d.marginY} mm، عمق فرز ${d.depth} mm`
   if (d.mode === 'depth-out') return `پنل برجسته — حاشیه‌ی افقی ${d.marginX} mm و عمودی ${d.marginY} mm، ضخامت ${d.thickness} mm`
   return 'بدون دکور (درب صاف)'

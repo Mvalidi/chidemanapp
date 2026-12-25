@@ -3314,27 +3314,28 @@ test('دکور درب کلاسیک — قاب داخلی و عمق داخلی (C
 })
 
 test('دکور درب کلاسیک — قاب خارجی (ساده/فارسی‌بر) و عمق خارجی (پنل برجسته)', () => {
-  // قاب خارجی ساده: درب زیرکار کامل + ۲ ترکه‌ی عمودی ۷۱۸×۶۰ + ۲ ترکه‌ی افقی ۴۷۸×۶۰
-  const butt = { ...DEFAULT_DOOR_DECOR, mode: 'frame-out', frame: 60, join: 'butt', thickness: 8 }
+  // قاب خارجی ساده: درب زیرکار کامل + ۲ ترکه‌ی عمودی و ۲ ترکه‌ی افقی؛ قاب با فاصله از لبه‌های درب می‌نشیند
+  // (marginX=40، marginY=50) → بیرونی قاب ۵۱۸×۶۱۸ و بازشوی داخل قاب ۳۹۸×۴۹۸
+  const butt = { ...DEFAULT_DOOR_DECOR, mode: 'frame-out', frame: 60, join: 'butt', thickness: 8, marginX: 40, marginY: 50 }
   const rowsButt = doorDecorRows('درب لولا افقی', 598, 718, butt)
   assert.deepEqual(
     rowsButt.map((r) => [r.partName, r.length, r.width, r.quantity]),
     [
       ['درب لولا افقی', 598, 718, 1],
-      ['درب لولا افقی · قاب روکار عمودی', 718, 60, 2],
-      ['درب لولا افقی · قاب روکار افقی', 478, 60, 2],
+      ['درب لولا افقی · قاب روکار عمودی', 618, 60, 2],
+      ['درب لولا افقی · قاب روکار افقی', 398, 60, 2],
     ],
   )
   assert.equal(rowsButt[1].thickness, 8)
   assert.equal(rowsButt[1].miter, undefined)
-  // فارسی‌بر ۴۵°: طول ترکه روی لبه‌ی بیرونی = کل عرض درب؛ برش از فاصله‌ی عرض قاب از هر سر
+  // فارسی‌بر ۴۵°: طول ترکه روی لبه‌ی بیرونی = کل عرض بیرونی قاب (۵۱۸)؛ برش از فاصله‌ی عرض قاب از هر سر
   const rowsMiter = doorDecorRows('درب لولا افقی', 598, 718, { ...butt, join: 'miter' })
   assert.deepEqual(
     rowsMiter.map((r) => [r.partName, r.length, r.width]),
     [
       ['درب لولا افقی', 598, 718],
-      ['درب لولا افقی · قاب روکار عمودی · فارسی‌بر ۴۵°', 718, 60],
-      ['درب لولا افقی · قاب روکار افقی · فارسی‌بر ۴۵°', 598, 60],
+      ['درب لولا افقی · قاب روکار عمودی · فارسی‌بر ۴۵°', 618, 60],
+      ['درب لولا افقی · قاب روکار افقی · فارسی‌بر ۴۵°', 518, 60],
     ],
   )
   assert.equal(rowsMiter[1].miter, 45)
@@ -3443,13 +3444,14 @@ test('دکور درب کلاسیک در سه‌بعدی: هر حالت دو شک
     return list.filter((m) => m.userData.pieceKey === pieceKey && m.userData.placementId === placementId)
   }
   // قاب خارجی: دقیقاً هم‌ساختار عمق خارجی — درب تخت (۱۸mm) + یک قطعه‌ی برجسته‌ی قاب (اکسترود یک‌تکه به ضخامت قاب)
+  // که با فاصله از لبه‌های درب (marginX/marginY) روی سطح جلو می‌نشیند
   const out = perDoor(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out' }))
   const ringOut = out.find((m) => m.geometry.type === 'ExtrudeGeometry')
   const doorOut = out.find((m) => m.geometry.type === 'BoxGeometry')
   assert.equal(sizeOf(ringOut)[2], DEFAULT_DOOR_DECOR.thickness)
   assert.equal(sizeOf(doorOut)[2], 18)
-  assert.equal(sizeOf(ringOut)[0], sizeOf(doorOut)[0])
-  assert.equal(sizeOf(ringOut)[1], sizeOf(doorOut)[1])
+  assert.equal(sizeOf(ringOut)[0], sizeOf(doorOut)[0] - 2 * DEFAULT_DOOR_DECOR.marginX)
+  assert.equal(sizeOf(ringOut)[1], sizeOf(doorOut)[1] - 2 * DEFAULT_DOOR_DECOR.marginY)
   // اتصال فارسی‌بر/ساده در لیست برش فرق دارد ولی شکل سه‌بعدی قاب یکی است (بدون خط مورب)
   const miterOut = perDoor(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out', join: 'miter' }))
   assert.equal(miterOut.length, 2)
