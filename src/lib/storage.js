@@ -248,7 +248,6 @@ export function createDefaultData() {
     crownSheet: { ...DEFAULT_CROWN_SHEET },
     plinthProfile: { ...DEFAULT_PLINTH_PROFILE },
     crownProfile: { ...DEFAULT_CROWN_PROFILE },
-    classicStyle: { ...DEFAULT_CLASSIC_STYLE },
     cnc: { ...DEFAULT_CNC },
     gaps: { ...DEFAULT_GAPS },
     ties: { ...DEFAULT_TIES },
@@ -281,11 +280,15 @@ export function createDefaultData() {
 export function normalizeData(parsed) {
   const defaults = createDefaultData()
   const src = parsed && typeof parsed === 'object' ? parsed : {}
-  return {
+  const out = {
     ...defaults,
     ...src,
     customers: Array.isArray(src.customers) ? src.customers : defaults.customers,
-    projects: Array.isArray(src.projects) ? src.projects : defaults.projects,
+    // تنظیمات دکور درب حالا روی خود پروژه است (project.classic)؛ اگر داده‌ی قدیمی گلوبال classicStyle بود
+    // یک‌بار به پروژه‌هایی که classic ندارند منتقل می‌شود
+    projects: (Array.isArray(src.projects) ? src.projects : defaults.projects).map((p) =>
+      p && p.classic ? p : { ...p, classic: classicStyleOf(src.classicStyle) },
+    ),
     reminders: Array.isArray(src.reminders) ? src.reminders : defaults.reminders,
     inventory: Array.isArray(src.inventory) ? src.inventory : defaults.inventory,
     cutRules: { ...defaults.cutRules, ...(src.cutRules || {}) },
@@ -298,7 +301,6 @@ export function normalizeData(parsed) {
     crownSheet: { ...defaults.crownSheet, ...(src.crownSheet || {}) },
     plinthProfile: profileSettingOf(src.plinthProfile, defaults.plinthProfile),
     crownProfile: profileSettingOf(src.crownProfile, defaults.crownProfile),
-    classicStyle: classicStyleOf(src.classicStyle),
     cnc: { ...defaults.cnc, ...(src.cnc || {}) },
     gaps: { ...defaults.gaps, ...(src.gaps || {}) },
     ties: { ...defaults.ties, ...(src.ties || {}) },
@@ -319,6 +321,8 @@ export function normalizeData(parsed) {
       prices: { ...defaults.hardware.prices, ...((src.hardware && src.hardware.prices) || {}) },
     },
   }
+  delete out.classicStyle
+  return out
 }
 
 // پل ذخیره‌سازی دسکتاپ (Electron). در نسخه‌ی وب خالی است و همه‌چیز در localStorage می‌ماند.

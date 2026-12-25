@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { createId } from '../lib/storage.js'
+import { createId, DEFAULT_CLASSIC_STYLE } from '../lib/storage.js'
 import { PROJECT_STYLES, styleOf } from '../lib/profiles.js'
+import DoorDecorFields from './DoorDecorFields.jsx'
 import Icon from './Icon.jsx'
 
 const EMPTY_CUSTOMER = { name: '', phone: '', address: '' }
@@ -19,7 +20,9 @@ export default function Customers({
   const [customerForm, setCustomerForm] = useState(EMPTY_CUSTOMER)
   const [projectName, setProjectName] = useState('')
   // سبک پروژه‌ی تازه: مدرن (ورق ساده و درب صاف) یا کلاسیک (پروفیل تزئینی و درب قاب‌دار)
-  const [projectStyle, setProjectStyle] = useState('simple')
+  const [projectStyle, setProjectStyle] = useState('modern')
+  // تنظیمات دکور درب پروژه‌ی تازه (فقط وقتی سبک «کلاسیک» انتخاب شده باشد) — بعداً در نوار «سبک پروژه» هم قابل تغییر است
+  const [projectClassic, setProjectClassic] = useState({ ...DEFAULT_CLASSIC_STYLE })
   const [error, setError] = useState('')
   // کپی پروژه به مشتری دیگر: پروژه‌ی مبدأ، مشتری مقصد و نام پروژه در مقصد
   const [copy, setCopy] = useState({ projectId: '', customerId: '', name: '' })
@@ -61,11 +64,13 @@ export default function Customers({
         customerId: selected.id,
         name: projectName.trim(),
         style: projectStyle,
+        classic: projectClassic,
         createdAt: new Date().toISOString(),
       },
     ])
     setProjectName('')
-    setProjectStyle('simple')
+    setProjectStyle('modern')
+    setProjectClassic({ ...DEFAULT_CLASSIC_STYLE })
     setError('')
   }
 
@@ -116,6 +121,12 @@ export default function Customers({
               ))}
             </select>
           </label>
+          {projectStyle === 'classic' && (
+            <DoorDecorFields
+              value={projectClassic}
+              onChange={(patch) => setProjectClassic((prev) => ({ ...prev, ...patch }))}
+            />
+          )}
           {error && <p className="error">{error}</p>}
           <div className="actions">
             <button type="submit" className="primary">افزودن پروژه</button>

@@ -19,7 +19,7 @@ import DesignPack from './components/DesignPack.jsx'
 import WorkshopProfile from './components/WorkshopProfile.jsx'
 import Backup from './components/Backup.jsx'
 import Dashboard from './components/Dashboard.jsx'
-import { loadData, saveData, createId, getSaveStatus, onSaveStatus, flushSave, DEFAULT_BACK_GROOVE } from './lib/storage.js'
+import { loadData, saveData, createId, getSaveStatus, onSaveStatus, flushSave, DEFAULT_BACK_GROOVE, classicStyleOf } from './lib/storage.js'
 import { licenseState, fetchLicenseStatus, verifyToken } from './lib/license.js'
 import { desktopStartup, syncDesktopLicense } from './lib/desktop.js'
 import { createDefaultLayout, renumberPlacements, syncLayout } from './lib/layout.js'
@@ -31,7 +31,8 @@ import { nowMs, clockText } from './lib/format.js'
 import { readNavCollapsed, saveNavCollapsed } from './lib/theme.js'
 import { cncMeters } from './lib/cnc.js'
 import { PROJECT_STYLES, styleConfigFor, profileName, styleOf } from './lib/profiles.js'
-import { doorDecorText } from './lib/classicDoor.js'
+import { DEFAULT_DOOR_DECOR } from './lib/classicDoor.js'
+import DoorDecorFields from './components/DoorDecorFields.jsx'
 import packageInfo from '../package.json'
 
 // بخش‌های بخش کارفرما. بخش‌های بدون پیاده‌سازی در مراحل بعد تکمیل می‌شوند.
@@ -73,8 +74,10 @@ function normalizeProject(p, profile = null) {
     layout: syncLayout(p.layout || createDefaultLayout(profile)),
     parts: Array.isArray(p.parts) ? p.parts : [],
     sheetIds,
-    // سبک پروژه: «ساده» (ورق تاج/پاخور) یا «کلاسیک» (پروفیل تزئینی خطی)؛ پروژه‌های قدیمی = ساده
+    // سبک پروژه: «مدرن» (ورق ساده و درب صاف) یا «کلاسیک» (پروفیل تزئینی و دکور درب)؛ پروژه‌های قدیمی = مدرن
     style: styleOf(p),
+    // تنظیمات دکور درب همین پروژه (قاب داخلی/خارجی، عمق داخلی/خارجی)؛ بدون مقدار = پیش‌فرض
+    classic: classicStyleOf(p.classic),
   }
 }
 
@@ -275,9 +278,8 @@ export default function App() {
       styleConfigFor(selectedProject, {
         crownProfile: data.crownProfile,
         plinthProfile: data.plinthProfile,
-        classicStyle: data.classicStyle,
       }),
-    [selectedProject, data.crownProfile, data.plinthProfile, data.classicStyle],
+    [selectedProject, data.crownProfile, data.plinthProfile],
   )
   const projectLayout = selectedProject ? selectedProject.layout : null
   // متراژ مسیر CNC و خم پروژه برای پیش‌فاکتور
@@ -372,15 +374,20 @@ export default function App() {
     updateProject({ parts: partsFor(selectedProject.layout) })
   }
 
-  // تغییر سبک پروژه (ساده/کلاسیک): ردیف‌های تاج/پاخور (ورق ساده یا پروفیل متری) از نو ساخته می‌شوند؛
-  // مثل «تولید لیست قطعات از چیدمان» با mergeParts تا ویرایش‌های دستی و ردیف‌های دستی حفظ شوند.
-  function setProjectStyle(style) {
+  // تغییر سبک پروژه (مدرن/کلاسیک) یا تنظیم دکور درب کلاسیک (classic = وصله): ردیف‌های تاج/پاخور و
+  // دکور درب از نو ساخته می‌شوند؛ مثل «تولید لیست قطعات از چیدمان» با mergeParts تا ویرایش‌های دستی حفظ شوند.
+  function setProjectStyle(style, classic = null) {
     if (!selectedProject) return
-    const next = normalizeProject({ ...selectedProject, style }, data.profile)
-    updateProject({ style: next.style, parts: partsFor(next.layout, next) })
+    const current = normalizeProject(selectedProject)
+    const next = normalizeProject(
+      { ...current, style, ...(classic ? { classic: { ...current.classic, ...classic } } : {}) },
+      data.profile,
+    )
+    updateProject({ style: next.style, classic: next.classic, parts: partsFor(next.layout, next) })
+    if (classic) return
     setToast({
       kind: 'ok',
-      text: next.style === 'classic' ? 'سبک پروژه: کلاسیک — لیست قطعات بازتولید شد.' : 'سبک پروژه: ساده — لیست قطعات بازتولید شد.',
+      text: next.style === 'classic' ? 'سبک پروژه: کلاسیک — لیست قطعات بازتولید شد.' : 'سبک پروژه: مدرن — لیست قطعات بازتولید شد.',
     })
   }
 
@@ -502,7 +509,7 @@ export default function App() {
     const style = styleOf(selectedProject)
     return (
       <>
-        {/* سبک همین پروژه: ساده (ورق تاج/پاخور) یا کلاسیک (پروفیل تزئینی خطی از تنظیمات انبار) */}
+        {/* سبک و دکور درب همین پروژه: مدرن (ورق ساده و درب صاف) یا کلاسیک (پروفیل تزئینی + دکور درب) */}
         <div className="card form-grid no-print project-style">
           <label>
             سبک پروژه
@@ -512,9 +519,15 @@ export default function App() {
               ))}
             </select>
           </label>
+          {style === 'classic' && (
+            <DoorDecorFields
+              value={selectedProject.classic || DEFAULT_DOOR_DECOR}
+              onChange={(patch) => setProjectStyle(style, patch)}
+            />
+          )}
           <p className="hint">
             {style === 'classic'
-              ? `تاج: ${profileName(projectStyle.crownProfile, 'crown')} · پاخور: ${profileName(projectStyle.plinthProfile, 'plinth')} · دکور درب: ${doorDecorText(projectStyle.doorDecor)} — مدل و قیمت از «موجودی انبار» خوانده می‌شود.`
+              ? `تاج: ${profileName(projectStyle.crownProfile, 'crown')} · پاخور: ${profileName(projectStyle.plinthProfile, 'plinth')} — مدل و قیمت پروفیل از «موجودی انبار» خوانده می‌شود.`
               : 'تاج و پاخور از ورق ساده و درب‌ها صاف ساخته می‌شوند (ردیف‌های متر مربعی در لیست قطعات و پیش‌فاکتور).'}
           </p>
         </div>
@@ -665,8 +678,6 @@ export default function App() {
           onPlinthProfileChange={(plinthProfile) => update('plinthProfile', plinthProfile)}
           crownProfile={data.crownProfile}
           onCrownProfileChange={(crownProfile) => update('crownProfile', crownProfile)}
-          classicStyle={data.classicStyle}
-          onClassicStyleChange={(classicStyle) => update('classicStyle', classicStyle)}
           hardware={data.hardware}
           onHardwareChange={(hardware) => update('hardware', hardware)}
           cnc={data.cnc}

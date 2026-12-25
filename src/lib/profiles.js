@@ -87,7 +87,8 @@ export function profileOutline(shape, height, maxDepth = Infinity) {
 // سبک روی خود پروژه است و دو حالت دارد:
 // - «مدرن»: ورق ساده‌ی تاج/پاخور و درب/جلوی کشوی صاف (رفتار قبلی، پیش‌فرض)
 // - «کلاسیک»: همه‌ی تغییرات فاز ۱ و ۲ — پروفیل تزئینی خطی تاج و پاخور + درب و جلوی کشوی قابدار (فیلد)
-// تنظیمات انبار (data.crownProfile/data.plinthProfile/data.classicStyle) فقط پیش‌فرض کلاسیک را تعیین می‌کند؛
+// تنظیمات انبار (data.crownProfile/data.plinthProfile) فقط پیش‌فرض پروفیل کلاسیک را تعیین می‌کند و دکور درب روی
+// خود پروژه است (project.classic)؛
 // پس یک کارگاه می‌تواند هم‌زمان یک پروژه‌ی مدرن و یک پروژه‌ی کلاسیک داشته باشد.
 export const PROJECT_STYLES = [
   { id: 'modern', label: 'مدرن (ورق ساده و درب صاف)' },
@@ -108,7 +109,7 @@ export function defaultShapeId(kind) {
 // تنظیمات مؤثر سبک کلاسیک برای یک پروژه (تولید قطعات، سه‌بعدی، پیش‌فاکتور):
 // - سبک مدرن → پروفیل‌ها null و doorDecor null (ورق ساده‌ی تاج/پاخور و درب صاف)
 // - سبک کلاسیک → مدل و قیمت پیش‌فرض انبار (اگر مدل ذخیره‌شده خالی/ناشناخته/غیرهم‌نوع بود، مدل پیش‌فرض
-//   همان نوع) + دکور درب (قاب داخلی/خارجی یا عمق داخلی/خارجی با پارامترهایش از data.classicStyle)
+//   همان نوع) + دکور درب همین پروژه (قاب داخلی/خارجی یا عمق داخلی/خارجی از project.classic)
 export function styleConfigFor(project, data) {
   if (styleOf(project) !== 'classic') return { crownProfile: null, plinthProfile: null, doorDecor: null }
   const of = (kind, saved) => {
@@ -120,7 +121,7 @@ export function styleConfigFor(project, data) {
     crownProfile: of('crown', data && data.crownProfile),
     plinthProfile: of('plinth', data && data.plinthProfile),
     // دکور درب کلاسیک (قاب داخلی/خارجی یا عمق داخلی/خارجی و پارامترهایش)
-    doorDecor: doorDecorOf(data && data.classicStyle),
+    doorDecor: doorDecorOf(project && project.classic),
   }
 }
 

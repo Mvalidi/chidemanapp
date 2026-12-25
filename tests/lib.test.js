@@ -3233,12 +3233,11 @@ test('سبک پروژه: مدرن و کلاسیک جدا از هم؛ کلاسی�
   assert.equal(classic.doorDecor.depth, 8)
   // مدل ذخیره‌شده‌ی معتبر حفظ می‌شود؛ مدل غیرهم‌نوع (تاج برای پاخور) به پیش‌فرض همان نوع برمی‌گردد
   const custom = styleConfigFor(
-    { style: 'classic' },
+    { style: 'classic', classic: { doorDecor: 'depth-out', marginX: 70, marginY: 90, panelThickness: 12 } },
     {
       ...data,
       crownProfile: { shapeId: 'crown-step', pricePerMeter: 90000 },
       plinthProfile: { shapeId: 'crown-step', pricePerMeter: 0 },
-      classicStyle: { ...data.classicStyle, doorDecor: 'depth-out', marginX: 70, marginY: 90, panelThickness: 12 },
     },
   )
   assert.equal(custom.crownProfile.shapeId, 'crown-step')
@@ -3374,10 +3373,20 @@ test('دکور درب کلاسیک — قاب خارجی (ساده/فارسی‌
 })
 
 test('تنظیمات سبک کلاسیک: پیش‌فرض و مقدار امن دکور درب', () => {
-  const data = createDefaultData()
-  assert.deepEqual(data.classicStyle, DEFAULT_CLASSIC_STYLE)
   assert.deepEqual(classicStyleOf({}), DEFAULT_CLASSIC_STYLE)
-  assert.deepEqual(normalizeData({}).classicStyle, DEFAULT_CLASSIC_STYLE)
+  assert.equal(DEFAULT_CLASSIC_STYLE.doorDecor, 'frame-in')
+  // تنظیمات دکور درب حالا روی خود پروژه است (project.classic)، نه داده‌ی گلوبال انبار
+  assert.equal('classicStyle' in createDefaultData(), false)
+  assert.deepEqual(normalizeData({}).projects, [])
+  // مهاجرت: داده‌ی قدیمی گلوبال classicStyle به پروژه‌هایی که classic ندارند منتقل می‌شود
+  const migrated = normalizeData({
+    classicStyle: { doorDecor: 'depth-out', marginX: 75 },
+    projects: [{ id: 'p1', name: 'پ' }, { id: 'p2', name: 'ق', classic: { doorDecor: 'none' } }],
+  })
+  assert.equal(migrated.projects[0].classic.doorDecor, 'depth-out')
+  assert.equal(migrated.projects[0].classic.marginX, 75)
+  assert.equal(migrated.projects[1].classic.doorDecor, 'none')
+  assert.equal('classicStyle' in migrated, false)
   assert.deepEqual(
     classicStyleOf({ doorDecor: 'depth-out', doorFrame: 70, frameJoin: 'miter', cncDepth: 6, marginX: 80, marginY: 90, panelThickness: 12, cncStepover: 15 }),
     { doorDecor: 'depth-out', doorFrame: 70, frameJoin: 'miter', cncDepth: 6, marginX: 80, marginY: 90, panelThickness: 12, cncStepover: 15 },

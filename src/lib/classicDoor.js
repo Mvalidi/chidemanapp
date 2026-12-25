@@ -30,7 +30,7 @@ export const FRAME_JOINS = [
   { id: 'miter', label: 'فارسی‌بر ۴۵° دو سر' },
 ]
 
-// پیش‌فرض‌ها؛ در تنظیمات انبار (data.classicStyle) ذخیره و قابل تغییرند
+// پیش‌فرض‌ها؛ تنظیمات هر پروژه در project.classic ذخیره و در فرم ساخت پروژه / نوار «سبک پروژه» قابل تغییرند
 export const DEFAULT_DOOR_DECOR = {
   mode: 'frame-in', // حالت دکور درب
   frame: 60, // عرض قاب داخلی/خارجی (mm)
