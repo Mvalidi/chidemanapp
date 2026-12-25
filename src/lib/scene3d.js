@@ -299,8 +299,9 @@ function addExtrudedBox(group, geometry, center, color, opts = {}) {
   return mesh
 }
 
-// حلقه‌ی مستطیلیِ یک‌تکه (حاشیه‌ی قاب داخلی/عمق داخلی): مقطع = مستطیل با حفره‌ی وسط که در عمق w0..w1
-// اکسترود می‌شود؛ پس لبه‌هایش فقط دو مستطیل بیرونی و درونی است (بدون درز ترکه) — مثل پنل برجسته.
+// حلقه‌ی مستطیلیِ یک‌تکه (قاب روکار یا حاشیه‌ی قاب داخلی/عمق داخلی): مقطع = مستطیل با حفره‌ی وسط که در
+// عمق w0..w1 اکسترود می‌شود؛ پس لبه‌هایش فقط دو مستطیل بیرونی و درونی است — مثل پنل برجسته‌ی عمق خارجی،
+// بدون درز ترکه‌ها و خط مورب.
 function addRingBox(group, size, center, hole, color, opts = {}) {
   const w = Math.max(1, size[0])
   const h = Math.max(1, size[1])
@@ -312,17 +313,6 @@ function addRingBox(group, size, center, hole, color, opts = {}) {
   const path = new THREE.Path()
   path.moveTo(-hw / 2, -hh / 2); path.lineTo(-hw / 2, hh / 2); path.lineTo(hw / 2, hh / 2); path.lineTo(hw / 2, -hh / 2); path.closePath()
   shape.holes.push(path)
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false, curveSegments: 1 })
-  geometry.translate(0, 0, -d / 2)
-  return addExtrudedBox(group, geometry, center, color, opts)
-}
-
-// منشور با مقطع چهارضلعی/چندضلعی دلخواه (رأس‌ها نسبت به مرکز، میلی‌متر) — ترکه‌ی فارسی‌بر ۴۵° قاب روکار
-function addPolyBox(group, size, center, points, color, opts = {}) {
-  const d = Math.max(1, size[2])
-  const shape = new THREE.Shape()
-  points.forEach(([x, y], i) => (i === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)))
-  shape.closePath()
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false, curveSegments: 1 })
   geometry.translate(0, 0, -d / 2)
   return addExtrudedBox(group, geometry, center, color, opts)
@@ -419,13 +409,6 @@ function writeBox(group, p, wallLength, space, layout) {
   box.ring = (u0, u1, v0, v1, w0, w1, hole, color, opts = {}) => {
     const { size, center } = localBox(p, wallLength, space, [u0, u1], [v0 + lift, v1 + lift], [w0, w1])
     return addRingBox(group, size, center, hole, color, { placementId: p.id, label: p.name, ...opts })
-  }
-  // منشور با مقطع دلخواه: points = رأس‌ها به ترتیب و در دستگاه مطلق (u,v) همین ماژول (میلی‌متر)
-  box.poly = (u0, u1, v0, v1, w0, w1, points, color, opts = {}) => {
-    const { size, center } = localBox(p, wallLength, space, [u0, u1], [v0 + lift, v1 + lift], [w0, w1])
-    const cu = (u0 + u1) / 2
-    const cv = (v0 + v1) / 2
-    return addPolyBox(group, size, center, points.map(([a, b]) => [a - cu, b - cv]), color, { placementId: p.id, label: p.name, ...opts })
   }
   return box
 }
@@ -603,8 +586,8 @@ function addExtraPanel(group, p, wallLength, space, colors, layout = null) {
 // - بدون دکور: false (درب صاف = یک مکعب)
 // - قاب داخلی/عمق داخلی: قابِ یک‌تکه (حلقه‌ی extrude در ضخامت کامل) + وسطِ پایین‌تر به اندازه‌ی عمق فرز؛
 //   پس لبه‌ها فقط دور درب، لبه‌ی بازشو و لبه‌ی وسطِ فرورفته است (سایه‌ی پله‌ی CNC)
-// - قاب خارجی: درب تخت + ۴ ترکه‌ی جدای برجسته روی سطح جلو (به اندازه‌ی ضخامت قاب) — درز واقعی ترکه‌ها
-//   دیده می‌شود: اتصال ساده (عمودی سرتاسری، افقی بینشان) یا فارسی‌بر ۴۵° (هر ترکه چهارضلعی با سر مورب)
+// - قاب خارجی: عیناً مثل عمق خارجی — درب تخت + یک قطعه‌ی برجسته و تمیز روی سطح جلو، فقط به شکل قاب
+//   (حلقه‌ی یک‌تکه‌ی اکسترودشده به اندازه‌ی ضخامت قاب)؛ بدون درز ترکه‌ها و خط مورب
 // - عمق خارجی: درب تخت + پنل برجسته‌ی وسط (به اندازه‌ی ضخامت پنل)
 // همه‌ی شکل‌ها همان opts (pieceKey/name/isDoor) را دارند تا در نقشه‌ی انفجاری یک قطعه بمانند.
 function addDecorDoorFace(box, u, v, w, color, doorDecor, opts = {}, t = DOOR_THICKNESS) {
@@ -623,23 +606,9 @@ function addDecorDoorFace(box, u, v, w, color, doorDecor, opts = {}, t = DOOR_TH
     return true
   }
   if (d.mode === 'frame-out') {
-    // درب تخت + ۴ ترکه‌ی جدای قاب روکار روی سطح جلو (همان چیزی که بریده و نصب می‌شود)؛ درز ترکه‌ها دیده می‌شود
+    // درب تخت + قابِ یک‌تکه‌ی برجسته روی سطح جلو (به اندازه‌ی ضخامت قاب) — هم‌ساختار عمق خارجی، فقط به شکل قاب
     box(u0, u1, v0, v1, w0, w1, color, opts)
-    const f = d.frame
-    const w2 = w1 + d.thickness
-    if (d.join === 'miter') {
-      // فارسی‌بر ۴۵°: هر ترکه یک چهارضلعی با دو سر مورب؛ خط مورب گوشه‌ها همان درز اتصال است
-      box.poly(u0, u1, v0, v1, w1, w2, [[u0, v0], [u1, v0], [u1 - f, v0 + f], [u0 + f, v0 + f]], color, opts) // افقی پایین
-      box.poly(u0, u1, v0, v1, w1, w2, [[u0 + f, v1 - f], [u1 - f, v1 - f], [u1, v1], [u0, v1]], color, opts) // افقی بالا
-      box.poly(u0, u1, v0, v1, w1, w2, [[u0, v0], [u0 + f, v0 + f], [u0 + f, v1 - f], [u0, v1]], color, opts) // عمودی چپ
-      box.poly(u0, u1, v0, v1, w1, w2, [[u1 - f, v0 + f], [u1, v0], [u1, v1], [u1 - f, v1 - f]], color, opts) // عمودی راست
-      return true
-    }
-    // اتصال ساده: عمودی‌ها سرتاسری، افقی‌ها بین دو عمودی (درز عمودی/افقی در گوشه‌ها)
-    box(u0, u0 + f, v0, v1, w1, w2, color, opts)
-    box(u1 - f, u1, v0, v1, w1, w2, color, opts)
-    box(u0 + f, u1 - f, v0, v0 + f, w1, w2, color, opts)
-    box(u0 + f, u1 - f, v1 - f, v1, w1, w2, color, opts)
+    box.ring(u0, u1, v0, v1, w1, w1 + d.thickness, d.inner, color, opts)
     return true
   }
   // عمق خارجی: درب تخت + پنل برجسته‌ی وسط

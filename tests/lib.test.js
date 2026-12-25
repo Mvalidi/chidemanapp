@@ -3412,7 +3412,7 @@ test('تنظیمات سبک کلاسیک: پیش‌فرض و مقدار امن �
   assert.ok(doorDecorText({ ...DEFAULT_DOOR_DECOR, mode: 'depth-out', marginX: 75, marginY: 85 }).includes('85'))
 })
 
-test('دکور درب کلاسیک در سه‌بعدی: CNC/پنل دو شکل تمیز و قاب روکار ۴ ترکه‌ی جدا با درز اتصال، همه با یک pieceKey', () => {
+test('دکور درب کلاسیک در سه‌بعدی: هر حالت دو شکل تمیز (قاب/پنل یک‌تکه بدون درز) با همان pieceKey', () => {
   const layout = sampleLayout()
   const doorsOf = (scene) => {
     const list = []
@@ -3432,37 +3432,28 @@ test('دکور درب کلاسیک در سه‌بعدی: CNC/پنل دو شکل 
   }
   // بدون دکور: مثل درب صاف
   assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'none' })).length, flat)
-  // قاب داخلی/عمق داخلی/عمق خارجی: دقیقاً ۲ شکل تمیز برای هر درب (بدون درز ترکه)
-  for (const mode of ['frame-in', 'depth-in', 'depth-out']) {
+  // هر چهار حالت دکوردار: دقیقاً ۲ شکل تمیز برای هر درب — قاب/پنل یک‌تکه است و درز ترکه ندارد
+  for (const mode of ['frame-in', 'depth-in', 'frame-out', 'depth-out']) {
     assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode })).length, flat * 2, mode)
   }
-  // شکل‌های یک درب مشخص (همه‌ی مش‌های همان pieceKey)
+  // شکل‌های یک درب مشخص (همه‌ی مش‌های همان placement و همان pieceKey)
   const perDoor = (scene) => {
     const list = doorsOf(scene)
     const { pieceKey, placementId } = list[0].userData
     return list.filter((m) => m.userData.pieceKey === pieceKey && m.userData.placementId === placementId)
   }
-  // قاب خارجی (اتصال ساده): درب تخت + ۴ ترکه‌ی جدا روی سطح جلو — ۲ عمودی سرتاسری و ۲ افقی بینشان
-  const butt = perDoor(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out', join: 'butt' }))
-  assert.equal(butt.length, 5)
-  const doorFace = butt[0]
-  assert.equal(sizeOf(doorFace)[2], 18)
-  const strips = butt.slice(1)
-  assert.ok(strips.every((m) => sizeOf(m)[2] === DEFAULT_DOOR_DECOR.thickness))
-  const verticals = strips.filter((m) => sizeOf(m)[1] === sizeOf(doorFace)[1])
-  const horizontals = strips.filter((m) => sizeOf(m)[0] === sizeOf(doorFace)[0] - 2 * DEFAULT_DOOR_DECOR.frame)
-  assert.equal(verticals.length, 2)
-  assert.equal(horizontals.length, 2)
-  assert.ok(verticals.every((m) => sizeOf(m)[0] === DEFAULT_DOOR_DECOR.frame))
-  assert.ok(horizontals.every((m) => sizeOf(m)[1] === DEFAULT_DOOR_DECOR.frame))
-  // قاب خارجی (فارسی‌بر ۴۵°): ۴ ترکه‌ی چهارضلعی اکسترودشده با سر مورب؛ افقی‌ها کل عرض درب، عمودی‌ها کل ارتفاع
-  const miter = perDoor(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out', join: 'miter' }))
-  assert.equal(miter.length, 5)
-  const miterStrips = miter.slice(1)
-  assert.ok(miterStrips.every((m) => m.geometry.type === 'ExtrudeGeometry'))
-  assert.ok(miterStrips.every((m) => sizeOf(m)[2] === DEFAULT_DOOR_DECOR.thickness))
-  assert.equal(miterStrips.filter((m) => sizeOf(m)[0] === sizeOf(miter[0])[0]).length, 2)
-  assert.equal(miterStrips.filter((m) => sizeOf(m)[1] === sizeOf(miter[0])[1]).length, 2)
+  // قاب خارجی: دقیقاً هم‌ساختار عمق خارجی — درب تخت (۱۸mm) + یک قطعه‌ی برجسته‌ی قاب (اکسترود یک‌تکه به ضخامت قاب)
+  const out = perDoor(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out' }))
+  const ringOut = out.find((m) => m.geometry.type === 'ExtrudeGeometry')
+  const doorOut = out.find((m) => m.geometry.type === 'BoxGeometry')
+  assert.equal(sizeOf(ringOut)[2], DEFAULT_DOOR_DECOR.thickness)
+  assert.equal(sizeOf(doorOut)[2], 18)
+  assert.equal(sizeOf(ringOut)[0], sizeOf(doorOut)[0])
+  assert.equal(sizeOf(ringOut)[1], sizeOf(doorOut)[1])
+  // اتصال فارسی‌بر/ساده در لیست برش فرق دارد ولی شکل سه‌بعدی قاب یکی است (بدون خط مورب)
+  const miterOut = perDoor(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out', join: 'miter' }))
+  assert.equal(miterOut.length, 2)
+  assert.equal(miterOut.filter((m) => m.geometry.type === 'ExtrudeGeometry').length, 1)
   // قاب داخلی: حلقه‌ی قاب در ضخامت کامل درب + وسطِ فرورفته به عمق فرز و ابعاد بازشوی قاب
   const inn = doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-in' }))
   const ringIn = inn.find((m) => m.geometry.type === 'ExtrudeGeometry')
