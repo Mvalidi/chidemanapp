@@ -264,6 +264,54 @@ function addBox(group, size, center, color, opts = {}) {
   return mesh
 }
 
+// حلقه‌ی مستطیلیِ یک‌تکه (قاب روکار یا حاشیه‌ی قاب داخلی): مقطع در صفحه‌ی u-v یک مستطیل با حفره‌ی
+// وسط است که در عمق w اکسترود می‌شود. چون یک هندسه است، درز ترکه‌های قاب (ساده یا فارسی‌بر) روی نما
+// خط اضافه نمی‌اندازد و لبه‌هایش فقط دو مستطیل بیرونی و درونی است — مثل پنل برجسته.
+function addRingBox(group, size, center, hole, color, opts = {}) {
+  const w = Math.max(1, size[0])
+  const h = Math.max(1, size[1])
+  const d = Math.max(1, size[2])
+  const hw = Math.max(1, Math.min(w - 2, Number(hole && hole.width) || 0))
+  const hh = Math.max(1, Math.min(h - 2, Number(hole && hole.height) || 0))
+  const shape = new THREE.Shape()
+  shape.moveTo(-w / 2, -h / 2); shape.lineTo(w / 2, -h / 2); shape.lineTo(w / 2, h / 2); shape.lineTo(-w / 2, h / 2); shape.closePath()
+  const path = new THREE.Path()
+  path.moveTo(-hw / 2, -hh / 2); path.lineTo(-hw / 2, hh / 2); path.lineTo(hw / 2, hh / 2); path.lineTo(hw / 2, -hh / 2); path.closePath()
+  shape.holes.push(path)
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false, curveSegments: 1 })
+  geometry.translate(0, 0, -d / 2)
+  const layer = Number(opts.offset) || 0
+  const opacity = opts.opacity === undefined ? 1 : opts.opacity
+  const material = new THREE.MeshStandardMaterial({
+    color,
+    roughness: opts.roughness ?? 0.78,
+    metalness: opts.metalness ?? 0.04,
+    transparent: opacity < 1 || Boolean(opts.transparent),
+    opacity,
+    depthWrite: opts.depthWrite === undefined ? true : opts.depthWrite,
+    polygonOffset: layer > 0,
+    polygonOffsetFactor: layer,
+    polygonOffsetUnits: layer,
+  })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.position.set(center[0], center[1], center[2])
+  mesh.castShadow = opts.castShadow !== false
+  mesh.receiveShadow = true
+  if (opts.placementId) mesh.userData.placementId = opts.placementId
+  if (opts.label || opts.name) mesh.userData.name = opts.name || opts.label
+  if (opts.pieceKey) mesh.userData.pieceKey = opts.pieceKey
+  if (opts.isDoor) mesh.userData.isDoor = true
+  group.add(mesh)
+  if (opts.edges !== false) {
+    const edges = addEdges(geometry)
+    edges.position.copy(mesh.position)
+    // مثل addBox: لبه‌ها هم همان قطعه‌اند تا در نقشه‌ی انفجاری جدا نشوند
+    edges.userData = { ...mesh.userData }
+    group.add(edges)
+  }
+  return mesh
+}
+
 // کادر محلی ماژول در دستگاه دیوار: u روی طول دیوار (از لبه‌ی چپ ماژول)، v ارتفاع،
 // w عمق از دیوار به سمت اتاق. چرخش و مبدأ را گروه دیوار اعمال می‌کند.
 function localBox(p, wallLength, space, [u0, u1], [v0, v1], [w0, w1]) {
@@ -307,7 +355,7 @@ const CURVE_SLICES = 24
 function writeBox(group, p, wallLength, space, layout) {
   // ارتفاع نصب + پاخور: کابینت زمینی روی ورق پاخور می‌نشیند (همان plinthLift دوبعدی/صفحه‌ی کابینتی)
   const lift = (Number(p.elevation) || 0) + plinthLift(p.moduleId, space && space.plinth)
-  return (u0, u1, v0, v1, w0, w1, color, opts = {}) => {
+  const box = (u0, u1, v0, v1, w0, w1, color, opts = {}) => {
     const left = leftEdge(p, wallLength)
     const cuts = layout ? wallCutRects(layout, p.wall, left + u0, left + u1, w0, w1, { v0: lift + v0, v1: lift + v1, ignoreColumns: true }) : []
     const rects = cuts.length ? cuts : [{ u0: left + u0, u1: left + u1, w0, w1 }]
@@ -350,6 +398,13 @@ function writeBox(group, p, wallLength, space, layout) {
       return addBox(group, size, center, color, { placementId: p.id, label: p.name, ...opts })
     })
   }
+  // قاب یک‌تکه: مستطیل بیرونی با حفره‌ی وسط (hole = عرض/ارتفاع بازشو) که در عمق w0..w1 اکسترود می‌شود.
+  // برای دکور درب کلاسیک و هر جایی که قاب باید بدون درز ترکه‌ها رسم شود.
+  box.ring = (u0, u1, v0, v1, w0, w1, hole, color, opts = {}) => {
+    const { size, center } = localBox(p, wallLength, space, [u0, u1], [v0 + lift, v1 + lift], [w0, w1])
+    return addRingBox(group, size, center, hole, color, { placementId: p.id, label: p.name, ...opts })
+  }
+  return box
 }
 
 // نمای خمیده: تکه‌های باریک روی قوس جلو، هر تکه به اندازه‌ی برآمدگی خودش جلو می‌آید
@@ -520,12 +575,15 @@ function addExtraPanel(group, p, wallLength, space, colors, layout = null) {
   box(0, p.width, 0, p.height, 0, Math.max(1, p.depth), colors.body, { name: p.name })
 }
 
-// دکور درب سبک کلاسیک (همان پنج حالت classicDoor.js):
+// دکور درب سبک کلاسیک (همان پنج حالت classicDoor.js). همه‌ی حالت‌ها دو شکل تمیز دارند تا روی درب
+// خط اضافه‌ی برش طولی/عرضی نیفتد (درز ترکه‌های قاب دیده نمی‌شود):
 // - بدون دکور: false (درب صاف = یک مکعب)
-// - قاب داخلی/عمق داخلی: حاشیه/قاب در ضخامت کامل، وسط به اندازه‌ی عمق فرز پایین‌تر (یک تکه‌ی CNC‌خورده)
-// - قاب خارجی: درب تخت + ۴ ترکه‌ی قاب که روی سطح جلو جلو می‌زند (به اندازه‌ی ضخامت ترکه)
+// - قاب داخلی/عمق داخلی: قابِ یک‌تکه (حلقه‌ی extrude در ضخامت کامل) + وسطِ پایین‌تر به اندازه‌ی عمق فرز؛
+//   پس لبه‌ها فقط دور درب، لبه‌ی بازشو و لبه‌ی وسطِ فرورفته است (سایه‌ی پله‌ی CNC)
+// - قاب خارجی: درب تخت + قابِ یک‌تکه‌ی برجسته روی سطح جلو (به اندازه‌ی ضخامت قاب) — بدون درز ترکه‌ها،
+//   دقیقاً هم‌ساختار «عمق خارجی»: فقط دور درب و دور بازشوی قاب
 // - عمق خارجی: درب تخت + پنل برجسته‌ی وسط (به اندازه‌ی ضخامت پنل)
-// همه‌ی مکعب‌ها همان opts (pieceKey/name/isDoor) را دارند تا در نقشه‌ی انفجاری یک قطعه بمانند.
+// همه‌ی شکل‌ها همان opts (pieceKey/name/isDoor) را دارند تا در نقشه‌ی انفجاری یک قطعه بمانند.
 function addDecorDoorFace(box, u, v, w, color, doorDecor, opts = {}, t = DOOR_THICKNESS) {
   const d = doorDecorParts(u[1] - u[0], v[1] - v[0], doorDecor)
   if (!d) return false
@@ -536,20 +594,15 @@ function addDecorDoorFace(box, u, v, w, color, doorDecor, opts = {}, t = DOOR_TH
     const mx = d.mode === 'frame-in' ? d.frame : d.marginX
     const my = d.mode === 'frame-in' ? d.frame : d.marginY
     const depth = Math.min(d.depth, Math.max(1, Math.round(t) - 2))
-    box(u0, u0 + mx, v0, v1, w0, w1, color, opts)
-    box(u1 - mx, u1, v0, v1, w0, w1, color, opts)
-    box(u0 + mx, u1 - mx, v0, v0 + my, w0, w1, color, opts)
-    box(u0 + mx, u1 - mx, v1 - my, v1, w0, w1, color, opts)
+    // حلقه‌ی قاب/حاشیه در ضخامت کامل؛ حفره = بازشوی وسط (d.inner)
+    box.ring(u0, u1, v0, v1, w0, w1, d.inner, color, opts)
     box(u0 + mx, u1 - mx, v0 + my, v1 - my, w0, w1 - depth, color, opts)
     return true
   }
   if (d.mode === 'frame-out') {
-    const f = d.frame
+    // درب تخت + حلقه‌ی قاب روکار (حفره = بازشوی داخل قاب) که به اندازه‌ی ضخامت قاب جلو می‌زند
     box(u0, u1, v0, v1, w0, w1, color, opts)
-    box(u0, u0 + f, v0, v1, w1, w1 + d.thickness, color, opts)
-    box(u1 - f, u1, v0, v1, w1, w1 + d.thickness, color, opts)
-    box(u0 + f, u1 - f, v0, v0 + f, w1, w1 + d.thickness, color, opts)
-    box(u0 + f, u1 - f, v1 - f, v1, w1, w1 + d.thickness, color, opts)
+    box.ring(u0, u1, v0, v1, w1, w1 + d.thickness, d.inner, color, opts)
     return true
   }
   // عمق خارجی: درب تخت + پنل برجسته‌ی وسط

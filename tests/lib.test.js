@@ -3412,7 +3412,7 @@ test('تنظیمات سبک کلاسیک: پیش‌فرض و مقدار امن �
   assert.ok(doorDecorText({ ...DEFAULT_DOOR_DECOR, mode: 'depth-out', marginX: 75, marginY: 85 }).includes('85'))
 })
 
-test('دکور درب کلاسیک در سه‌بعدی: هر حالت مکعب‌های خودش را با همان pieceKey می‌سازد', () => {
+test('دکور درب کلاسیک در سه‌بعدی: هر حالت دو شکل تمیز (قاب یک‌تکه بدون درز ترکه) با همان pieceKey', () => {
   const layout = sampleLayout()
   const doorsOf = (scene) => {
     const list = []
@@ -3425,14 +3425,33 @@ test('دکور درب کلاسیک در سه‌بعدی: هر حالت مکعب�
     buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, decor ? { doorDecor: decor } : {})
   const flat = doorsOf(sceneOf(null)).length
   assert.ok(flat > 0)
+  const sizeOf = (mesh) => {
+    mesh.geometry.computeBoundingBox()
+    const b = mesh.geometry.boundingBox
+    return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => Math.round(v))
+  }
   // بدون دکور: مثل درب صاف
   assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'none' })).length, flat)
-  // قاب داخلی/عمق داخلی: ۴ حاشیه + وسطِ پایین‌تر = ۵ مکعب برای هر درب
-  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-in' })).length, flat * 5)
-  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'depth-in' })).length, flat * 5)
-  // قاب خارجی: درب تخت + ۴ ترکه = ۵ مکعب؛ عمق خارجی: درب + پنل برجسته = ۲ مکعب
-  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out' })).length, flat * 5)
-  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'depth-out' })).length, flat * 2)
+  // هر چهار حالت دکوردار: دقیقاً ۲ شکل برای هر درب (قاب یک‌تکه + درب/وسط) — نه ۴ ترکه با درز اضافه
+  for (const mode of ['frame-in', 'depth-in', 'frame-out', 'depth-out']) {
+    assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode })).length, flat * 2, mode)
+  }
+  // قاب خارجی: درب تخت (۱۸mm) + حلقه‌ی قاب یک‌تکه (اکسترود) که به اندازه‌ی ضخامت قاب جلو زده و دور درب را گرفته
+  const out = doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out' }))
+  const ringOut = out.find((m) => m.geometry.type === 'ExtrudeGeometry')
+  const doorOut = out.find((m) => m.geometry.type === 'BoxGeometry')
+  assert.equal(sizeOf(ringOut)[2], DEFAULT_DOOR_DECOR.thickness)
+  assert.equal(sizeOf(doorOut)[2], 18)
+  assert.equal(sizeOf(ringOut)[0], sizeOf(doorOut)[0])
+  assert.equal(sizeOf(ringOut)[1], sizeOf(doorOut)[1])
+  // قاب داخلی: حلقه‌ی قاب در ضخامت کامل درب + وسطِ فرورفته به عمق فرز و ابعاد بازشوی قاب
+  const inn = doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-in' }))
+  const ringIn = inn.find((m) => m.geometry.type === 'ExtrudeGeometry')
+  const centerIn = inn.find((m) => m.geometry.type === 'BoxGeometry')
+  assert.equal(sizeOf(ringIn)[2], 18)
+  assert.equal(sizeOf(centerIn)[2], 18 - DEFAULT_DOOR_DECOR.depth)
+  assert.equal(sizeOf(centerIn)[0], sizeOf(ringIn)[0] - 2 * DEFAULT_DOOR_DECOR.frame)
+  assert.equal(sizeOf(centerIn)[1], sizeOf(ringIn)[1] - 2 * DEFAULT_DOOR_DECOR.frame)
 })
 
 test('پیش‌فاکتور: کار CNC درب‌های سبک کلاسیک (قاب داخلی و عمق داخلی) بر حسب متر مسیر', () => {
