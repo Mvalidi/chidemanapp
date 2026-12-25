@@ -375,6 +375,13 @@ export default function Parts({
                         if (p.holes?.length) {
                           ops.push(`برش صفحه (سینک/گاز): ${p.holes.map((h) => `${num(h.x1 - h.x0)}×${num(h.y1 - h.y0)} mm`).join('، ')}`)
                         }
+                        if (p.thickness) {
+                          ops.push(`ضخامت ${num(p.thickness)} mm (از ورق هم‌ضخامت)`)
+                        }
+                        if (p.cnc > 0) {
+                          const what = p.cncMode === 'frame-in' ? 'قاب داخلی' : 'عمق داخلی'
+                          ops.push(`فرز CNC ${what}: ${num(p.cnc)} متر مسیر · عمق ${num(p.cncDepth)} mm`)
+                        }
                         if (p.grooves?.length) {
                           ops.push(`شیار ورق پشت: ${p.grooves.map((g) => `${num(g.width)}×${num(g.depth)} mm · ${num(g.at)} mm از لبه‌ی عقب`).join('، ')}`)
                         }

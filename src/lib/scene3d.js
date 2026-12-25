@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { leftEdge, isFromRight, isBuiltModule, hasTopPanel, hasBottomPanel, hasBackSheet, hasFridgeFrame, plinthLift, plinthSheetRuns, plinthProfileRuns, crownBands, crownSheetRuns, countertopRuns, countertopVisualRuns, columnNotches, allFillers, wallCutRects, boxInsertShapes, boxPanels, offsetForLeft, blindInfo, surfaceApplianceElevation, TOWER_BOX_IDS, towerCompartments, EXTRA_PANEL_IDS, isCoffeeBar } from './layout.js'
 import { profileShapeOf, profileOutline } from './profiles.js'
-import { doorFrameParts } from './classicDoor.js'
+import { doorDecorParts } from './classicDoor.js'
 import { isBaseCabinet, isCabinetModule, isDrainer, cabinetPieces, pieceLabel, floorsOf, handleFit, coffeeInsertShapes } from './cabinet.js'
 import { curveInfo, cornerInfo, cornerPiece, bowOfPlacement, CORNER_FLAP } from './curve.js'
 import { MARKER_STYLE } from './hardware.js'
@@ -520,26 +520,46 @@ function addExtraPanel(group, p, wallLength, space, colors, layout = null) {
   box(0, p.width, 0, p.height, 0, Math.max(1, p.depth), colors.body, { name: p.name })
 }
 
-// درب قابدار (سبک کلاسیک، فاز ۲): چهار ترکه‌ی قاب روی خط جلو + پنل وسط که چند میلی‌متر عقب‌تر نشسته.
-// همان قطعه‌های doorFrameParts در لیست برش؛ اگر ابعاد اجازه ندهد false برمی‌گرداند تا درب صاف رسم شود.
-function addFrameDoorFace(box, u, v, w, color, frameWidth, opts = {}, t = DOOR_THICKNESS) {
-  const parts = doorFrameParts(u[1] - u[0], v[1] - v[0], frameWidth)
-  if (!parts) return false
-  const f = parts.frameWidth
+// دکور درب سبک کلاسیک (همان پنج حالت classicDoor.js):
+// - بدون دکور: false (درب صاف = یک مکعب)
+// - قاب داخلی/عمق داخلی: حاشیه/قاب در ضخامت کامل، وسط به اندازه‌ی عمق فرز پایین‌تر (یک تکه‌ی CNC‌خورده)
+// - قاب خارجی: درب تخت + ۴ ترکه‌ی قاب که روی سطح جلو جلو می‌زند (به اندازه‌ی ضخامت ترکه)
+// - عمق خارجی: درب تخت + پنل برجسته‌ی وسط (به اندازه‌ی ضخامت پنل)
+// همه‌ی مکعب‌ها همان opts (pieceKey/name/isDoor) را دارند تا در نقشه‌ی انفجاری یک قطعه بمانند.
+function addDecorDoorFace(box, u, v, w, color, doorDecor, opts = {}, t = DOOR_THICKNESS) {
+  const d = doorDecorParts(u[1] - u[0], v[1] - v[0], doorDecor)
+  if (!d) return false
   const [u0, u1] = u
   const [v0, v1] = v
   const [w0, w1] = w
-  box(u0, u0 + f, v0, v1, w0, w1, color, opts)
-  box(u1 - f, u1, v0, v1, w0, w1, color, opts)
-  box(u0 + f, u1 - f, v0, v0 + f, w0, w1, color, opts)
-  box(u0 + f, u1 - f, v1 - f, v1, w0, w1, color, opts)
-  const recess = Math.max(2, Math.min(8, Math.round(t / 2)))
-  box(u0 + f, u1 - f, v0 + f, v1 - f, w1 - recess - t, w1 - recess, color, opts)
+  if (d.mode === 'frame-in' || d.mode === 'depth-in') {
+    const mx = d.mode === 'frame-in' ? d.frame : d.marginX
+    const my = d.mode === 'frame-in' ? d.frame : d.marginY
+    const depth = Math.min(d.depth, Math.max(1, Math.round(t) - 2))
+    box(u0, u0 + mx, v0, v1, w0, w1, color, opts)
+    box(u1 - mx, u1, v0, v1, w0, w1, color, opts)
+    box(u0 + mx, u1 - mx, v0, v0 + my, w0, w1, color, opts)
+    box(u0 + mx, u1 - mx, v1 - my, v1, w0, w1, color, opts)
+    box(u0 + mx, u1 - mx, v0 + my, v1 - my, w0, w1 - depth, color, opts)
+    return true
+  }
+  if (d.mode === 'frame-out') {
+    const f = d.frame
+    box(u0, u1, v0, v1, w0, w1, color, opts)
+    box(u0, u0 + f, v0, v1, w1, w1 + d.thickness, color, opts)
+    box(u1 - f, u1, v0, v1, w1, w1 + d.thickness, color, opts)
+    box(u0 + f, u1 - f, v0, v0 + f, w1, w1 + d.thickness, color, opts)
+    box(u0 + f, u1 - f, v1 - f, v1, w1, w1 + d.thickness, color, opts)
+    return true
+  }
+  // عمق خارجی: درب تخت + پنل برجسته‌ی وسط
+  box(u0, u1, v0, v1, w0, w1, color, opts)
+  box(u0 + d.marginX, u1 - d.marginX, v0 + d.marginY, v1 - d.marginY, w1, w1 + d.thickness, color, opts)
   return true
 }
 
 // بغل، کف، سقف و پشت ورقی؛ کمدها یک نمای سراسری هم دارند ولی باکس‌ها نه (لوازم داخلشان دیده می‌شود).
-function addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove = DEFAULT_BACK_GROOVE, panels = null, ties = DEFAULT_TIES, doorFrame = 0) {
+function addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove = DEFAULT_BACK_GROOVE, panels = null, ties = DEFAULT_TIES, doorDecor = null) {
   if (EXTRA_PANEL_IDS.includes(p.moduleId)) {
     addExtraPanel(group, p, wallLength, space, colors, layout)
     return
@@ -572,7 +592,7 @@ function addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove 
   if (hasBackSheet(p.moduleId, p)) backPanelBox(box, p, W, H, D, t, colors.back, g, true, bottomOn, topOn)
   if (hasFrontFacade(p.moduleId)) {
     const frontOpts = part('نما', { offset: DEPTH_FACADE, isDoor: true })
-    if (!addFrameDoorFace(box, [0, W], [0, H], [D, D + t], colors.facade, doorFrame, frontOpts, t)) {
+    if (!addDecorDoorFace(box, [0, W], [0, H], [D, D + t], colors.facade, doorDecor, frontOpts, t)) {
       box(0, W, 0, H, D, D + t, colors.facade, frontOpts)
     }
   }
@@ -711,7 +731,7 @@ function addFridgeFrame(group, p, wallLength, space, colors, frameProfile = DEFA
 }
 
 // بدنه‌ی صاف: بغل، کف، سقف، پشت، درب/کشو و قطعات داخلی
-function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, doorFrame = 0) {
+function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, doorDecor = null) {
   const { width: W, height: H, depth: D } = p
   const box = writeBox(group, p, wallLength, space, layout)
   const blind = blindInfo(p)
@@ -754,7 +774,7 @@ function addPlainCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_
     }
     if (curved && pc.material === 'facade' && pc.w[0] >= D - 1) {
       addCurvedFront(group, p, wallLength, space, color, pc.u[0], pc.u[1], pc.v[0], pc.v[1], D, t, opts)
-    } else if (pc.material === 'facade' && addFrameDoorFace(box, pc.u, pc.v, pc.w, color, doorFrame, opts, t)) {
+    } else if (pc.material === 'facade' && addDecorDoorFace(box, pc.u, pc.v, pc.w, color, doorDecor, opts, t)) {
       // درب/جلوی کشوی قابدار: چند مکعب با همان pieceKey، پس یک قطعه‌ی واحد حساب می‌شوند
     } else {
       box(pc.u[0], pc.u[1], pc.v[0], pc.v[1], pc.w[0], pc.w[1], color, opts)
@@ -842,10 +862,10 @@ function addCornerPieces(group, p, wallLength, space, colors, t) {
 }
 
 // انتخاب مسیر ساخت: خمیده / صاف + قطعات گوشه‌ی گرد
-function addCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, doorFrame = 0) {
-  if (!isCabinetModule(p.moduleId)) addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove, panels, ties, doorFrame)
+function addCarcass(group, p, wallLength, space, colors, t, gaps = DEFAULT_GAPS, ties = DEFAULT_TIES, panels = null, layout = null, backGroove = DEFAULT_BACK_GROOVE, handleProfile = DEFAULT_HANDLE_PROFILE, doorDecor = null) {
+  if (!isCabinetModule(p.moduleId)) addBodyOnly(group, p, wallLength, space, colors, t, layout, backGroove, panels, ties, doorDecor)
   else if (curveInfo(p).on) addCurvedCarcass(group, p, wallLength, space, colors, t, gaps, layout, backGroove, handleProfile)
-  else addPlainCarcass(group, p, wallLength, space, colors, t, gaps, ties, panels, layout, backGroove, handleProfile, doorFrame)
+  else addPlainCarcass(group, p, wallLength, space, colors, t, gaps, ties, panels, layout, backGroove, handleProfile, doorDecor)
   if (cornerInfo(p).on) addCornerPieces(group, p, wallLength, space, colors, t)
 }
 
@@ -1118,7 +1138,7 @@ export function addPlacement(parent, layout, p, t, gaps = DEFAULT_GAPS, ties = D
   if (isBuiltModule(p.moduleId)) {
     // باکس ظرفشویی/لباسشویی بین دو کابینت: بغل و سقف از همسایه‌ها و صفحه‌ی کابینتی
     const panels = boxPanels(layout, p)
-    addCarcass(group, p, wallLength, space, moduleColors(p, colors), t, gaps, ties, panels, layout, opts.backGroove, opts.handleProfile, opts.doorFrame)
+    addCarcass(group, p, wallLength, space, moduleColors(p, colors), t, gaps, ties, panels, layout, opts.backGroove, opts.handleProfile, opts.doorDecor)
     // قاب نمای «باکس یخچال با قاب» (چپ + بالا + راست) جلوی باکس؛ «باکس یخچال» ساده قابی ندارد
     if (hasFridgeFrame(p.moduleId)) addFridgeFrame(group, p, wallLength, space, moduleColors(p, colors), opts.frameProfile, t)
     // لوازم داخل باکس (یخچال/فر/ظرفشویی/ماکروویو): با همان ابعاد فضای داخلی باکس رسم می‌شود.
@@ -1200,7 +1220,7 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
       // (نه این‌که از ارتفاع ثبت‌شده به بالا شناور بماند).
       const surfaceTop = surfaceTops.get(p.id)
       const placed = surfaceTop === undefined ? p : { ...p, elevation: surfaceApplianceElevation(p, surfaceTop) }
-      addPlacement(group, layout, placed, t, gaps, ties, colors, { backGroove: opts.backGroove, handleProfile: opts.handleProfile, frameProfile: opts.frameProfile, doorFrame: opts.doorFrame })
+      addPlacement(group, layout, placed, t, gaps, ties, colors, { backGroove: opts.backGroove, handleProfile: opts.handleProfile, frameProfile: opts.frameProfile, doorDecor: opts.doorDecor })
     })
 
     ;((layout.room && layout.room.columns) || []).forEach((column) => {

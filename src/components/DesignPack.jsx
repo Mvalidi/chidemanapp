@@ -30,7 +30,7 @@ export default function DesignPack({
   frameProfile,
   crownProfile,
   plinthProfile,
-  doorFrame = 0,
+  doorDecor = null,
   sheetColors,
   hardwareList,
   estimate,
@@ -122,7 +122,7 @@ export default function DesignPack({
           crownSheet,
           crownProfile,
           plinthProfile,
-          doorFrame,
+          doorDecor,
           colors: { facade: facadeColorOf(sheetColors, layout), sheetColors },
           gaps,
           ties,
@@ -142,7 +142,7 @@ export default function DesignPack({
     return () => {
       cancelled = true
     }
-  }, [layout, bodyThickness, countertop, plinthSheet, crownSheet, crownProfile, plinthProfile, doorFrame, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, customIso, customFront, frontPad])
+  }, [layout, bodyThickness, countertop, plinthSheet, crownSheet, crownProfile, plinthProfile, doorDecor, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, customIso, customFront, frontPad])
 
   // انتخاب عکس از فایل: کوچک و فشرده می‌شود تا در داده‌ی پروژه بماند
   async function pickShot(slot, event) {

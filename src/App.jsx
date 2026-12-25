@@ -27,10 +27,11 @@ import { generateParts, mergeParts, DEFAULT_BODY_THICKNESS } from './lib/parts.j
 import { hardwareRows, hardwareMarkers } from './lib/hardware.js'
 import { buildSheetMap } from './lib/sheets.js'
 import { repairLegacyCustomGrooves } from './lib/sketchupBridge.js'
-import { nowMs, clockText, num } from './lib/format.js'
+import { nowMs, clockText } from './lib/format.js'
 import { readNavCollapsed, saveNavCollapsed } from './lib/theme.js'
 import { cncMeters } from './lib/cnc.js'
 import { PROJECT_STYLES, styleConfigFor, profileName, styleOf } from './lib/profiles.js'
+import { doorDecorText } from './lib/classicDoor.js'
 import packageInfo from '../package.json'
 
 // بخش‌های بخش کارفرما. بخش‌های بدون پیاده‌سازی در مراحل بعد تکمیل می‌شوند.
@@ -267,8 +268,17 @@ export default function App() {
     () => buildSheetMap(data.inventory, sheetIds, data.cutRules),
     [data.inventory, sheetIds, data.cutRules],
   )
-  // تنطیمات مؤثر سبک همین پروژه: مدرن → پروفیل‌ها null و doorFrame صفر؛ کلاسیک → پروفیل تزئینی و درب قابدار
-  const projectStyle = styleConfigFor(selectedProject, data)
+  // تنطیمات مؤثر سبک همین پروژه: مدرن → پروفیل‌ها null و doorDecor null؛ کلاسیک → پروفیل تزئینی و دکور درب
+  // (useMemo تا شناسهی این تنطیمات ثابت بماند و نمای سه‌بعدی هر رندر دوباره ساخته نشود)
+  const projectStyle = useMemo(
+    () =>
+      styleConfigFor(selectedProject, {
+        crownProfile: data.crownProfile,
+        plinthProfile: data.plinthProfile,
+        classicStyle: data.classicStyle,
+      }),
+    [selectedProject, data.crownProfile, data.plinthProfile, data.classicStyle],
+  )
   const projectLayout = selectedProject ? selectedProject.layout : null
   // متراژ مسیر CNC و خم پروژه برای پیش‌فاکتور
   const cncUsage = projectLayout ? cncMeters(projectLayout, bodyThickness) : { arc: 0, bend: 0 }
@@ -301,8 +311,8 @@ export default function App() {
   // لیست قطعات از چیدمان فعلی پروژه بازتولید می‌شود (در «پروژه و قطعات» و «لیست برش»)
   function partsFor(layout, project = selectedProject) {
     // پروفیل تزئینی/ورق ساده از سبک همان پروژه می‌آید (ساده → null یعنی ورق ساده)
-    const { crownProfile, plinthProfile, doorFrame } = styleConfigFor(project, data)
-    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(project), data.handleProfile, data.frameProfile, crownProfile, plinthProfile, doorFrame)
+    const { crownProfile, plinthProfile, doorDecor } = styleConfigFor(project, data)
+    const fresh = generateParts(layout, bodyThickness, data.countertop, data.plinthSheet, data.crownSheet, data.gaps, data.ties, backGrooveFor(project), data.handleProfile, data.frameProfile, crownProfile, plinthProfile, doorDecor)
     // تنظیمات دستی قطعه‌ها (رگه، وجه نوار، ورق) و ردیف‌های دستی حفظ می‌شوند
     return mergeParts(project ? project.parts : [], fresh)
   }
@@ -408,7 +418,7 @@ export default function App() {
     // تنظیمات دستی هر قطعه با تطبیق نام و ابعاد منتقل می‌شود.
     if (Array.isArray(project.parts)) {
       const sheet = data.inventory.find((sh) => sh.id === (project.sheetIds || {}).body)
-      const { crownProfile, plinthProfile, doorFrame } = styleConfigFor(project, data)
+      const { crownProfile, plinthProfile, doorDecor } = styleConfigFor(project, data)
       patch.parts = mergeParts(
         project.parts,
         generateParts(
@@ -424,7 +434,7 @@ export default function App() {
           data.frameProfile,
           crownProfile,
           plinthProfile,
-          doorFrame,
+          doorDecor,
         ),
       )
     }
@@ -504,7 +514,7 @@ export default function App() {
           </label>
           <p className="hint">
             {style === 'classic'
-              ? `تاج: ${profileName(projectStyle.crownProfile, 'crown')} · پاخور: ${profileName(projectStyle.plinthProfile, 'plinth')} · درب قاب‌دار با قاب ${num(projectStyle.doorFrame)} میلی‌متر — مدل و قیمت از «موجودی انبار» خوانده می‌شود.`
+              ? `تاج: ${profileName(projectStyle.crownProfile, 'crown')} · پاخور: ${profileName(projectStyle.plinthProfile, 'plinth')} · دکور درب: ${doorDecorText(projectStyle.doorDecor)} — مدل و قیمت از «موجودی انبار» خوانده می‌شود.`
               : 'تاج و پاخور از ورق ساده و درب‌ها صاف ساخته می‌شوند (ردیف‌های متر مربعی در لیست قطعات و پیش‌فاکتور).'}
           </p>
         </div>
@@ -603,7 +613,7 @@ export default function App() {
       frameProfile: data.frameProfile,
       crownProfile: projectStyle.crownProfile,
       plinthProfile: projectStyle.plinthProfile,
-      doorFrame: projectStyle.doorFrame,
+      doorDecor: projectStyle.doorDecor,
     }
   }
 
@@ -730,7 +740,7 @@ export default function App() {
               data.frameProfile,
               projectStyle.crownProfile,
               projectStyle.plinthProfile,
-              projectStyle.doorFrame,
+              projectStyle.doorDecor,
             )
           : [],
       })
@@ -762,7 +772,7 @@ export default function App() {
         frameProfile: data.frameProfile,
         crownProfile: projectStyle.crownProfile,
         plinthProfile: projectStyle.plinthProfile,
-        doorFrame: projectStyle.doorFrame,
+        doorDecor: projectStyle.doorDecor,
         sheetColors,
         hardwareList: selectedProject
           ? hardwareRows(selectedProject.layout, bodyThickness, data.hardware.rules, data.hardware.prices, data.handleProfile)
@@ -847,7 +857,7 @@ export default function App() {
               data.frameProfile,
               projectStyle.crownProfile,
               projectStyle.plinthProfile,
-              projectStyle.doorFrame,
+              projectStyle.doorDecor,
             )
           : [],
       })

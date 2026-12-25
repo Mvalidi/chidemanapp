@@ -5,7 +5,7 @@
 // اندازه‌ی واقعی از «ارتفاع نوار» همان جا (ارتفاع تاج/پاخور چیدمان) گرفته می‌شود:
 // ارتفاع = height و عمق پیش‌آمدگی = height × ratio. پس کاربر ارتفاع تاج/پاخور را مثل قبل
 // در طراحی چیدمان تعیین می‌کند و این‌جا فقط «مدل» پروفیل را انتخاب می‌کند.
-import { DEFAULT_DOOR_FRAME } from './classicDoor.js'
+import { doorDecorOf } from './classicDoor.js'
 
 export const PROFILE_SHAPES = [
   // ---------- تاج (بالای کابینت هوایی) ----------
@@ -106,22 +106,21 @@ export function defaultShapeId(kind) {
 }
 
 // تنظیمات مؤثر سبک کلاسیک برای یک پروژه (تولید قطعات، سه‌بعدی، پیش‌فاکتور):
-// - سبک مدرن → پروفیل‌ها null و doorFrame صفر (ورق ساده‌ی تاج/پاخور و درب صاف)
+// - سبک مدرن → پروفیل‌ها null و doorDecor null (ورق ساده‌ی تاج/پاخور و درب صاف)
 // - سبک کلاسیک → مدل و قیمت پیش‌فرض انبار (اگر مدل ذخیره‌شده خالی/ناشناخته/غیرهم‌نوع بود، مدل پیش‌فرض
-//   همان نوع) + عرض قاب درب قابدار (فاز ۲)
+//   همان نوع) + دکور درب (قاب داخلی/خارجی یا عمق داخلی/خارجی با پارامترهایش از data.classicStyle)
 export function styleConfigFor(project, data) {
-  if (styleOf(project) !== 'classic') return { crownProfile: null, plinthProfile: null, doorFrame: 0 }
+  if (styleOf(project) !== 'classic') return { crownProfile: null, plinthProfile: null, doorDecor: null }
   const of = (kind, saved) => {
     const src = saved && typeof saved === 'object' ? saved : {}
     const valid = profileShapeOf(src, kind)
     return { ...src, shapeId: valid ? valid.id : defaultShapeId(kind) }
   }
-  const raw = Math.round(Number(data && data.classicStyle && data.classicStyle.doorFrame))
   return {
     crownProfile: of('crown', data && data.crownProfile),
     plinthProfile: of('plinth', data && data.plinthProfile),
-    // عرض قاب درب قابدار (mm)؛ صفر یا نامعتبر = پیش‌فرض
-    doorFrame: Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_DOOR_FRAME,
+    // دکور درب کلاسیک (قاب داخلی/خارجی یا عمق داخلی/خارجی و پارامترهایش)
+    doorDecor: doorDecorOf(data && data.classicStyle),
   }
 }
 

@@ -30,9 +30,9 @@ import {
 import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, plinthProfileRuns, withSyncedWalls, KICK_SETBACK, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf, hasFridgeFrame, hasTopPanel, hasBottomPanel, hasBackSheet, boxPanels, boxInsertShape, boxInsertShapes, towerCompartments, towerCountertopSpans, isTowerBox, TOWER_BOX_IDS, TOWER_DEPTH_CUTOFF, TOWER_SPLIT_DEFAULT, SIDELESS_BOX_SIDE_STRIP, SIDELESS_BOX_SIDE_THICKNESS, isExtraPanel, EXTRA_PANEL_IDS, EXTRA_PANEL_THICKNESS, isBuiltModule, isCoffeeBar, coffeeBarSpans } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall, connectedWalls, resizeAttachedWall, addColumn, updateColumn, removeColumn } from '../src/lib/room.js'
 import { jalaliOf, isoOfJalali, jalaliMonthGrid } from '../src/lib/jalali.js'
-import { generateParts, sumAreaByMaterial, mergeParts, profileMeters } from '../src/lib/parts.js'
+import { generateParts, sumAreaByMaterial, mergeParts, profileMeters, doorCncMeters } from '../src/lib/parts.js'
 import { PROFILE_SHAPES, profileShape, profileShapeOf, profileOutline, PROJECT_STYLES, styleOf, styleConfigFor, defaultShapeId } from '../src/lib/profiles.js'
-import { doorFrameParts, doorFrameFits, DEFAULT_DOOR_FRAME } from '../src/lib/classicDoor.js'
+import { DOOR_DECORS, DEFAULT_DOOR_DECOR, doorDecorParts, doorDecorRows, doorDecorText } from '../src/lib/classicDoor.js'
 import { estimateRows } from '../src/lib/estimate.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
 import { fridgeFrameGeometry, fridgeFrameOutlines, fridgeFrameReturns, fridgeFramePieces, fridgeFrameCleats, FRIDGE_FRAME_TITLE, FRIDGE_FRAME_MITER, FRIDGE_FRAME_CLEAT_TITLE } from '../src/lib/fridgeFrame.js'
@@ -3211,7 +3211,7 @@ test('پروفیل تزئینی در داده‌ی پیش‌فرض و نرمال
   assert.equal(old.plinthProfile.shapeId, 'plinth-classic')
 })
 
-test('سبک پروژه: مدرن و کلاسیک جدا از هم؛ کلاسیک = پروفیل تزئینی + درب قاب‌دار', () => {
+test('سبک پروژه: مدرن و کلاسیک جدا از هم؛ کلاسیک = پروفیل تزئینی + دکور درب', () => {
   assert.deepEqual(PROJECT_STYLES.map((s) => s.id), ['modern', 'classic'])
   assert.equal(styleOf({}), 'modern')
   assert.equal(styleOf({ style: 'classic' }), 'classic')
@@ -3221,26 +3221,38 @@ test('سبک پروژه: مدرن و کلاسیک جدا از هم؛ کلاسی�
   assert.equal(defaultShapeId('crown'), 'crown-classic')
   assert.equal(defaultShapeId('plinth'), 'plinth-classic')
   const data = createDefaultData()
-  // سبک مدرن: نه پروفیلی، نه درب قاب‌دار
-  assert.deepEqual(styleConfigFor({ style: 'modern' }, data), { crownProfile: null, plinthProfile: null, doorFrame: 0 })
-  assert.deepEqual(styleConfigFor(null, data), { crownProfile: null, plinthProfile: null, doorFrame: 0 })
-  // سبک کلاسیک: مدل و قیمت پیش‌فرض انبار + عرض قاب پیش‌فرض ۶۰
+  // سبک مدرن: نه پروفیلی، نه دکور درب
+  assert.deepEqual(styleConfigFor({ style: 'modern' }, data), { crownProfile: null, plinthProfile: null, doorDecor: null })
+  assert.deepEqual(styleConfigFor(null, data), { crownProfile: null, plinthProfile: null, doorDecor: null })
+  // سبک کلاسیک: مدل و قیمت پیش‌فرض انبار + دکور درب پیش‌فرض (قاب داخلی، قاب ۶۰، عمق ۸)
   const classic = styleConfigFor({ style: 'classic' }, data)
   assert.equal(classic.crownProfile.shapeId, 'crown-classic')
   assert.equal(classic.plinthProfile.shapeId, 'plinth-classic')
-  assert.equal(classic.doorFrame, 60)
+  assert.equal(classic.doorDecor.mode, 'frame-in')
+  assert.equal(classic.doorDecor.frame, 60)
+  assert.equal(classic.doorDecor.depth, 8)
   // مدل ذخیره‌شده‌ی معتبر حفظ می‌شود؛ مدل غیرهم‌نوع (تاج برای پاخور) به پیش‌فرض همان نوع برمی‌گردد
   const custom = styleConfigFor(
     { style: 'classic' },
-    { ...data, crownProfile: { shapeId: 'crown-step', pricePerMeter: 90000 }, plinthProfile: { shapeId: 'crown-step', pricePerMeter: 0 } },
+    {
+      ...data,
+      crownProfile: { shapeId: 'crown-step', pricePerMeter: 90000 },
+      plinthProfile: { shapeId: 'crown-step', pricePerMeter: 0 },
+      classicStyle: { ...data.classicStyle, doorDecor: 'depth-out', marginX: 70, marginY: 90, panelThickness: 12 },
+    },
   )
   assert.equal(custom.crownProfile.shapeId, 'crown-step')
   assert.equal(custom.crownProfile.pricePerMeter, 90000)
   assert.equal(custom.plinthProfile.shapeId, 'plinth-classic')
+  assert.equal(custom.doorDecor.mode, 'depth-out')
+  assert.equal(custom.doorDecor.marginX, 70)
+  assert.equal(custom.doorDecor.marginY, 90)
+  assert.equal(custom.doorDecor.thickness, 12)
   // تولید قطعات با تنظیمات مؤثر: کلاسیک → ردیف متری، مدرن → ردیف ورق ساده
   const layout = sampleLayout()
   layout.crown = 80
-  const make = (cfg) => generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, cfg.crownProfile, cfg.plinthProfile, cfg.doorFrame)
+  const make = (cfg) =>
+    generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, cfg.crownProfile, cfg.plinthProfile, cfg.doorDecor)
   const classicParts = make(classic)
   assert.equal(classicParts.filter((p) => p.material === 'profile').length, 2)
   assert.deepEqual(profileMeters(classicParts), { crown: 0.9, plinth: 1.2 })
@@ -3250,53 +3262,149 @@ test('سبک پروژه: مدرن و کلاسیک جدا از هم؛ کلاسی�
   assert.equal(modernParts.filter((p) => p.material === 'plinth').length, 1)
 })
 
-test('درب قاب‌دار (کلاسیک): قطعات قاب و پنل وسط؛ مساحت و نوار لبه برابر خود درب', () => {
-  // درب ۵۹۸ × ۷۱۸ با قاب ۶۰
-  const ff = doorFrameParts(598, 718, 60)
-  assert.equal(ff.frameWidth, 60)
-  assert.deepEqual({ ...ff.stile }, { length: 718, width: 60, quantity: 2, edges: 'TLR' })
-  assert.deepEqual({ ...ff.rail }, { length: 478, width: 60, quantity: 2, edges: 'T' })
-  assert.deepEqual({ ...ff.field }, { length: 478, width: 598, quantity: 1, edges: '' })
-  // جمع مساحت قاب + پنل وسط = مساحت خود درب
-  const area = (p) => p.length * p.width * p.quantity
-  assert.equal(area(ff.stile) + area(ff.rail) + area(ff.field), 598 * 718)
-  // جمع نوار لبه = دور تا دور خود درب (۲×(عرض + ارتفاع))
-  const band =
-    bandMeters(ff.stile.edges, ff.stile.length, ff.stile.width) * ff.stile.quantity +
-    bandMeters(ff.rail.edges, ff.rail.length, ff.rail.width) * ff.rail.quantity +
-    bandMeters(ff.field.edges, ff.field.length, ff.field.width) * ff.field.quantity
-  // (bandMeters هر ردیف را تا ۰٫۰۱ متر گرد می‌کند؛ اختلاف چند میلی‌متری طبیعی است)
-  assert.ok(Math.abs(Math.round(band * 1000) - 2 * (598 + 718)) <= 10)
-  // درب کوچک (بازشوی کمتر از ۴۰mm) و قاب صفر → قاب‌دار نمی‌شود
-  assert.equal(doorFrameParts(598, 140, 60), null)
-  assert.equal(doorFrameParts(598, 718, 0), null)
-  assert.equal(doorFrameFits(598, 718, 60), true)
-  assert.equal(DEFAULT_DOOR_FRAME, 60)
-  // لیست برش کابینت: درب صاف «عرض × ارتفاع» است؛ در حالت قاب‌دار سه ردیف قاب/پنل می‌آید
-  const base = { id: 'd1', moduleId: 'base-cabinet', name: 'کابینت زمینی', wall: 'front', offset: 0, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true }
-  const plainRows = cabinetPartRows(base, 18).filter((r) => r.material === 'facade')
+test('دکور درب کلاسیک — قاب داخلی و عمق داخلی (CNC): یک ردیف درب و متر طول مسیر فرز', () => {
+  assert.deepEqual(DOOR_DECORS.map((d) => d.id), ['none', 'frame-in', 'frame-out', 'depth-in', 'depth-out'])
+  // بدون دکور: همان درب صاف، بدون اطلاعات فرز
+  assert.deepEqual(doorDecorRows('درب', 598, 718, { ...DEFAULT_DOOR_DECOR, mode: 'none' }), [
+    { partName: 'درب', length: 598, width: 718, quantity: 1 },
+  ])
+  // قاب داخلی ۶۰: بازشو ۴۷۸×۵۹۸؛ مسیر فرز = دور تا دور بازشو = ۲٫۱۵ متر
+  const frameDecor = { ...DEFAULT_DOOR_DECOR, mode: 'frame-in', frame: 60, depth: 8 }
+  const frameIn = doorDecorParts(598, 718, frameDecor)
+  assert.deepEqual(frameIn.inner, { width: 478, height: 598 })
+  assert.equal(frameIn.cncMeters, 2.15)
+  const rowsIn = doorDecorRows('درب لولا افقی', 598, 718, frameDecor)
+  assert.equal(rowsIn.length, 1) // یک تکه؛ ترکه‌ی جدا ندارد
+  assert.equal(rowsIn[0].partName, 'درب لولا افقی')
+  assert.equal(rowsIn[0].length, 598)
+  assert.equal(rowsIn[0].width, 718)
+  assert.equal(rowsIn[0].cnc, 2.15)
+  assert.equal(rowsIn[0].cncMode, 'frame-in')
+  assert.equal(rowsIn[0].cncDepth, 8)
+  // عمق داخلی: حاشیه‌ی افقی ۸۰ و عمودی ۷۰ → ناحیه ۴۳۸×۵۷۸؛ مسیر = دور تا دور + مساحت ÷ پیش‌روی ۱۰mm
+  const depthDecor = { ...DEFAULT_DOOR_DECOR, mode: 'depth-in', marginX: 80, marginY: 70, depth: 6, stepover: 10 }
+  const dIn = doorDecorParts(598, 718, depthDecor)
+  assert.deepEqual(dIn.inner, { width: 438, height: 578 })
+  const expectMeters = Math.round(((2 * (438 + 578) + (438 * 578) / 10) / 1000) * 100) / 100
+  assert.equal(dIn.cncMeters, expectMeters)
+  const rowsDepthIn = doorDecorRows('درب لولا افقی', 598, 718, depthDecor)
+  assert.equal(rowsDepthIn.length, 1)
+  assert.equal(rowsDepthIn[0].cncMode, 'depth-in')
+  assert.equal(rowsDepthIn[0].cncStepover, 10)
+  assert.equal(rowsDepthIn[0].cnc, expectMeters)
+  // لیست برش کابینت: درب صاف «عرض × ارتفاع» است؛ با قاب داخلی همان یک ردیف + اطلاعات فرز
+  const cab = { id: 'c1', moduleId: 'base-cabinet', name: 'کابینت زمینی', wall: 'front', offset: 0, elevation: 0, width: 600, height: 720, depth: 560, hasFront: true, hasBack: true }
+  const plainRows = cabinetPartRows(cab, 18).filter((r) => r.material === 'facade')
   assert.equal(plainRows.length, 1)
   assert.equal(plainRows[0].partName, 'درب لولا افقی')
   assert.equal(plainRows[0].length, 598)
   assert.equal(plainRows[0].width, 718)
-  const framedRows = cabinetPartRows(base, 18, DEFAULT_GAPS, null, null, DEFAULT_HANDLE_PROFILE, 60).filter((r) => r.material === 'facade')
+  const frameRows = cabinetPartRows(cab, 18, DEFAULT_GAPS, null, null, DEFAULT_HANDLE_PROFILE, frameDecor).filter((r) => r.material === 'facade')
+  assert.equal(frameRows.length, 1)
+  assert.equal(frameRows[0].length, 598)
+  assert.equal(frameRows[0].width, 718)
+  assert.equal(frameRows[0].cncMode, 'frame-in')
+  // جمع متراژ CNC از ردیف‌های همان قطعه (با تعداد) مبنای ردیف پیش‌فاکتور است
+  const cnc = doorCncMeters([{ ...frameRows[0], quantity: 2 }])
+  assert.equal(cnc.frameIn, Math.round(frameRows[0].cnc * 2 * 100) / 100)
+  assert.equal(cnc.depthIn, 0)
+  assert.equal(doorCncMeters([{ ...rowsDepthIn[0], quantity: 2 }]).stepover, 10)
+  // درب خیلی کوتاه (بازشوی کمتر از ۴۰mm) → قاب داخلی اعمال نمی‌شود و درب صاف می‌ماند
+  assert.equal(doorDecorParts(598, 140, { ...DEFAULT_DOOR_DECOR, mode: 'frame-in', frame: 60 }), null)
+  assert.equal(doorDecorRows('درب', 598, 140, { ...DEFAULT_DOOR_DECOR, mode: 'frame-in', frame: 60 }).length, 1)
+})
+
+test('دکور درب کلاسیک — قاب خارجی (ساده/فارسی‌بر) و عمق خارجی (پنل برجسته)', () => {
+  // قاب خارجی ساده: درب زیرکار کامل + ۲ ترکه‌ی عمودی ۷۱۸×۶۰ + ۲ ترکه‌ی افقی ۴۷۸×۶۰
+  const butt = { ...DEFAULT_DOOR_DECOR, mode: 'frame-out', frame: 60, join: 'butt', thickness: 8 }
+  const rowsButt = doorDecorRows('درب لولا افقی', 598, 718, butt)
   assert.deepEqual(
-    framedRows.map((r) => r.partName).sort(),
-    ['درب لولا افقی · پنل وسط', 'درب لولا افقی · قاب افقی', 'درب لولا افقی · قاب عمودی'].sort(),
+    rowsButt.map((r) => [r.partName, r.length, r.width, r.quantity]),
+    [
+      ['درب لولا افقی', 598, 718, 1],
+      ['درب لولا افقی · قاب روکار عمودی', 718, 60, 2],
+      ['درب لولا افقی · قاب روکار افقی', 478, 60, 2],
+    ],
   )
-  const stile = framedRows.find((r) => r.partName.endsWith('قاب عمودی'))
-  assert.equal(stile.length, 718)
-  assert.equal(stile.width, 60)
-  assert.equal(stile.quantity, 2)
-  assert.equal(stile.edges, 'TLR')
-  // تولید قطعات کامل: جمع مساحت نما در کلاسیک با مدرن برابر است و ردیف‌های قاب می‌آیند
+  assert.equal(rowsButt[1].thickness, 8)
+  assert.equal(rowsButt[1].miter, undefined)
+  // فارسی‌بر ۴۵°: طول ترکه روی لبه‌ی بیرونی = کل عرض درب؛ برش از فاصله‌ی عرض قاب از هر سر
+  const rowsMiter = doorDecorRows('درب لولا افقی', 598, 718, { ...butt, join: 'miter' })
+  assert.deepEqual(
+    rowsMiter.map((r) => [r.partName, r.length, r.width]),
+    [
+      ['درب لولا افقی', 598, 718],
+      ['درب لولا افقی · قاب روکار عمودی · فارسی‌بر ۴۵°', 718, 60],
+      ['درب لولا افقی · قاب روکار افقی · فارسی‌بر ۴۵°', 598, 60],
+    ],
+  )
+  assert.equal(rowsMiter[1].miter, 45)
+  assert.equal(rowsMiter[2].miter, 45)
+  assert.equal(rowsMiter[1].miterAt, 60)
+  assert.deepEqual(rowsMiter[2].miterSides, ['top', 'bottom'])
+  // عمق خارجی: درب کامل + پنل برجسته‌ی وسط، نوار لبه‌ی چهار طرف، ضخامت از تنظیمات
+  const out = { ...DEFAULT_DOOR_DECOR, mode: 'depth-out', marginX: 80, marginY: 70, thickness: 12 }
+  const rowsOut = doorDecorRows('درب لولا افقی', 598, 718, out)
+  assert.deepEqual(
+    rowsOut.map((r) => [r.partName, r.length, r.width, r.quantity]),
+    [
+      ['درب لولا افقی', 598, 718, 1],
+      ['درب لولا افقی · پنل برجسته', 438, 578, 1],
+    ],
+  )
+  assert.equal(rowsOut[1].edges, 'TBLR')
+  assert.equal(rowsOut[1].thickness, 12)
+  // نوار لبه‌ی پنل برجسته = چهار طرف خودش
+  const band = bandMeters(rowsOut[1].edges, rowsOut[1].length, rowsOut[1].width)
+  // (bandMeters هر ردیف را تا ۰٫۰۱ متر گرد می‌کند)
+  assert.ok(Math.abs(Math.round(band * 1000) - 2 * (438 + 578)) <= 10)
+  // تولید قطعات کامل: مساحت نما در قاب داخلی برابر درب صاف است؛ در قاب خارجی و پنل برجسته بیشتر
   const layout = sampleLayout()
-  const modern = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET)
-  const classic = generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, null, null, 60)
-  assert.equal(Math.round(sumAreaByMaterial(classic).facade * 100), Math.round(sumAreaByMaterial(modern).facade * 100))
-  assert.ok(classic.some((p) => p.partName.includes('قاب عمودی')))
-  assert.ok(!modern.some((p) => p.partName.includes('قاب عمودی')))
-  // سه‌بعدی: درب قاب‌دار به چند مکعب (قاب + پنل وسط) شکسته می‌شود ولی همان pieceKey را دارد
+  const mk = (decor) =>
+    generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, null, null, decor)
+  const flatArea = sumAreaByMaterial(mk({ ...DEFAULT_DOOR_DECOR, mode: 'none' })).facade
+  const frameInArea = sumAreaByMaterial(mk({ ...DEFAULT_DOOR_DECOR, mode: 'frame-in' })).facade
+  const frameOutArea = sumAreaByMaterial(mk(butt)).facade
+  const depthOutArea = sumAreaByMaterial(mk(out)).facade
+  assert.equal(frameInArea.toFixed(3), flatArea.toFixed(3))
+  assert.ok(frameOutArea > flatArea)
+  assert.ok(depthOutArea > flatArea)
+  assert.ok(mk(butt).some((r) => r.partName.endsWith('قاب روکار عمودی')))
+  assert.ok(mk(out).some((r) => r.partName.endsWith('پنل برجسته')))
+})
+
+test('تنظیمات سبک کلاسیک: پیش‌فرض و مقدار امن دکور درب', () => {
+  const data = createDefaultData()
+  assert.deepEqual(data.classicStyle, DEFAULT_CLASSIC_STYLE)
+  assert.deepEqual(classicStyleOf({}), DEFAULT_CLASSIC_STYLE)
+  assert.deepEqual(normalizeData({}).classicStyle, DEFAULT_CLASSIC_STYLE)
+  assert.deepEqual(
+    classicStyleOf({ doorDecor: 'depth-out', doorFrame: 70, frameJoin: 'miter', cncDepth: 6, marginX: 80, marginY: 90, panelThickness: 12, cncStepover: 15 }),
+    { doorDecor: 'depth-out', doorFrame: 70, frameJoin: 'miter', cncDepth: 6, marginX: 80, marginY: 90, panelThickness: 12, cncStepover: 15 },
+  )
+  // خارج از بازه → هم‌مرز؛ ناشناخته → پیش‌فرض
+  assert.deepEqual(classicStyleOf({ doorDecor: 'xyz', doorFrame: 5, frameJoin: 'x', cncDepth: 99, marginX: 900, panelThickness: 500, cncStepover: 1 }), {
+    doorDecor: 'frame-in',
+    doorFrame: 20,
+    frameJoin: 'butt',
+    cncDepth: 16,
+    marginX: 500,
+    marginY: 60,
+    panelThickness: 50,
+    cncStepover: 2,
+  })
+  // داده‌ی فاز ۲ اولیه (فقط doorFrame) → دکور پیش‌فرض «قاب داخلی» با همان عرض قاب
+  const legacy = classicStyleOf({ doorFrame: 50 })
+  assert.equal(legacy.doorDecor, 'frame-in')
+  assert.equal(legacy.doorFrame, 50)
+  // متن توضیحی نوار سبک پروژه
+  assert.ok(doorDecorText({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out', join: 'miter', frame: 55 }).includes('55'))
+  assert.ok(doorDecorText({ mode: 'none' }).includes('بدون دکور'))
+  assert.ok(doorDecorText({ ...DEFAULT_DOOR_DECOR, mode: 'depth-out', marginX: 75, marginY: 85 }).includes('85'))
+})
+
+test('دکور درب کلاسیک در سه‌بعدی: هر حالت مکعب‌های خودش را با همان pieceKey می‌سازد', () => {
+  const layout = sampleLayout()
   const doorsOf = (scene) => {
     const list = []
     scene.traverse((obj) => {
@@ -3304,23 +3412,66 @@ test('درب قاب‌دار (کلاسیک): قطعات قاب و پنل وسط�
     })
     return list
   }
-  const framedDoors = doorsOf(buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, { doorFrame: 60 }))
-  const plainDoors = doorsOf(buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET))
-  assert.ok(plainDoors.length > 0)
-  assert.ok(framedDoors.length >= plainDoors.length * 4)
+  const sceneOf = (decor) =>
+    buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, decor ? { doorDecor: decor } : {})
+  const flat = doorsOf(sceneOf(null)).length
+  assert.ok(flat > 0)
+  // بدون دکور: مثل درب صاف
+  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'none' })).length, flat)
+  // قاب داخلی/عمق داخلی: ۴ حاشیه + وسطِ پایین‌تر = ۵ مکعب برای هر درب
+  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-in' })).length, flat * 5)
+  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'depth-in' })).length, flat * 5)
+  // قاب خارجی: درب تخت + ۴ ترکه = ۵ مکعب؛ عمق خارجی: درب + پنل برجسته = ۲ مکعب
+  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'frame-out' })).length, flat * 5)
+  assert.equal(doorsOf(sceneOf({ ...DEFAULT_DOOR_DECOR, mode: 'depth-out' })).length, flat * 2)
 })
 
-test('تنظیمات سبک کلاسیک: پیش‌فرض و مقدار امن عرض قاب', () => {
-  const data = createDefaultData()
-  assert.deepEqual(data.classicStyle, DEFAULT_CLASSIC_STYLE)
-  assert.equal(DEFAULT_CLASSIC_STYLE.doorFrame, 60)
-  assert.deepEqual(normalizeData({}).classicStyle, { doorFrame: 60 })
-  assert.deepEqual(classicStyleOf({ doorFrame: 50 }), { doorFrame: 50 })
-  // خارج از بازه و نامعتبر → هم‌مرز/پیش‌فرض
-  assert.deepEqual(classicStyleOf({ doorFrame: 5 }), { doorFrame: 20 })
-  assert.deepEqual(classicStyleOf({ doorFrame: 500 }), { doorFrame: 200 })
-  assert.deepEqual(classicStyleOf({ doorFrame: 'x' }), { doorFrame: 60 })
-  // تغییر تنظیم روی خروجی سبک اثر می‌گذارد
-  const custom = styleConfigFor({ style: 'classic' }, { ...data, classicStyle: { doorFrame: 45 } })
-  assert.equal(custom.doorFrame, 45)
+test('پیش‌فاکتور: کار CNC درب‌های سبک کلاسیک (قاب داخلی و عمق داخلی) بر حسب متر مسیر', () => {
+  const layout = sampleLayout()
+  const mk = (decor) =>
+    generateParts(layout, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, DEFAULT_GAPS, DEFAULT_TIES, DEFAULT_BACK_GROOVE, DEFAULT_HANDLE_PROFILE, DEFAULT_FRAME_PROFILE, null, null, decor)
+  const estOf = (parts) =>
+    estimateRows({
+      layout,
+      parts,
+      sheetMap: SHEET_MAP,
+      countertop: DEFAULT_COUNTERTOP,
+      plinthSheet: DEFAULT_PLINTH_SHEET,
+      crownSheet: DEFAULT_CROWN_SHEET,
+      hardwareList: [],
+      estimate: {},
+      cnc: { cncPerMeter: 100000, bendPerMeter: 0 },
+      cncUsage: null,
+      edgeBands: [],
+      edgeBandIds: {},
+    })
+  // بدون دکور: ردیف CNC درب نیست
+  const plain = estOf(mk(null))
+  assert.ok(!plain.rows.some((r) => String(r.key).startsWith('doorCnc')))
+  // قاب داخلی: سه درب sampleLayout، قاب ۶۰ → ردیف «کار CNC قاب داخلی درب‌ها» با متر مسیر و قیمت هر متر
+  const frameParts = mk({ ...DEFAULT_DOOR_DECOR, mode: 'frame-in', frame: 60, depth: 8 })
+  const cnc = doorCncMeters(frameParts)
+  assert.ok(cnc.frameIn > 0)
+  const estFrame = estOf(frameParts)
+  const row = estFrame.rows.find((r) => r.key === 'doorCncFrame')
+  assert.ok(row)
+  assert.equal(row.unit, 'متر')
+  assert.equal(row.quantity, cnc.frameIn)
+  assert.equal(row.unitPrice, 100000)
+  assert.equal(row.total, Math.round(cnc.frameIn * 100000 * 100) / 100)
+  assert.ok(row.detail.includes('متر مسیر فرز'))
+  assert.ok(!estFrame.rows.some((r) => r.key === 'doorCncDepth'))
+  // عمق داخلی: متر مسیر از مساحت خال (÷ پیش‌روی پاس) + توضیح برای اپراتور
+  const depthParts = mk({ ...DEFAULT_DOOR_DECOR, mode: 'depth-in', marginX: 60, marginY: 60, depth: 8, stepover: 10 })
+  const cncDepth = doorCncMeters(depthParts)
+  assert.ok(cncDepth.depthIn > cncDepth.frameIn)
+  const estDepth = estOf(depthParts)
+  const rowD = estDepth.rows.find((r) => r.key === 'doorCncDepth')
+  assert.ok(rowD)
+  assert.equal(rowD.unit, 'متر')
+  assert.equal(rowD.quantity, cncDepth.depthIn)
+  assert.ok(rowD.detail.includes('پیش‌روی 10 mm'), JSON.stringify(rowD.detail))
+  // ردیف CNC درست بعد از ردیف تاج می‌آید
+  const keys = estDepth.rows.map((r) => r.key)
+  assert.equal(keys.indexOf('doorCncDepth'), keys.findIndex((k) => k === 'crown' || k === 'crownProfile') + 1)
 })

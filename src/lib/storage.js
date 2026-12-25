@@ -1,6 +1,7 @@
 // ذخیره‌سازی محلی. در نسخه‌ی exe این لایه به SQLite منتقل می‌شود.
 import { DEFAULT_HARDWARE } from './hardwareConfig.js'
 import { DEFAULT_LICENSE } from './license.js'
+import { doorDecorOf } from './classicDoor.js'
 
 const STORAGE_KEY = 'architect-cabinet:v1'
 
@@ -61,17 +62,33 @@ export function profileSettingOf(saved, fallback = DEFAULT_CROWN_PROFILE) {
   merged.pricePerMeter = Math.max(0, Number(merged.pricePerMeter) || 0)
   return merged
 }
-
-// سبک کلاسیک — فاز ۲ (درب قابدار/فیلد): عرض قاب برای همه‌ی درب‌ها و جلوی کشوهای پروژه‌های کلاسیک.
+// سبک کلاسیک — دکور درب (قاب داخلی/خارجی و عمق داخلی/خارجی): تنظیمات پیش‌فرض در انبار.
 // در پروژه‌های مدرن اثری ندارد؛ انتخاب «مدرن/کلاسیک» روی خود پروژه است (project.style).
-export const DEFAULT_CLASSIC_STYLE = { doorFrame: 60 } // mm
+// نرمال‌سازی هر فیلد در doorDecorOf (classicDoor.js) است تا این‌جا و مصرف‌کننده‌ها یکسان باشند.
+export const DEFAULT_CLASSIC_STYLE = {
+  doorDecor: 'frame-in', // none | frame-in | frame-out | depth-in | depth-out
+  doorFrame: 60, // عرض قاب (mm)
+  frameJoin: 'butt', // butt | miter — اتصال ترکه‌های قاب روکار
+  cncDepth: 8, // عمق فرز CNC (mm)
+  marginX: 60, // حاشیه‌ی افقی ناحیه‌ی عمق (mm)
+  marginY: 60, // حاشیه‌ی عمودی ناحیه‌ی عمق (mm)
+  panelThickness: 8, // ضخامت قاب روکار/پنل برجسته (mm)
+  cncStepover: 10, // پیشروی هر پاس فرز (mm)
+}
 
-// مقدار امن تنظیمات سبک کلاسیک: خالی/نامعتبر → پیش‌فرض، خارج از بازه‌ی ۲۰..۲۰۰ → هم‌مرز
+// مقدار امن تنظیمات سبک کلاسیک (همان doorDecorOf، دوباره با کلیدهای ذخیره‌سازی)
 export function classicStyleOf(saved) {
-  const src = saved && typeof saved === 'object' ? saved : {}
-  const raw = Math.round(Number(src.doorFrame))
-  const doorFrame = Number.isFinite(raw) && raw > 0 ? Math.max(20, Math.min(200, raw)) : DEFAULT_CLASSIC_STYLE.doorFrame
-  return { doorFrame }
+  const d = doorDecorOf(saved)
+  return {
+    doorDecor: d.mode,
+    doorFrame: d.frame,
+    frameJoin: d.join,
+    cncDepth: d.depth,
+    marginX: d.marginX,
+    marginY: d.marginY,
+    panelThickness: d.thickness,
+    cncStepover: d.stepover,
+  }
 }
 
 // نرخ‌های پیش‌فاکتور. قیمت ورق بدنه و نما برای هر ورق کامل است.

@@ -1,5 +1,5 @@
 import { isBuiltModule, countertopRuns, EXTRA_PANEL_IDS } from './layout.js'
-import { sumAreaByMaterial, profileMeters } from './parts.js'
+import { sumAreaByMaterial, profileMeters, doorCncMeters } from './parts.js'
 import { profileShapeOf } from './profiles.js'
 import { nestParts, bandUsage } from './nesting.js'
 import { num } from './format.js'
@@ -115,6 +115,34 @@ export function estimateRows({
   }
   if (cncBend > 0) {
     rows.splice(6, 0, { key: 'bend', label: 'خم ورق', detail: `${cncBend.toFixed(2)} متر`, quantity: cncBend, unit: 'متر', unitPrice: rates.bendPerMeter })
+  }
+  // کار CNC درب‌های سبک کلاسیک (قاب داخلی/عمق داخلی): متر طول مسیر فرز با همان نرخ «هزینه CNC هر متر»
+  const doorCnc = doorCncMeters(parts)
+  const doorCncRows = []
+  if (doorCnc.frameIn > 0) {
+    doorCncRows.push({
+      key: 'doorCncFrame',
+      label: 'کار CNC قاب داخلی درب‌ها',
+      detail: `${doorCnc.frameIn.toFixed(2)} متر مسیر فرز · دور تا دور بازشوی داخل قاب (قاب همان حاشیه‌ی دست‌نخورده‌ی درب است؛ ترکه‌ی جدا ندارد)`,
+      quantity: doorCnc.frameIn,
+      unit: 'متر',
+      unitPrice: rates.cncPerMeter,
+    })
+  }
+  if (doorCnc.depthIn > 0) {
+    const step = doorCnc.stepover ? `پیش‌روی ${doorCnc.stepover} mm` : 'پیش‌روی هر پاس فرز'
+    doorCncRows.push({
+      key: 'doorCncDepth',
+      label: 'کار CNC عمق داخلی درب‌ها',
+      detail: `${doorCnc.depthIn.toFixed(2)} متر مسیر فرز · دور تا دور ناحیه + مساحت خال ÷ ${step} (برای اپراتور: تبدیل مساحت فرز به متر طول)`,
+      quantity: doorCnc.depthIn,
+      unit: 'متر',
+      unitPrice: rates.cncPerMeter,
+    })
+  }
+  if (doorCncRows.length) {
+    const at = rows.findIndex((r) => r.key === 'crown')
+    rows.splice(at >= 0 ? at + 1 : rows.length, 0, ...doorCncRows)
   }
   // totalOverride = جمع دقیق ردیف (قیمت ورق‌ها ممکن است بین ورق‌های همان نوع متفاوت باشد)
   const priced = rows.map((r) => ({
