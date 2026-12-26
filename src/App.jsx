@@ -16,6 +16,7 @@ import logoUrl from './assets/logo.png'
 import ThemeSwitch from './components/ThemeSwitch.jsx'
 import Labels from './components/Labels.jsx'
 import DesignPack from './components/DesignPack.jsx'
+import Catalog from './components/Catalog.jsx'
 import WorkshopProfile from './components/WorkshopProfile.jsx'
 import Backup from './components/Backup.jsx'
 import Dashboard from './components/Dashboard.jsx'
@@ -43,6 +44,7 @@ import packageInfo from '../package.json'
 // بخش‌های شماره‌دار قبلی می‌آیند تا شماره‌گذاری اصلی دست‌نخورده بماند.
 // آرایه‌ی ثابت (نه [] تازه در هر رندر) تا افکت‌های وابسته به کتابخانه‌ی چوب بی‌پایان اجرا نشوند
 const NO_IMAGES = []
+const NO_VIEWS = []
 
 const SECTIONS = [
   { id: 'dashboard', label: 'داشبورد', icon: 'screens', group: 'شروع', ready: true },
@@ -56,6 +58,7 @@ const SECTIONS = [
   { id: 'labels', label: 'برچسب قطعات', icon: 'tag', group: 'تولید و چاپ', ready: true },
   { id: 'invoice', label: '۷. نتیجه و پیش‌فاکتور', icon: 'receipt', group: 'تولید و چاپ', ready: true },
   { id: 'pack', label: 'سند تأیید طرح', icon: 'fileText', group: 'تولید و چاپ', ready: true },
+  { id: 'catalog', label: 'کاتالوگ پروژه‌ها', icon: 'print', group: 'تولید و چاپ', ready: true },
   { id: 'cutRules', label: 'قوانین برش', icon: 'sliders', group: 'تنظیمات', ready: true },
   { id: 'workshop', label: 'پروفایل کارگاه', icon: 'cabinet', group: 'تنظیمات', ready: true },
   { id: 'backup', label: 'پشتیبان و بازیابی', icon: 'database', group: 'تنظیمات', ready: true },
@@ -86,6 +89,8 @@ function normalizeProject(p, profile = null) {
     classic: classicStyleOf(p.classic),
     // بافت چوب هر بخش برای «رندر واقع‌گرا» (نما/بدنه/صفحه)؛ بدون مقدار = رنگ ساده
     wood: woodOf(p.wood),
+    // نماهای ذخیره‌شده‌ی نمای سه‌بعدی (زاویه‌ی دوربین + محیط) تا بعداً با یک کلیک برگردند
+    view3dViews: Array.isArray(p.view3dViews) ? p.view3dViews : [],
   }
 }
 
@@ -683,6 +688,9 @@ export default function App() {
       // بافت چوب و کتابخانه‌ی چوب برای «رندر واقع‌گرا»
       wood: (selectedProject && selectedProject.wood) || DEFAULT_WOOD,
       woodImages: data.woodImages || NO_IMAGES,
+      // نماهای ذخیره‌شده‌ی پروژه (در نوار سه‌بعدی: ذخیره/رفتن/حذف)
+      savedViews: (selectedProject && selectedProject.view3dViews) || NO_VIEWS,
+      onSavedViewsChange: (views) => updateProject({ view3dViews: views }),
     }
   }
 
@@ -764,6 +772,21 @@ export default function App() {
             update('license', license)
             // در نسخه‌ی دسکتاپ، بررسی شروع بعدی از همین فایل انجام می‌شود
             syncDesktopLicense(license)
+          }}
+        />
+      )
+    }
+    if (activeId === 'catalog') {
+      // کاتالوگ همه‌ی پروژه‌ها را نشان می‌دهد؛ به پروژه‌ی باز وابسته نیست
+      return (
+        <Catalog
+          data={data}
+          profile={data.profile}
+          // کلیک روی کارت پروژه = بازکردن همان پروژه در نمای سه‌بعدی
+          onOpenProject={(p) => {
+            setSelectedCustomerId(p.customerId || null)
+            setSelectedProjectId(p.id)
+            setActiveId('view3d')
           }}
         />
       )

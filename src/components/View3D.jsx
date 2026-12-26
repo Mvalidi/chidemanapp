@@ -3,6 +3,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { DEFAULT_WOOD, prepareWoodImages } from '../lib/woodTextures.js'
+import { ENV_PRESETS, envPresetOf } from '../lib/renderEnvs.js'
+import { encodeGif } from '../lib/gif.js'
 import { VIEWS, roomSize, cameraFor, buildScene, hiddenWallsOf, wallsKey, placementWorldBox } from '../lib/scene3d.js'
 import { roomGeometry, wallDirectionLabel } from '../lib/room.js'
 import HardwareLegend from './HardwareLegend.jsx'
@@ -33,6 +35,7 @@ import { spreadLabels } from '../lib/dimLabels.js'
 const BG_COLOR = 0xf1f5f9
 // آرایه‌ی ثابت (نه [] تازه در هر رندر) تا افکت دیکد عکس‌های چوب بی‌پایان تکرار نشود
 const NO_WOOD_IMAGES = []
+const NO_SAVED_VIEWS = []
 
 // کلیک چپ در هر حالت چه کاری کند. کلیک راست برعکس آن است.
 const MODES = {
@@ -155,17 +158,54 @@ function createEngine(container, onPick) {
   controls.zoomSpeed = 2.2
   controls.panSpeed = 1.4
 
-  const engine = { renderer, scene, camera, controls, layout: null, hiddenKey: null, doorsFaded: false, picked: null, realistic: true }
-  // کیفیت رندر: واقع‌گرا (نور محیطی + سایه‌ی نرم + tone mapping) یا سریع (مثل قبل، فقط رنگ ساده)
+  const engine = {
+    renderer,
+    scene,
+    camera,
+    controls,
+    layout: null,
+    hiddenKey: null,
+    doorsFaded: false,
+    picked: null,
+    realistic: true,
+    envPreset: 'studio',
+  }
+  // نور و پس‌زمینه از ترکیب «کیفیت رندر» (واقع‌گرا/سریع) و «محیط رندر» (روشن/شب/گالری) حساب می‌شود
+  engine.applyLighting = () => {
+    const preset = envPresetOf(engine.envPreset)
+    renderer.setClearColor(preset.bg, 1)
+    if (engine.realistic !== false) {
+      scene.environment = envMap
+      scene.environmentIntensity = preset.env
+      sun.color.setHex(preset.sun)
+      sun.intensity = preset.sunI
+      hemi.color.setHex(preset.sky)
+      hemi.groundColor.setHex(preset.ground)
+      hemi.intensity = preset.hemiI
+      renderer.toneMapping = THREE.ACESFilmicToneMapping
+      renderer.toneMappingExposure = preset.exposure
+    } else {
+      // حالت سریع: همان نور و رنگ ساده‌ی قبلی (محیط فقط پس‌زمینه را عوض می‌کند)
+      scene.environment = null
+      scene.environmentIntensity = 0
+      sun.color.setHex(0xffffff)
+      sun.intensity = 1.2
+      hemi.color.setHex(0xffffff)
+      hemi.groundColor.setHex(0x94a3b8)
+      hemi.intensity = 1.1
+      renderer.toneMapping = THREE.NoToneMapping
+      renderer.toneMappingExposure = 1
+    }
+  }
+  // کیفیت رندر: واقع‌گرا (نور محیطی + سایه‌ی نرم + tone mapping) یا سریع (فقط رنگ ساده)
   engine.setRealistic = (on) => {
-    const realistic = Boolean(on)
-    engine.realistic = realistic
-    scene.environment = realistic ? envMap : null
-    scene.environmentIntensity = realistic ? 0.5 : 0
-    renderer.toneMapping = realistic ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping
-    renderer.toneMappingExposure = realistic ? 0.92 : 1
-    hemi.intensity = realistic ? 0.35 : 1.1
-    sun.intensity = realistic ? 1.9 : 1.2
+    engine.realistic = Boolean(on)
+    engine.applyLighting()
+  }
+  // محیط رندر: روشن/شب/گالری
+  engine.setEnvironment = (id) => {
+    engine.envPreset = envPresetOf(id).id
+    engine.applyLighting()
   }
 
   const resize = () => {
@@ -176,6 +216,7 @@ function createEngine(container, onPick) {
     camera.updateProjectionMatrix()
   }
   resize()
+  engine.resize = resize
   const observer = new ResizeObserver(resize)
   observer.observe(container)
 
@@ -412,6 +453,9 @@ export default function View3D({
   // بافت چوب پروژه (سه اسلات نما/بدنه/صفحه) + عکس‌های کتابخانه‌ی چوب برای «رندر واقع‌گرا»
   wood = DEFAULT_WOOD,
   woodImages = NO_WOOD_IMAGES,
+  // نماهای ذخیره‌شده‌ی همین پروژه: [{ id, name, position:[x,y,z], target:[x,y,z], env }]
+  savedViews = NO_SAVED_VIEWS,
+  onSavedViewsChange = null,
   showHardware = true,
   onToggleHardware = () => {},
 }) {
@@ -438,6 +482,8 @@ export default function View3D({
   const [realistic, setRealistic] = useState(true)
   // با دیکد شدن عکس‌های چوب یک بار زیاد می‌شود تا صحنه با بافت دوباره ساخته شود
   const [woodTick, setWoodTick] = useState(0)
+  // محیط رندر: روشن/شب/گالری (با هر «نمای ذخیره‌شده» هم برمی‌گردد)
+  const [envPreset, setEnvPreset] = useState('studio')
   const dimRefs = useRef({})
   const leaderRefs = useRef({})
 
@@ -456,6 +502,44 @@ export default function View3D({
     const engine = engineRef.current
     if (engine && engine.setRealistic) engine.setRealistic(realistic)
   }, [realistic])
+
+  // محیط رندر (روشن/شب/گالری)
+  useEffect(() => {
+    const engine = engineRef.current
+    if (engine && engine.setEnvironment) engine.setEnvironment(envPreset)
+  }, [envPreset])
+
+  // نماهای ذخیره‌شده: ذخیره‌ی نمای فعلی، پریدن به نما، حذف نما
+  function saveCurrentView() {
+    const engine = engineRef.current
+    if (!engine || !onSavedViewsChange) return
+    const name = window.prompt('نام این نما (مثلاً «نمای روبه‌روی مشتری»):', `نمای ${savedViews.length + 1}`)
+    if (name === null) return
+    const entry = {
+      id: `v${Date.now().toString(36)}`,
+      name: String(name || '').trim() || `نمای ${savedViews.length + 1}`,
+      position: engine.camera.position.toArray().map((n) => Math.round(n)),
+      target: engine.controls.target.toArray().map((n) => Math.round(n)),
+      env: engine.envPreset || 'studio',
+    }
+    onSavedViewsChange([...(savedViews || []), entry])
+    setExportInfo(`نما ذخیره شد: ${entry.name}`)
+  }
+
+  function goToSavedView(entry) {
+    const engine = engineRef.current
+    if (!engine || !entry || !Array.isArray(entry.position) || !Array.isArray(entry.target)) return
+    engine.camera.position.set(...entry.position)
+    engine.controls.target.set(...entry.target)
+    engine.controls.update()
+    if (entry.env) setEnvPreset(entry.env)
+    setPresent(false)
+  }
+
+  function removeSavedView(id) {
+    if (!onSavedViewsChange) return
+    onSavedViewsChange((savedViews || []).filter((v) => v.id !== id))
+  }
 
   // عکس‌های کتابخانه‌ی چوب باید قبل از ساخت صحنه در حافظه دیکد شده باشند
   useEffect(() => {
@@ -619,7 +703,7 @@ export default function View3D({
     const previous = engine.renderer.getPixelRatio()
     const wasRealistic = engine.realistic !== false
     engine.renderer.setPixelRatio(Math.max(3, previous))
-    engine.setRealistic(true)
+    engine.setRealistic(true) // عکس خروجی همیشه واقع‌گرا و با همان محیط انتخاب‌شده است
     engine.renderer.render(engine.scene, engine.camera)
     let url = ''
     try {
@@ -639,6 +723,89 @@ export default function View3D({
     link.download = `${(projectName || 'cabinet').replace(/\s+/g, '-')}-3d.png`
     link.click()
     setExportInfo('عکس سه‌بعدی ذخیره شد.')
+  }
+
+  // چرخش ۳۶۰ درجه: دوربین دور هدف می‌چرخد، از هر زاویه یک فریم گرفته می‌شود و به GIF
+  // تبدیل می‌شود (برای فرستادن به مشتری در واتس‌اپ). دیوارهای پشت دوربین در هر فریم خودکار پنهان می‌شوند.
+  async function exportSpin() {
+    const engine = engineRef.current
+    if (!engine || !engine.layout) return
+    setExportInfo('در حال ساخت چرخش ۳۶۰ درجه…')
+    // یک لحظه صبر تا پیام روی صفحه بیاید
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const W = 520
+    const H = 360
+    const COUNT = 28
+    const room = roomSize(engine.layout)
+    const prevPos = engine.camera.position.clone()
+    const prevTarget = engine.controls.target.clone()
+    const prevAspect = engine.camera.aspect
+    const prevRatio = engine.renderer.getPixelRatio()
+    const prevFixed = engine.fixedWalls
+    const wasRealistic = engine.realistic !== false
+    engine.fixedWalls = false
+    engine.setRealistic(true)
+    engine.renderer.setPixelRatio(1)
+    engine.renderer.setSize(W, H, false)
+    engine.camera.aspect = W / H
+    engine.camera.updateProjectionMatrix()
+    const gl = engine.renderer.getContext()
+    const buf = new Uint8Array(W * H * 4)
+    const frames = []
+    const offset = prevPos.clone().sub(prevTarget)
+    try {
+      for (let i = 0; i < COUNT; i++) {
+        const angle = (i / COUNT) * Math.PI * 2
+        const cos = Math.cos(angle)
+        const sin = Math.sin(angle)
+        engine.camera.position.set(
+          prevTarget.x + offset.x * cos + offset.z * sin,
+          prevTarget.y + offset.y,
+          prevTarget.z - offset.x * sin + offset.z * cos,
+        )
+        engine.camera.lookAt(prevTarget)
+        // دیوارهای پشت دوربین این فریم پنهان می‌شوند تا داخل اتاق دیده شود
+        const hidden = hiddenWallsOf(engine.camera.position.toArray(), room)
+        if (wallsKey(hidden) !== engine.hiddenKey) rebuild(engine, hidden)
+        engine.renderer.render(engine.scene, engine.camera)
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf)
+        // WebGL تصویر را از پایین به بالا می‌دهد؛ GIF باید از بالا به پایین باشد
+        const rgba = new Uint8ClampedArray(W * H * 4)
+        for (let y = 0; y < H; y++) {
+          const from = (H - 1 - y) * W * 4
+          rgba.set(buf.subarray(from, from + W * 4), y * W * 4)
+        }
+        frames.push(rgba)
+      }
+    } finally {
+      // برگرداندن دوربین، اندازه‌ی رندرر و دیوارها به حالت قبل
+      engine.camera.position.copy(prevPos)
+      engine.controls.target.copy(prevTarget)
+      engine.camera.aspect = prevAspect
+      engine.camera.updateProjectionMatrix()
+      engine.renderer.setPixelRatio(prevRatio)
+      engine.setRealistic(wasRealistic)
+      engine.resize()
+      engine.fixedWalls = prevFixed
+      engine.controls.update()
+      rebuild(engine, prevFixed ? {} : hiddenWallsOf(prevPos.toArray(), room))
+      engine.renderer.render(engine.scene, engine.camera)
+    }
+    if (!frames.length) {
+      setExportInfo('چرخش ساخته نشد؛ دوباره تلاش کنید.')
+      return
+    }
+    const gif = encodeGif({ width: W, height: H, frames, delayMs: 90 })
+    const blob = new Blob([gif], { type: 'image/gif' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${(projectName || 'cabinet').replace(/\s+/g, '-')}-360.gif`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 3000)
+    setExportInfo(`چرخش ۳۶۰ درجه ساخته شد (${COUNT} فریم، ${Math.max(1, Math.round(gif.length / 1024))} کیلوبایت).`)
   }
 
   // یونیت انتخاب‌شده (کلیک روی مدل) با رنگ آبی مشخص می‌شود
@@ -831,9 +998,21 @@ export default function View3D({
         <button type="button" className={realistic ? 'primary' : ''} onClick={() => setRealistic((v) => !v)}>
           {realistic ? 'رندر واقع‌گرا روشن است' : 'رندر واقع‌گرا (نور محیطی و بافت چوب)'}
         </button>
+        <label className="view3d-env">
+          محیط رندر
+          <select value={envPreset} onChange={(e) => setEnvPreset(e.target.value)}>
+            {ENV_PRESETS.map((e) => (
+              <option key={e.id} value={e.id}>{e.label}</option>
+            ))}
+          </select>
+        </label>
         <button type="button" onClick={saveShot}>
           <Icon name="camera" size={15} />
           رندر و ذخیره‌ی عکس (PNG با کیفیت)
+        </button>
+        <button type="button" onClick={exportSpin}>
+          <Icon name="refresh" size={15} />
+          چرخش ۳۶۰° (GIF برای واتس‌اپ)
         </button>
         <button type="button" className={present ? 'primary' : ''} onClick={() => setPresent((v) => !v)}>
           <Icon name="expand" size={15} />
@@ -858,6 +1037,29 @@ export default function View3D({
           style={{ display: 'none' }}
           onChange={importSketchupEdits}
         />
+      </div>
+      <div className="actions tabs saved-views no-print">
+        {onSavedViewsChange && (
+          <button type="button" onClick={saveCurrentView}>
+            <Icon name="camera" size={15} />
+            ذخیره‌ی این نما
+          </button>
+        )}
+        {(savedViews || []).map((v) => (
+          <span className="saved-view" key={v.id}>
+            <button type="button" onClick={() => goToSavedView(v)} title="رفتن به این نما">
+              {v.name}
+            </button>
+            {onSavedViewsChange && (
+              <button type="button" className="saved-view-x" onClick={() => removeSavedView(v.id)} title="حذف این نما">
+                ×
+              </button>
+            )}
+          </span>
+        ))}
+        {(savedViews || []).length === 0 && onSavedViewsChange && (
+          <span className="hint">نما را بچرخانید و «ذخیره‌ی این نما» را بزنید تا بعداً با یک کلیک همان زاویه برگردد.</span>
+        )}
       </div>
       {customUnits.length > 0 && (
         <div className="card">

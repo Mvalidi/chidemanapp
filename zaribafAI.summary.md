@@ -3,42 +3,26 @@
 ## هدف
 نرم‌افزار طراحی/تولید کابینت (React + Vite + Three.js، دسکتاپ Electron با لایسنس). آخرین نسخه‌ی منتشرشده `v1.2.3`؛ کارهای این دور روی `main` کامیت و push شده ولی هنوز تگ/نسخه نخورده.
 
-## آخرین کار: خروجی DXF برای CNC + برچسب QR
-- `src/lib/qr.js` (جدید، بدون وابستگی): رمزگذار QR حالت byte، سطح L، نسخه‌های ۱ تا ۱۰ (ظرفیت ۱۷ تا ۲۷۱ بایت) — `qrMatrix`/`qrSvg`/`readQr`/`qrCapacity`/`utf8Bytes`/`QR_MAX_BYTES`. الگوها+BCH فرمت/نسخه+Reed–Solomon (0x11D/0x537/0x1F25)+درهم‌بافی+زیگزاگ+انتخاب ماسک با جریمه. خروجی با دیکودر واقعی macOS Vision تست شد (v1, v6, v9, v10 و متن فارسی چندخطی).
-- `Labels.jsx`: هر برچسب QR دارد (`qrPayload`: «کد LxW material» + نام + ماژول؛ کوتاه تا نسخه‌ی QR پایین بماند)، دکمه‌ی QR روشن/خاموش، `.label-card` دو ستونی شد (`.label-body` + `.label-qr` ۵۸px/۴۲px)، آیکون `qr` در `Icon.jsx`. از اسکرین‌شات واقعی UI هم با Vision دیکود شد.
-- `cutListExport.js`: `nestDxf(nest, {projectName})` → DXF R12 ASCII با POLYLINE لایه‌های SHEET/TRIM/PART/HOLE/GROOVE و TEXT کد+ابعاد؛ `CutList.jsx`: دکمه‌ی «خروجی DXF برای CNC» (`downloadText` جایگزین `downloadCsv` پایه).
-- تست‌ها: ۱۲۷ (۱۲۶ سبز، ۱ skip) — تست‌های QR (ظرفیت/رفت‌وبرگشت/الگوها/v10/سرریز) و DXF (ASCII، شمارش POLYLINEها، متن کد قطعه).
+## آخرین کار: فروش و بازاریابی + عکس‌ها بیرون از store.json
+- **عکس‌ها در فایل** (`electron/main.cjs`، `preload.cjs`، `src/lib/storage.js`): در دسکتاپ `woodImages[].data` و `packImages` دیگر داخل `cabinet-data.json` نیستند؛ در `images/` کنار داده نوشته می‌شوند (`w_<id>` و `p_<هش FNV>`؛ IPC همگام `image:read/write` + `image:remove`). `dehydrateImages` در `saveData` و `hydrateImages` در `loadData`/`parseBackup` و `saveBackup` → حافظه همان شکل قبلی (dataURL)؛ داده‌ی قدیمی خودکار مهاجرت می‌کند؛ خروجی/ورودی JSON کامل است، بکاپ خودکار به فایل‌های `images/` تکیه دارد؛ نسخه‌ی وب مثل قبل localStorage. تست: `dehydrate/hydrate` با پل ساختگی.
+- **محیط‌های رندر** (`src/lib/renderEnvs.js` + `View3D.jsx`): `ENV_PRESETS` = روشن (استودیو) / شب (نور گرم) / گالری (تیره)؛ `engine.setEnvironment`/`applyLighting` پس‌زمینه+رنگ/شدت نورها+env+exposure را با `realistic` ترکیب می‌کند؛ انتخابگر «محیط رندر» در نوار سه‌بعدی.
+- **نماهای ذخیره‌شده** (`project.view3dViews`، `savedViews`/`onSavedViewsChange` در View3D): «ذخیره‌ی این نما» (prompt نام) — `{ id, name, position, target, env }`؛ چیپ‌های نما در نوار با یک کلیک برمی‌گردانند، `×` حذف.
+- **چرخش ۳۶۰° GIF** (`src/lib/gif.js` بدون وابستگی + `exportSpin` در View3D): ۲۸ فریم ۵۲۰×۳۶۰ با `gl.readPixels` (flip عمودی)، پنهان/آشکارکردن خودکار دیوارها با `hiddenWallsOf`/`rebuild` در هر فریم، پالت ۲۵۶ رنگ با median cut، LZW استاندارد GIF89a، حلقه‌ی بی‌پایان. بررسی: ImageIO اپل (۱۰ فریم ۵۲۰×۳۶۰) + دیکودر تست LZW + پروب واقعی سه‌بعدی.
+- **کاتالوگ پروژه‌ها** (`src/lib/projectSummary.js` + `components/Catalog.jsx`، بخش تازه `catalog` در گروه «تولید و چاپ»): خلاصه‌ی هر پروژه (قطعه‌ها/ورق‌ها/یراق/مبلغ `estimateRows`) + عکس iso واقع‌گرای همان پروژه (`renderLayoutViews`)، سند دو‌ستونی، فیلتر مشتری، کلید قیمت، «چاپ/PDF»، جمع تخمینی؛ کلیک روی کارت → همان پروژه در نمای سه‌بعدی (`onOpenProject`).
+- تست‌ها: **۱۲۹** (۱۲۸ سبز، ۱ skip)؛ lint ۰/۰؛ build سبز؛ selftest الکترون OK؛ اسکرین‌شات‌های پراب: کاتالوگ، نمای سه‌بعدی (محیط شب/استودیو، چیپ نماها).
 
-## کار قبلی: رندر واقع‌گرا (نور استودیو + بافت چوب)
-- `src/lib/woodTextures.js` (جدید، بدون three): `WOOD_PRESETS` (۱۰ بافت پروسیجرال canvas ۱۰۲۴: bands+lines+pores)، `woodSwatchUrl` (نمونه‌ی ۹۶px/۶۴px کش‌شده)، `WOOD_SLOTS` (facade/body/sheet)، `WOOD_TILE_MM=600`، `woodOf` (نرمال‌سازی `project.wood`)، `woodRefLabel`، `woodColorKey`، `paintWoodPreset`، `prepareWoodImages`/`loadWoodImage`/`woodSourceCanvas`. ارجاع بافت: `''` | `preset:<id>` | `img:<id>`.
-- `scene3d.js`: `setWoodContext(opts.wood, colors)` در `buildScene`، `materialFor` (یک‌جا برای addBox/addExtrudedBox/addUBox/addPrism/صفحه)، `woodUVBox` (UV میلی‌متری + رگه در راستای ضلع بلندتر؛ درب‌ها با `opts.isDoor` همیشه عمودی)، `woodUVExtrude`؛ `CROWN_COLOR` کمی از `TOP_COLOR` جدا شد تا بافت صفحه روی تاج ننشیند. `opts.wood = { slots, images }`.
-- `View3D.jsx`: `RoomEnvironment`+`PMREMGenerator` (environmentIntensity 0.55)، `ACESFilmicToneMapping` (exposure ۰٫۹۲، sun ۱٫۹، env ۰٫۵)، `PCFShadowMap` (⚠️ `PCFSoftShadowMap` در r187 حذف شده)، سایه mapSize 2048 با کادر ±۸۰۰۰، sun 2.6/hemi 0.35، کلید «رندر واقع‌گرا» (`engine.setRealistic`)، `saveShot` با pixelRatio 3 و همیشه واقع‌گرا، پاک‌کردن عکس‌های چوب با `prepareWoodImages`+`woodTick`.
-- `snapshot3d.js`: همان نور/تن‌مپینگ + پارامتر `wood`. `DesignPack.jsx`: props `wood`/`woodImages` و `prepareWoodImages` قبل از رندر.
-- نوار «سبک پروژه» (`renderProjectSection`) بازطراحی شد: `.project-style/.style-head/.style-badge/.style-grid` + بخش `.wood-block` با سه کارت `.wood-card` (`WoodFields.jsx`): کادر نمونه‌ی ۵۴px + نام انتخاب فعلی + ردیف نمونه‌های کوچک ۲۸px (`flex: 1 1 0` تا در یک ردیف جا شوند) + انتخابگر + «عکس چوب…»؛ CSS در انتهای `index.css`. → `addWoodImage` (`readImageAsDataUrl` تا ۱۰۲۴px → `data.woodImages`). `storage.js`: `woodImages: []` در `createDefaultData`/`normalizeData`؛ `App.normalizeProject`: `wood: woodOf(p.wood)`. آرایه‌های ثابت `NO_IMAGES`/`NO_WOOD_IMAGES` تا افکت‌ها لوپ نشوند.
+## کارهای قبلی (روی main)
+- خروجی DXF برای CNC (`cutListExport.nestDxf`) + QR روی برچسب‌ها (`lib/qr.js`، نسخه‌های ۱–۱۰، سطح L) — با دیکودر Vision تأیید شد.
+- رندر واقع‌گرا: `lib/woodTextures.js` (۱۰ پریست ۱۰۲۴ + عکس کاربر، `WOOD_SLOTS`/`WOOD_TILE_MM=600`)، `scene3d.js` `materialFor/woodUVBox`، `View3D.jsx` RoomEnvironment+PMREM/ACES/`PCFShadowMap`، `snapshot3d.js`، `WoodFields.jsx` در نوار سبک پروژه.
+- سبک کلاسیک فاز ۱/۲ (`profiles.js`، `classicDoor.js`، `styleConfigFor`) + دکور درب با حاشیه (`project.classic`).
+- پیش‌فاکتور/لیست برش/برچسب‌ها/سند تأیید طرح، پل اسکچ‌آپ، پشتیبان دسکتاپ (بکاپ هر ۵ دقیقه)، محیط کار حرفه‌ای.
 
-## کارهای قبلی (کلاسیک، منتشرشده روی main)
-- فاز ۱ (`profiles.js`: ۶ مقطع تزئینی + `profileOutline`) و فاز ۲ (`classicDoor.js`: ۵ حالت دکور درب) با سبک پروژه (`project.style` مدرن/کلاسیک، `styleConfigFor` → `{crownProfile, plinthProfile, doorDecor}`).
-- تنظیمات دکور درب روی پروژه (`project.classic`، `classicStyleOf`/`DEFAULT_CLASSIC_STYLE`، `DoorDecorFields.jsx`). قاب خارجی (روکار): درب تخت + یک قطعه‌ی برجسته‌ی قاب‌شکل با فاصله از لبه‌ها (`marginX/marginY`) + پهنای قاب (`doorFrame`) + ضخامت؛ اتصال ساده/فارسی‌بر فقط در لیست برش.
-- ردیف‌های متری/متری‌مربعی در `parts.js` (`profile`, `doorCncMeters`) و `estimate.js` (`crownProfile`/`plinthProfile`/`doorCncFrame`/`doorCncDepth`).
-- پل اسکچ‌آپ (`sketchup/chideman_sketchup.rb` + `sketchupBridge.js` + `addCustomGeometry`).
-
-## بررسی‌ها
-- lint ۰/۰؛ تست **۱۲۷ (۱۲۶ سبز، ۱ skip)**؛ build سبز؛ selftest الکترون سالم.
-- تست‌های تازه: QR (رفت‌وبرگشت متن با `readQr`، ظرفیت استاندارد نسخه‌ها، سرریز) و DXF (ASCII بودن، تعداد POLYLINEها = ورق‌ها/قطعه‌ها، متن کد قطعه).
-- probe تصویری دستی (bundling با vite در `/tmp`، رندر در Electron با `env -u ELECTRON_RUN_AS_NODE`): رگه‌ی عمودی روی درب‌ها، چوب گردو روی نما و بلوط روی بدنه درست نشست.
-
-## نکته‌های کلیدی
-- UV جعبه‌ها حالا میلی‌متری است (نه ۰..۱)؛ هر متریال جدیدِ مصرف‌کننده‌ی بافت باید از `materialFor` رد شود.
-- `generateParts(layout, t, countertop, plinthSheet, crownSheet, gaps, ties, backGroove, handleProfile, frameProfile, crownProfile, plinthProfile, doorDecor)`.
-- مسیر تغییر چیدمان فقط `syncLayout` در `App.applyLayout`؛ `single decision`: `styleConfigFor` در App (useMemo).
-
-## محیط و دستورها
-- `npm run lint`، `npm test`، `npm run build`؛ selftest: `env -u ELECTRON_RUN_AS_NODE CABINET_DEV=1 CABINET_STORE_DIR=/tmp/cabinet-selftest ./node_modules/.bin/electron . --selftest`.
-- انتشار: تگ `v*` → `.github/workflows/build-windows.yml` → `https://chidmanvalidi.ir/chidmanvalidi.ir/ChidemanHv/`.
-- پنل لایسنس روی هاست: `https://chidmanvalidi.ir/licensing/admin.php`؛ لوکال: `ADMIN_PASSWORD=... npm run server` → `http://localhost:4100/admin`.
+## دسترسی‌ها و نکات
+- لایسنس: پنل روی `https://chidmanvalidi.ir/licensing/admin.php`؛ لوکال: `ADMIN_PASSWORD=... npm run server` → `http://localhost:4100/admin`. تست با `CABINET_STORE_DIR` جداسازی می‌شود؛ `--selftest` برای بررسی بوت.
+- دستورها: `npm run lint`، `npm test`، `npm run build`، اجرای دسکتاپ: `CABINET_DEV=1 ./node_modules/.bin/electron .`.
 
 ## باقی‌مانده / باز
-1. کاربر باید نسخه‌ی تازه‌ی بافت‌ها/نمونه‌ها را در برنامه ببیند؛ نور با probe تصویری تنظیم شد (exposure ۰٫۹۲ / sun ۱٫۹ / env ۰٫۵).
-2. «عکس چوب» فقط در نوار سبک پروژه است (فرم ساخت پروژه در مشتریان ندارد)؛ حذف عکس از کتابخانه‌ی چوب هنوز UI ندارد.
-3. سبک کلاسیک: فاز ۳ (کاتالوگ تزئینی/دستگیره کلاسیک) و فاز ۴ (پریست سبک) باقی است.
-4. کارهای باز قدیمی: آپلود `site-upload.zip` سایت، حذف `install.php`/`selftest.php` از `public_html/licensing`، تصمیم ردیف قاب یخچال، code signing ویندوز.
+1. اسلایدر «قبل/بعد» (مقایسه‌ی دو رندر) هنوز ساخته نشده؛ چرخش فعلاً فقط GIF است (MP4/WebM نه).
+2. فایل‌های بی‌استفاده‌ی `images/` پاک‌سازی خودکار ندارند.
+3. سبک کلاسیک: فاز ۳ (کاتالوگ تزئینی/دستگیره) و فاز ۴ (پریست سبک)؛ Undo/Redo + پنل هشدار ساخت؛ snap/ابعاد زنده در دوبعدی.
+4. کارهای باز قدیمی: آپلود `site-upload.zip`، حذف `install.php`/`selftest.php` از `public_html/licensing`، تصمیم ردیف قاب یخچال، code signing ویندوز.
