@@ -39,7 +39,7 @@ import { DOOR_DECORS, DEFAULT_DOOR_DECOR, doorDecorParts, doorDecorRows, doorDec
 import { estimateRows } from '../src/lib/estimate.js'
 import { buildSheetMap } from '../src/lib/sheets.js'
 import { fridgeFrameGeometry, fridgeFrameOutlines, fridgeFrameReturns, fridgeFramePieces, fridgeFrameCleats, FRIDGE_FRAME_TITLE, FRIDGE_FRAME_MITER, FRIDGE_FRAME_CLEAT_TITLE } from '../src/lib/fridgeFrame.js'
-import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage, bandMeters } from '../src/lib/nesting.js'
+import { nestParts, verifyNest, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage, bandMeters } from '../src/lib/nesting.js'
 import { designChecklist } from '../src/lib/checklist.js'
 import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
 import { buildScene, cameraFor, roomSize, wallSpace } from '../src/lib/scene3d.js'
@@ -3753,4 +3753,131 @@ test('ویدیوی چرخش ۳۶۰°: انتخاب فرمت (MP4 اول) و کی
   assert.equal(spinQualityFor(25).height, 720)
   assert.equal(spinQualityFor(120).height, 540)
   assert.ok(SPIN_VIDEO_TYPES[0].startsWith('video/mp4'))
+})
+
+
+// ---------------------------------------------------------------- چینش بهینه‌ی ورق‌ها
+// شبیه‌ساز الگوریتم قدیمی (یک ترتیب: ارتفاع نزولی، اولین قفسه‌ی مناسب، دو جهت‌گیری) برای مقایسه
+function baselineSheetCount(parts, sheet) {
+  const trim = sheet.wasteMargin + sheet.kerf
+  const usableL = sheet.length - 2 * trim
+  const usableW = sheet.width - 2 * trim
+  const items = []
+  parts.forEach((p) => {
+    for (let i = 0; i < (p.quantity || 1); i++) items.push({ l: p.length, w: p.width })
+  })
+  let best = Infinity
+  ;[false, true].forEach((swapPref) => {
+    const prepared = []
+    items.forEach((it) => {
+      const order = swapPref ? [[it.w, it.l], [it.l, it.w]] : [[it.l, it.w], [it.w, it.l]]
+      const o = order.find(([w, h]) => w <= usableL && h <= usableW)
+      if (o) prepared.push({ w: o[0], h: o[1] })
+    })
+    prepared.sort((a, b) => b.h - a.h || b.w - a.w)
+    const sheets = []
+    prepared.forEach((it) => {
+      let target = null
+      sheets.some((cur) => {
+        const shelf = cur.shelves.find((sh) => it.h <= sh.h + 1e-6 && sh.nextX + it.w <= usableL + 1e-6)
+        if (shelf) target = { cur, shelf }
+        return Boolean(shelf)
+      })
+      if (!target) {
+        let cur = sheets[sheets.length - 1]
+        const gap = cur && cur.shelves.length ? sheet.kerf : 0
+        if (!cur || cur.usedH + gap + it.h > usableW + 1e-6) {
+          cur = { shelves: [], usedH: 0 }
+          sheets.push(cur)
+        }
+        const y = cur.usedH + (cur.shelves.length ? sheet.kerf : 0)
+        const shelf = { y, h: it.h, nextX: 0 }
+        cur.shelves.push(shelf)
+        cur.usedH = y + it.h
+        target = { cur, shelf }
+      }
+      target.shelf.nextX += it.w + sheet.kerf
+    })
+    best = Math.min(best, sheets.length)
+  })
+  return best
+}
+
+function customSheetMap(length, width, cutRules = {}) {
+  const inventory = [{ id: 'ts1', name: 'ورق تست', thickness: 18, length, width, quantity: 100 }]
+  return buildSheetMap(inventory, { body: 'ts1' }, { ...DEFAULT_CUT_RULES, kerf: 0, wasteMargin: 0, minStrip: 0, offcutMin: 0, ...cutRules })
+}
+
+function partRows(list) {
+  return list.map(([length, width, quantity = 1, grain = 'none'], i) => ({
+    partName: `قطعه ${i + 1}`,
+    moduleName: 'ماژول تست',
+    material: 'body',
+    length,
+    width,
+    quantity,
+    grain,
+    edges: '',
+    sheetId: '',
+    grooves: [],
+  }))
+}
+
+test('چینش: بازبین خودکار هیچ مشکلی پیدا نمی‌کند (مرز، kerf، رگه و شمار قطعه‌ها)', () => {
+  const sm = buildSheetMap(INVENTORY, { body: 'b1', facade: 'f1', back: 'b1' }, DEFAULT_CUT_RULES)
+  const nest = nestParts(partsOf(sampleLayout()), sm)
+  assert.deepEqual(verifyNest(nest), [])
+  // با ورق طرح‌دار و رگه‌ی قطعه هم باید سالم باشد
+  const patternedInv = [{ id: 'p1', name: 'ورق طرح‌دار', thickness: 18, length: 2750, width: 1830, quantity: 50, patterned: true, grain: 'length' }]
+  const psm = buildSheetMap(patternedInv, { body: 'p1' }, { ...DEFAULT_CUT_RULES, kerf: 4, wasteMargin: 10, minStrip: 60, offcutMin: 200 })
+  const rows = []
+  for (let i = 0; i < 14; i++) rows.push([300 + ((i * 137) % 1100), 120 + ((i * 89) % 700), 2, i % 2 ? 'length' : 'width'])
+  const pn = nestParts(partRows(rows), psm)
+  assert.deepEqual(verifyNest(pn), [])
+  assert.ok(pn.totals.sheetCount > 0)
+})
+
+test('چینش: در حالت‌های با جواب مشخص، کمترین ورق ممکن (کران پایین) به دست می‌آید', () => {
+  // ورق ۱۰۰۰×۱۰۰۰ بدون kerf و حاشیه
+  const sm = customSheetMap(1000, 1000)
+  // چهار قطعه‌ی ۵۰۰×۵۰۰ = دقیقاً یک ورق (کران پایین = ۱)
+  const a = nestParts(partRows([[500, 500, 4]]), sm)
+  assert.equal(a.totals.sheetCount, 1)
+  assert.deepEqual(verifyNest(a), [])
+  // ۲۰۰۰×۳۰۰ (۲ عدد) + ۵۰۰×۴۰۰ + ۴۰۰×۵۰۰ = دقیقاً مساحت یک ورق؛ فقط با چرخش خودکار
+  // هر قطعه (۴۰۰×۵۰۰ به ۵۰۰×۴۰۰) در یک ورق جا می‌شود — الگوریتم قدیمی ۲ ورق می‌داد.
+  const b = nestParts(partRows([[1000, 300, 2], [500, 400], [400, 500]]), sm)
+  assert.equal(b.totals.sheetCount, 1)
+  assert.deepEqual(verifyNest(b), [])
+  // شش قطعه‌ی ۴۰۰×۳۳۰ + ... جمع مساحت > یک ورق و ≤ دو ورق → نباید ۳ ورق شود
+  const c = nestParts(partRows([[1000, 500, 4]]), sm)
+  assert.equal(c.totals.sheetCount, 2)
+  assert.deepEqual(verifyNest(c), [])
+})
+
+test('چینش: هیچ‌وقت از الگوریتم قبلی بدتر نیست و در نمونه‌های واقعی بهتر می‌شود', () => {
+  const sm = buildSheetMap(INVENTORY, { body: 'b1', facade: 'f1', back: 'b1' }, DEFAULT_CUT_RULES)
+  const sheet = sm.byMaterial.body
+  let seed = 12345
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return seed / 0x7fffffff
+  }
+  let improved = 0
+  for (let k = 0; k < 30; k++) {
+    const rows = []
+    const count = 8 + Math.floor(rnd() * 18)
+    for (let i = 0; i < count; i++) {
+      const length = 200 + Math.floor(rnd() * 2300)
+      const width = 100 + Math.floor(rnd() * Math.min(1650, length))
+      rows.push([length, width, 1 + Math.floor(rnd() * 3)])
+    }
+    const parts = partRows(rows)
+    const nest = nestParts(parts, sm)
+    const base = baselineSheetCount(parts, sheet)
+    assert.ok(nest.totals.sheetCount <= base, 'چیدمان تازه نباید بیشتر از قبل ورق بگیرد')
+    if (nest.totals.sheetCount < base) improved++
+    assert.deepEqual(verifyNest(nest), [])
+  }
+  assert.ok(improved >= 5, `باید در چند نمونه بهتر شود (${improved} از ۳۰)`)
 })

@@ -119,6 +119,23 @@ function seamsOf(sheet, size) {
   return lines
 }
 
+// اندازه و خطوط نوشته‌ی نام قطعه روی نقشه‌ی ورق. تا وقتی نام (و ابعاد) با اندازه‌ی
+// خوانا جا شود نوشته می‌شود؛ قطعه‌ی خیلی کوچک نوشته ندارد و نامش با نگه‌داشتن ماوس
+// (تولتیپ خود SVG) نشان داده می‌شود.
+function labelLayoutOf(p) {
+  const name = String(p.label || '').trim()
+  if (!name) return null
+  const arcText = p.arc ? `کمان R${num(p.arc.radius)} · ${num(p.arc.angle)}°` : ''
+  const lines = arcText ? [name, p.dims, arcText] : [name, p.dims]
+  // پهنای تقریبی هر حرف فارسی حدود ۰٫۶ اندازه‌ی قلم است
+  const maxChars = Math.max(...lines.map((t) => String(t).length))
+  const byWidth = (p.w - 44) / Math.max(1, maxChars * 0.6)
+  const byHeight = (p.h - 36) / (lines.length * 1.32)
+  const fontSize = Math.min(60, byWidth, byHeight)
+  if (fontSize < 19) return null
+  return { lines, fontSize }
+}
+
 // یک ورق با قطعات چیده‌شده، شماره‌ی قطعه، خطوط برش و نوار مقیاس.
 // مختصات همان میلی‌متر واقعی است؛ حاشیه‌ی ۷۰ میلی‌متری فقط برای نوار مقیاس است.
 function SheetSvg({ sheet, size, material, activeCodes = null, onPickPiece = null }) {
@@ -160,6 +177,11 @@ function SheetSvg({ sheet, size, material, activeCodes = null, onPickPiece = nul
         const active = hasActive && activeCodes.has(p.code)
         const dimmed = hasActive && !active
         const pieceStroke = active ? '#0b1220' : color.stroke
+        const labelLayout = labelLayoutOf(p)
+        // متن تولتیپ با نگه‌داشتن ماوس روی هر قطعه (برای قطعه‌های کوچک که نوشته ندارند)
+        const tip = [p.code, p.label, p.dims, p.moduleName ? `ماژول: ${p.moduleName}` : '', p.rot ? 'چرخیده ۹۰°' : '']
+          .filter(Boolean)
+          .join(' · ')
         return (
           <g
             key={i}
@@ -167,9 +189,7 @@ function SheetSvg({ sheet, size, material, activeCodes = null, onPickPiece = nul
             className={onPickPiece ? 'piece-click' : undefined}
             onClick={onPickPiece ? () => onPickPiece(p.code || '') : undefined}
           >
-            {active && (
-              <title>{`${p.code || ''} · ${p.label} · ${p.dims}`}</title>
-            )}
+            <title>{tip}</title>
             {pts ? (
               <polygon
                 className="piece"
@@ -221,24 +241,26 @@ function SheetSvg({ sheet, size, material, activeCodes = null, onPickPiece = nul
                 <title>{`شیار ورق پشت: عرض ${Math.round(g.width)} × عمق ${Math.round(g.depth)} mm، ${Math.round(g.at)} mm از لبه‌ی عقب`}</title>
               </rect>
             ))}
-            {p.w > 320 && p.h > 150 && (
+            {labelLayout && (
               <text
                 className="piece-label"
                 x={p.x + p.w / 2}
                 y={p.y + p.h / 2}
                 textAnchor="middle"
                 dominantBaseline="middle"
-                fontSize={Math.min(62, p.h / 3.4)}
+                fontSize={labelLayout.fontSize}
                 fill="#0f172a"
                 fontFamily="Vazirmatn Variable, Tahoma, sans-serif"
               >
-                <tspan x={p.x + p.w / 2} dy="-0.5em">{p.label}</tspan>
-                <tspan x={p.x + p.w / 2} dy="1.2em">{p.dims}</tspan>
-                {p.arc && (
-                  <tspan x={p.x + p.w / 2} dy="1.2em">
-                    کمان R{num(p.arc.radius)} · {num(p.arc.angle)}°
+                {labelLayout.lines.map((line, li) => (
+                  <tspan
+                    key={li}
+                    x={p.x + p.w / 2}
+                    dy={li === 0 ? `${-0.5 * (labelLayout.lines.length - 1)}em` : '1.2em'}
+                  >
+                    {line}
                   </tspan>
-                )}
+                ))}
               </text>
             )}
             {bandLinesOf(p).map((l, k) => (

@@ -3,13 +3,10 @@
 ## هدف
 نرم‌افزار طراحی/تولید کابینت (React + Vite + Three.js، دسکتاپ Electron با لایسنس). آخرین نسخه‌ی منتشرشده `v1.2.3`؛ کارهای این دور روی `main` کامیت و push شده ولی هنوز تگ/نسخه نخورده.
 
-## آخرین کار: فروش و بازاریابی + عکس‌ها بیرون از store.json
-- **عکس‌ها در فایل** (`electron/main.cjs`، `preload.cjs`، `src/lib/storage.js`): در دسکتاپ `woodImages[].data` و `packImages` دیگر داخل `cabinet-data.json` نیستند؛ در `images/` کنار داده نوشته می‌شوند (`w_<id>` و `p_<هش FNV>`؛ IPC همگام `image:read/write` + `image:remove`). `dehydrateImages` در `saveData` و `hydrateImages` در `loadData`/`parseBackup` و `saveBackup` → حافظه همان شکل قبلی (dataURL)؛ داده‌ی قدیمی خودکار مهاجرت می‌کند؛ خروجی/ورودی JSON کامل است، بکاپ خودکار به فایل‌های `images/` تکیه دارد؛ نسخه‌ی وب مثل قبل localStorage. تست: `dehydrate/hydrate` با پل ساختگی.
-- **محیط‌های رندر** (`src/lib/renderEnvs.js` + `View3D.jsx`): `ENV_PRESETS` = روشن (استودیو) / شب (نور گرم) / گالری (تیره)؛ `engine.setEnvironment`/`applyLighting` پس‌زمینه+رنگ/شدت نورها+env+exposure را با `realistic` ترکیب می‌کند؛ انتخابگر «محیط رندر» در نوار سه‌بعدی.
-- **نماهای ذخیره‌شده** (`project.view3dViews`، `savedViews`/`onSavedViewsChange` در View3D): «ذخیره‌ی این نما» (prompt نام) — `{ id, name, position, target, env }`؛ چیپ‌های نما در نوار با یک کلیک برمی‌گردانند، `×` حذف.
-- **چرخش ۳۶۰° ویدیو** (`src/lib/spinVideo.js` + `exportSpin` در View3D): ضبط بلادرنگ با MediaRecorder از بوم سه‌بعدی؛ ۱۲ ثانیه/۳۰fps، MP4 (H.264) اول و WebM جایگزین (`pickSpinVideoMime`/`spinVideoExt`)، انتخاب خودکار کیفیت با زمان‌گیری رندر (`spinQualityFor`: 1080p/9Mbps، 720p/6Mbps، 540p/4Mbps)، `engine.suspend` برای توقف حلقه‌ی رندر اصلی، پنهان/آشکار دیوارها با `hiddenWallsOf`/`rebuild`. `lib/gif.js` و تست‌هایش حذف شد. پروب واقعی: MP4 1920×1080، 12.04s، 356 فریم (میانه 33ms، max 83ms)، 12.8MB. تست: انتخاب فرمت/کیفیت.
-- **کاتالوگ پروژه‌ها** (`src/lib/projectSummary.js` + `components/Catalog.jsx`، بخش تازه `catalog` در گروه «تولید و چاپ»): خلاصه‌ی هر پروژه (قطعه‌ها/ورق‌ها/یراق/مبلغ `estimateRows`) + عکس iso واقع‌گرای همان پروژه (`renderLayoutViews`)، سند دو‌ستونی، فیلتر مشتری، کلید قیمت، «چاپ/PDF»، جمع تخمینی؛ کلیک روی کارت → همان پروژه در نمای سه‌بعدی (`onOpenProject`).
-- تست‌ها: **۱۲۹** (۱۲۸ سبز، ۱ skip)؛ lint ۰/۰؛ build سبز؛ selftest الکترون OK؛ اسکرین‌شات‌های پراب: کاتالوگ، نمای سه‌بعدی (محیط شب/استودیو، چیپ نماها).
+## آخرین کار: نام روی نقشه‌ی ورق‌ها + چینش بهینه‌تر
+- **CutList.jsx `labelLayoutOf`**: نام قطعه روی هر قطعه‌ای که با اندازه‌ی خوانا (قلم ≥۱۹mm) جا شود + ابعاد (+ کمان)؛ قطعه‌ی کوچک بدون متن و با تولتیپ `<title>` روی کل `<g>` (کد · نام · ابعاد · ماژول · چرخیده ۹۰°). پراب واقعی: از ۲۳ قطعه ۱۷ نوشته دارند و ۲۳ تولتیپ.
+- **`lib/nesting.js`**: `nestMaterial(material, items, sheet, { preferSwap, sortBy, fit, auto })` + `orientationsFor`, `SORT_ORDERS` (`NEST_ORDERS`), `findShelf` (first/best)، `bestNest` (۲۴ راهبرد = ۴ ترتیب × first/best × عادی/swap/auto) با `betterNest` (ورق، ضایعات، برش)؛ `orient/trimOffset/stripOk/cutsOf/leftoversOf` دست‌نخورده (مدل گیلوتینی). `verifyNest(nest)` جدید: مرز ناحیه‌ی برش، فاصله‌ی kerf، رگه، شمار قطعه/برش/totals.
+- تست‌ها: **۱۳۲** (۱۳۱ سبز، ۱ skip) — سه تست تازه: verifyNest (ساده + ورق طرح‌دار با رگه)، کران پایین (۱۰۰۰×۱۰۰۰ و کاشی‌کاری دقیق با چرخش خودکار؛ نمونه‌ای که قدیمی ۲ ورق می‌داد الان ۱)، مقایسه با شبیه‌ساز الگوریتم قبلی روی ۳۰ نمونه (هیچ‌وقت بدتر، ۱۳ مورد بهتر). ۲۴۰ قطعه ≈ ۷ms.
 
 ## کارهای قبلی (روی main)
 - خروجی DXF برای CNC (`cutListExport.nestDxf`) + QR روی برچسب‌ها (`lib/qr.js`، نسخه‌های ۱–۱۰، سطح L) — با دیکودر Vision تأیید شد.

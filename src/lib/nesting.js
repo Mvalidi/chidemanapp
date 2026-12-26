@@ -141,6 +141,60 @@ function orient(length, width, usableL, usableW, sheet, partGrain, preferSwap = 
   return { w, h, swap: w === width && h === length && length !== width }
 }
 
+// جهت‌های ممکن یک قطعه روی ورق: برای ورق ساده هر دو جهت (اگر جا شوند) و برای ورق طرح‌دار
+// فقط جهتی که رگه را رعایت می‌کند. خروجی بدون تکرار است.
+function orientationsFor(it, usableL, usableW, sheet) {
+  const list = []
+  const add = (o) => {
+    if (!o) return
+    if (!list.some((x) => x.w === o.w && x.h === o.h)) list.push(o)
+  }
+  add(orient(it.length, it.width, usableL, usableW, sheet, it.grain, false))
+  add(orient(it.length, it.width, usableL, usableW, sheet, it.grain, true))
+  return list
+}
+
+// ترتیب قطعه‌ها پیش از چیدن؛ هر ترتیب یک راهبرد متفاوت است و همه‌شان امتحان می‌شوند
+const SORT_ORDERS = {
+  // بلندترین ارتفاع اول (قفسه‌های منظم‌تر)
+  height: (a, b) => b.h - a.h || b.w - a.w,
+  // پهن‌ترین اول
+  width: (a, b) => b.w - a.w || b.h - a.h,
+  // بزرگ‌ترین مساحت اول
+  area: (a, b) => b.w * b.h - a.w * a.h || b.h - a.h || b.w - a.w,
+  // بلندترین ضلع اول
+  long: (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h,
+}
+
+export const NEST_ORDERS = Object.keys(SORT_ORDERS)
+
+// جست‌وجوی قفسه‌ی مناسب برای قطعه با جهت مشخص؛ fit = 'first' اولین جای مناسب و
+// fit = 'best' تنگ‌ترین جای مناسب (کمترین فضای خالی ارتفاع، بعد کمترین فضای خالی عرض).
+function findShelf(sheets, o, usableL, minStrip, fit) {
+  let best = null
+  for (const current of sheets) {
+    for (const shelf of current.shelves) {
+      if (o.h > shelf.h + 1e-6) continue
+      const end = shelf.nextX + o.w
+      if (end > usableL + 1e-6) continue
+      if (!stripOk(usableL - end, minStrip)) continue
+      const cand = { sheet: current, shelf, slackH: shelf.h - o.h, slackW: usableL - end }
+      if (!best) {
+        best = cand
+        if (fit !== 'best') return best
+        continue
+      }
+      if (
+        cand.slackH < best.slackH - 1e-6 ||
+        (Math.abs(cand.slackH - best.slackH) <= 1e-6 && cand.slackW < best.slackW - 1e-6)
+      ) {
+        best = cand
+      }
+    }
+  }
+  return best
+}
+
 // فاصله‌ی ناحیه‌ی قابل برش از هر لبه‌ی ورق: حاشیه‌ی ضایعات + یک عرض برش برای «برش تریم» اول.
 // بدون این عرض برش، تیغه‌ی تریم از خودِ قطعه کم می‌کرد.
 export function trimOffset(sheet) {
@@ -153,10 +207,13 @@ function stripOk(remainder, minStrip) {
   return remainder <= 1e-6 || remainder >= minStrip - 1e-6
 }
 
-// چیدن قطعات یک نوع ورق با روش قفسه‌ای (shelf):
-// قطعات بلندتر در پایین‌ترین قفسه، هر قفسه به اندازه‌ی بلندترین قطعه‌اش ارتفاع می‌گیرد
-// و بین قطعات فاصله‌ی kerf گذاشته می‌شود.
-function nestMaterial(material, items, sheet, preferSwap = false) {
+// چیدن قطعات یک نوع ورق با روش قفسه‌ای (shelf) گیلوتینی: هر قفسه یک نوار افقی است،
+// بلندترین قطعه‌های قفسه ارتفاع آن را تعیین می‌کند و بین قطعه‌ها فاصله‌ی kerf می‌ماند.
+// گزینه‌ها: preferSwap (اولویت جهت ۹۰° چرخیده)، sortBy (ترتیب قطعه‌ها)،
+// fit ('first'|'best' انتخاب قفسه) و auto (انتخاب جهت هر قطعه هنگام چیدن).
+// همین مدل گیلوتینی است که ترتیب برش کارگاه و باقی‌مانده‌ها بر اساس آن ساخته می‌شوند.
+function nestMaterial(material, items, sheet, options = {}) {
+  const { preferSwap = false, sortBy = 'height', fit = 'first', auto = false } = options
   const { length: sheetLength, width: sheetWidth, kerf } = sheet
   const trim = trimOffset(sheet)
   const usableL = sheetLength - 2 * trim
@@ -168,48 +225,66 @@ function nestMaterial(material, items, sheet, preferSwap = false) {
 
   const prepared = []
   items.forEach((it) => {
-    const o = orient(it.length, it.width, usableL, usableW, sheet, it.grain, preferSwap)
-    if (o) {
-      prepared.push({ ...it, w: o.w, h: o.h, swap: o.swap })
+    // همه‌ی جهت‌های مجاز این قطعه (برای ورق طرح‌دار معمولاً یکی)
+    const alts = orientationsFor(it, usableL, usableW, sheet)
+    if (alts.length) {
+      const primary = preferSwap && alts.length > 1 ? alts[1] : alts[0]
+      prepared.push({ ...it, w: primary.w, h: primary.h, swap: primary.swap, alts })
       return
     }
     // دلیل جاماندن: ابعاد بزرگ‌تر از ورق است یا رگه اجازه‌ی چرخش نمی‌دهد
     const fitsFree = (it.length <= usableL && it.width <= usableW) || (it.width <= usableL && it.length <= usableW)
     oversized.push({ ...it, reason: fitsFree && sheet.patterned ? 'grain' : 'size' })
   })
-  prepared.sort((a, b) => b.h - a.h || b.w - a.w)
+  const compare = SORT_ORDERS[sortBy] || SORT_ORDERS.height
+  prepared.sort(compare)
 
   prepared.forEach((it) => {
-    let target = null
-    sheets.some((current) => {
-      const shelf = current.shelves.find(
-        (s) => it.h <= s.h + 1e-6 && s.nextX + it.w <= usableL + 1e-6 && stripOk(usableL - (s.nextX + it.w), minStrip),
-      )
-      if (shelf) target = { sheet: current, shelf }
-      return Boolean(shelf)
+    // گزینه‌های جهت این قطعه: در حالت auto هر دو جهت (اگر ممکن باشد) امتحان می‌شود
+    const opts = auto ? it.alts : [{ w: it.w, h: it.h, swap: it.swap }]
+    let pick = null
+    opts.forEach((o) => {
+      const hit = findShelf(sheets, o, usableL, minStrip, fit)
+      if (!hit) return
+      const cand = { sheet: hit.sheet, shelf: hit.shelf, o, slackH: hit.slackH, slackW: hit.slackW }
+      if (
+        !pick ||
+        cand.slackH < pick.slackH - 1e-6 ||
+        (Math.abs(cand.slackH - pick.slackH) <= 1e-6 && cand.slackW < pick.slackW - 1e-6)
+      ) {
+        pick = cand
+      }
     })
 
-    if (!target) {
+    let targetSheet
+    let shelf
+    let chosen
+    if (pick) {
+      targetSheet = pick.sheet
+      shelf = pick.shelf
+      chosen = pick.o
+    } else {
+      // قفسه‌ی جدید: کوتاه‌ترین ارتفاع (در حالت auto) تا ورق کمتری هدر برود
+      chosen = [...opts].sort((a, b) => a.h - b.h || b.w - a.w)[0]
       let current = sheets[sheets.length - 1]
       const gap = current && current.shelves.length ? kerf : 0
-      if (!current || current.usedH + gap + it.h > usableW + 1e-6) {
+      if (!current || current.usedH + gap + chosen.h > usableW + 1e-6) {
         current = { shelves: [], placements: [], usedH: 0 }
         sheets.push(current)
       }
       const y = current.usedH + (current.shelves.length ? kerf : 0)
-      const shelf = { index: current.shelves.length + 1, y, h: it.h, nextX: 0, items: [] }
+      shelf = { index: current.shelves.length + 1, y, h: chosen.h, nextX: 0, items: [] }
       current.shelves.push(shelf)
-      current.usedH = y + it.h
-      target = { sheet: current, shelf }
+      current.usedH = y + chosen.h
+      targetSheet = current
     }
 
-    const { sheet: targetSheet, shelf } = target
     const band = bandInfo(material, it.length, it.width, it.edges)
     const placement = {
       x: trim + shelf.nextX,
       y: trim + shelf.y,
-      w: it.w,
-      h: it.h,
+      w: chosen.w,
+      h: chosen.h,
       label: it.label,
       moduleName: it.moduleName,
       dims: dimText(it.length, it.width),
@@ -223,9 +298,9 @@ function nestMaterial(material, items, sheet, preferSwap = false) {
       outline: it.outline || null,
       holes: it.holes || null,
       grooves: it.grooves || [],
-      swap: Boolean(it.swap),
+      swap: Boolean(chosen.swap),
       // چرخش قطعه روی ورق و وجه‌های نوار
-      rot: it.swap ? 90 : 0,
+      rot: chosen.swap ? 90 : 0,
       edges: band.edges,
       edgeCount: band.edgeCount,
       bandMeters: band.meters,
@@ -233,7 +308,7 @@ function nestMaterial(material, items, sheet, preferSwap = false) {
     }
     targetSheet.placements.push(placement)
     shelf.items.push(placement)
-    shelf.nextX += it.w + kerf
+    shelf.nextX += chosen.w + kerf
   })
 
   const sheetArea = (sheetLength * sheetWidth) / 1e6
@@ -343,6 +418,28 @@ export function bandUsage(nest, edgeBands = [], edgeBandIds = {}, wastePercent =
 // سر جایشان باشند، «لیست برش» و «پیش‌فاکتور» همان نتیجه را می‌بینند (نه دو بار محاسبه).
 let nestCache = null
 
+// مقایسه‌ی دو چیدمان: ورق کمتر، بعد ضایعات کمتر، بعد برش کمتر
+function betterNest(a, b) {
+  if (a.sheetCount !== b.sheetCount) return a.sheetCount < b.sheetCount
+  if (Math.abs(a.wastePercent - b.wastePercent) > 0.005) return a.wastePercent < b.wastePercent
+  if (a.cutCount !== b.cutCount) return a.cutCount < b.cutCount
+  return false
+}
+
+// امتحان همه‌ی راهبردهای چیدن برای یک نوع ورق و برگرداندن بهترین نتیجه
+function bestNest(material, items, sheet) {
+  const candidates = []
+  NEST_ORDERS.forEach((sortBy) => {
+    candidates.push(nestMaterial(material, items, sheet, { sortBy, fit: 'first' }))
+    candidates.push(nestMaterial(material, items, sheet, { sortBy, fit: 'best' }))
+    candidates.push(nestMaterial(material, items, sheet, { sortBy, fit: 'first', preferSwap: true }))
+    candidates.push(nestMaterial(material, items, sheet, { sortBy, fit: 'best', preferSwap: true }))
+    candidates.push(nestMaterial(material, items, sheet, { sortBy, fit: 'first', auto: true }))
+    candidates.push(nestMaterial(material, items, sheet, { sortBy, fit: 'best', auto: true }))
+  })
+  return candidates.reduce((best, cand) => (betterNest(cand, best) ? cand : best))
+}
+
 // چیدن همه‌ی قطعات پروژه روی ورق‌ها.
 // قطعات به تفکیک «نوع ورق + ورق واقعی» گروه می‌شوند: قطعه‌ی ورق اختصاصی جدا از ورق پیش‌فرض چیده می‌شود.
 // sheetMap از buildSheetMap می‌آید: { byMaterial, bySheet }.
@@ -386,16 +483,11 @@ export function nestParts(parts, sheetMap) {
     [...groups.values()]
       .filter((g) => g.material === material)
       .map((g) => {
-        // دو جهت‌گیری امتحان می‌شود (طول روی طول ورق / عرض روی طول ورق) و کم‌ضایعات‌ترین
-        // نتیجه انتخاب می‌شود. هر دو حالت همان برش گیلوتینی قبلی را تولید می‌کنند، پس
-        // ترتیب برش کارگاه ساده و قابل اجرا می‌ماند.
-        const plain = nestMaterial(material, g.items, g.sheet, false)
-        const rotated = nestMaterial(material, g.items, g.sheet, true)
-        const result =
-          rotated.sheetCount < plain.sheetCount ||
-          (rotated.sheetCount === plain.sheetCount && rotated.wastePercent < plain.wastePercent - 0.01)
-            ? rotated
-            : plain
+        // بهترین چیدمان از میان همه‌ی راهبردهای قطعی: چهار ترتیب قطعه × انتخاب قفسه‌ی
+        // «اولین جا»/«تنگ‌ترین جا» × جهت عادی/چرخیده/خودکار. معیار برتری: تعداد ورق کمتر،
+        // بعد ضایعات کمتر، بعد تعداد برش کمتر (کارگاه ساده‌تر). همه‌ی نتیجه‌ها همان برش
+        // گیلوتینی قبلی را دارند، پس ترتیب برش کارگاه قابل اجرا می‌ماند.
+        const result = bestNest(material, g.items, g.sheet)
         const sheetName = g.sheet ? g.sheet.name : null
         return {
           ...result,
@@ -440,6 +532,58 @@ export function nestParts(parts, sheetMap) {
   const result = { materials, totals }
   nestCache = { parts, sheetMap, result }
   return result
+}
+
+// بازبینی خودکار چیدمان: هیچ قطعه‌ای بیرون از ناحیه‌ی قابل برش نباشد، هیچ دو قطعه‌ای به هم
+// نزدیک‌تر از kerf نباشد، رگه‌ی ورق رعایت شده باشد و شمار قطعه‌های چیده‌شده با ورودی یکی باشد.
+// خروجی آرایه‌ی متن مشکل‌هاست؛ خالی یعنی چیدمان سالم. تست‌ها و اطمینان از درستی از این استفاده می‌کنند.
+export function verifyNest(nest) {
+  const problems = []
+  const eps = 0.001
+  ;(nest.materials || []).forEach((m) => {
+    const sheet = m.sheet || {}
+    const trim = trimOffset(sheet)
+    const usableL = (Number(sheet.length) || 0) - 2 * trim
+    const usableW = (Number(sheet.width) || 0) - 2 * trim
+    const kerf = Math.max(0, Number(sheet.kerf) || 0)
+    const grainAlongX = sheet.grain !== 'width'
+    let placed = 0
+    ;(m.sheets || []).forEach((sh) => {
+      const list = sh.placements || []
+      placed += list.length
+      list.forEach((p) => {
+        if (p.x < trim - eps || p.y < trim - eps || p.x + p.w > trim + usableL + eps || p.y + p.h > trim + usableW + eps) {
+          problems.push(`قطعه ${p.code || p.label} بیرون از ناحیه‌ی برش است (ورق ${sh.index})`)
+        }
+        // رگه: طول قطعه باید هم‌راستای رگه‌ی ورق باشد (swap یعنی طول قطعه در راستای عرض ورق)
+        if (sheet.patterned && p.grain && p.grain !== 'none') {
+          const lengthAlongX = !p.swap
+          if (p.grain === 'length' && lengthAlongX !== grainAlongX) problems.push(`رگه‌ی قطعه ${p.code || p.label} با ورق یکی نیست`)
+          if (p.grain === 'width' && lengthAlongX === grainAlongX) problems.push(`رگه‌ی قطعه ${p.code || p.label} با ورق یکی نیست`)
+        }
+      })
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const a = list[i]
+          const b = list[j]
+          const gapX = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w))
+          const gapY = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h))
+          if (gapX < kerf - eps && gapY < kerf - eps) {
+            problems.push(`قطعه‌های ${a.code || a.label} و ${b.code || b.label} به هم نزدیک‌تر از kerf هستند (ورق ${sh.index})`)
+          }
+        }
+      }
+      const cutParts = (sh.cuts || []).reduce((sum, row) => sum + row.count, 0)
+      if (cutParts !== list.length) problems.push(`تعداد برش‌های ورق ${sh.index} با قطعه‌هایش یکی نیست`)
+    })
+    if (placed !== m.partCount) problems.push(`شمار قطعه‌های چیده‌شده (${placed}) با ورودی (${m.partCount}) یکی نیست`)
+  })
+  const totals = nest.totals || {}
+  if (totals.sheetCount !== undefined) {
+    const count = (nest.materials || []).reduce((s, m) => s + (m.sheets || []).length, 0)
+    if (count !== totals.sheetCount) problems.push('جمع ورق‌ها با totals یکی نیست')
+  }
+  return problems
 }
 
 // لیست تجمیعی ابعاد: قطعه‌های هم‌اندازه با هم جمع می‌شوند؛
