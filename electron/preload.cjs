@@ -39,6 +39,13 @@ contextBridge.exposeInMainWorld('cabinetDesktop', {
     importFile: () => ipcRenderer.invoke('store:import'),
     reveal: () => ipcRenderer.invoke('store:reveal'),
   },
+  // عکس‌های کاربر (بافت چوب و عکس‌های سند طرح) به‌جای JSON در پوشه‌ی images کنار فایل داده
+  // ذخیره می‌شوند؛ خواندن/نوشتن همگام است چون فقط در شروع برنامه و هنگام ذخیره‌ی عکس تازه است.
+  images: {
+    read: (id) => ipcRenderer.sendSync('image:read', id),
+    write: (id, dataUrl) => ipcRenderer.sendSync('image:write', id, dataUrl),
+    remove: (id) => ipcRenderer.invoke('image:remove', id),
+  },
   pdf: (payload) => ipcRenderer.invoke('doc:pdf', payload),
   onUpdate: (callback) => {
     const handler = (_event, payload) => callback(payload)

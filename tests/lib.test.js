@@ -26,6 +26,9 @@ import {
   DEFAULT_PROFILE,
   handleProfileOf,
   frameProfileOf,
+  dehydrateImages,
+  hydrateImages,
+  packImageId,
 } from '../src/lib/storage.js'
 import { createDefaultLayout, validatePlacement, countertopRuns, countertopVisualRuns, plinthSheetRuns, plinthProfileRuns, withSyncedWalls, KICK_SETBACK, syncLayout, fitReturnCabinetSpans, leftEdge, wallFrame, crossWallClashes, wallBlockedSpans, adjacentSpans, wallCutRects, allFillers, fillerRuns, wallFillers, surfaceTopFor, surfaceApplianceElevation, SURFACE_APPLIANCE_RIM, surfaceRimOf, hasFridgeFrame, hasTopPanel, hasBottomPanel, hasBackSheet, boxPanels, boxInsertShape, boxInsertShapes, towerCompartments, towerCountertopSpans, isTowerBox, TOWER_BOX_IDS, TOWER_DEPTH_CUTOFF, TOWER_SPLIT_DEFAULT, SIDELESS_BOX_SIDE_STRIP, SIDELESS_BOX_SIDE_THICKNESS, isExtraPanel, EXTRA_PANEL_IDS, EXTRA_PANEL_THICKNESS, isBuiltModule, isCoffeeBar, coffeeBarSpans } from '../src/lib/layout.js'
 import { roomGeometry, defaultRoom, movePoint, moveWallParallel, wallBandPoints, setWallLength, setWallAngle, addIndependentWall, setIndependentWall, appendPoint, addFreeWall, closeRoom, openRoom, placementCorners, insertPointOnWall, normalizeRoom, pointInPolygon, wallDirectionLabel, projectPointToWall, connectedWalls, resizeAttachedWall, addColumn, updateColumn, removeColumn } from '../src/lib/room.js'
@@ -3678,4 +3681,57 @@ test('خروجی DXF برای CNC: کادر ورق‌ها، قطعه‌ها، ح
   const first = nest.materials.flatMap((m) => m.sheets.flatMap((sh) => sh.placements))[0]
   assert.ok(dxf.includes(`${first.code} ${Math.round(first.length)}x${Math.round(first.width)}`))
   assert.ok(dxf.includes('AC1009'))
+})
+
+
+test('عکس‌ها از JSON بیرون می‌مانند: جابه‌جایی dataURL ↔ فایل با پل دسکتاپ', () => {
+  const files = new Map()
+  const bridge = {
+    images: {
+      write: (id, dataUrl) => {
+        files.set(id, dataUrl)
+        return true
+      },
+      read: (id) => files.get(id) || '',
+    },
+  }
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window')
+  const prevWindow = globalThis.window
+  globalThis.window = { cabinetDesktop: bridge }
+  try {
+    const data = {
+      ...createDefaultData(),
+      woodImages: [{ id: 'w1', name: 'گردو', data: 'data:image/jpeg;base64,AAAA' }],
+      projects: [{ id: 'p1', packImages: { iso: 'data:image/jpeg;base64,BBBB', front: '' } }],
+    }
+    const slim = dehydrateImages(data)
+    // JSON دیگر dataURL ندارد؛ فقط شناسه و نام عکس مانده است
+    assert.equal(slim.woodImages[0].data, undefined)
+    assert.equal(slim.woodImages[0].name, 'گردو')
+    assert.equal(slim.woodImages[0].id, 'w1')
+    assert.equal(slim.projects[0].packImages.iso, packImageId('data:image/jpeg;base64,BBBB'))
+    assert.ok(String(slim.projects[0].packImages.iso).startsWith('p_'))
+    assert.equal(slim.projects[0].packImages.front, '')
+    assert.ok(!JSON.stringify(slim).includes('base64'))
+    // فایل‌ها با همان dataURL نوشته شدند
+    assert.equal(files.get('w_w1'), 'data:image/jpeg;base64,AAAA')
+    assert.equal(files.get(packImageId('data:image/jpeg;base64,BBBB')), 'data:image/jpeg;base64,BBBB')
+    // در حافظه دوباره به شکل قبلی برمی‌گردد
+    const back = hydrateImages(slim)
+    assert.equal(back.woodImages[0].data, 'data:image/jpeg;base64,AAAA')
+    assert.equal(back.projects[0].packImages.iso, 'data:image/jpeg;base64,BBBB')
+    assert.equal(back.projects[0].packImages.front, '')
+    // شناسه‌ی بی‌فایل برنامه را نمی‌شکند (فقط بی‌عکس می‌ماند)
+    const missing = hydrateImages({ woodImages: [{ id: 'gone', name: 'x' }], projects: [{ packImages: { iso: 'p_none' } }] })
+    assert.equal(missing.woodImages[0].data, undefined)
+    assert.equal(missing.projects[0].packImages.iso, '')
+    // بدون پل (نسخه‌ی وب) همان dataURL داخل JSON می‌ماند
+    delete globalThis.window
+    const web = dehydrateImages(data)
+    assert.equal(web.woodImages[0].data, 'data:image/jpeg;base64,AAAA')
+    assert.equal(web.projects[0].packImages.iso, 'data:image/jpeg;base64,BBBB')
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow
+    else delete globalThis.window
+  }
 })

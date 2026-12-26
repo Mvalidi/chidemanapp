@@ -556,6 +556,65 @@ function registerIpc() {
     return { ok: true }
   })
 
+  // ---------------------------------------------------------- عکس‌ها روی دیسک
+  // عکس‌های کاربر دیگر داخل cabinet-data.json نیستند؛ هر عکس یک فایل در پوشه‌ی images
+  // کنار فایل داده است و JSON فقط شناسه‌ی آن را دارد (فایل داده سبک و ذخیره/بکاپ سریع می‌ماند).
+  function imagesDir() {
+    return path.join(storeRoot(), 'images')
+  }
+
+  function imageFile(id) {
+    const text = String(id || '')
+    const safe = text.replace(/[^a-zA-Z0-9_-]/g, '')
+    if (!safe || safe !== text) return ''
+    return path.join(imagesDir(), safe)
+  }
+
+  function writeImageFile(id, dataUrl) {
+    const file = imageFile(id)
+    const match = /^data:image\/[a-z0-9.+-]+;base64,(.+)$/i.exec(String(dataUrl || ''))
+    if (!file || !match) return false
+    try {
+      fs.mkdirSync(imagesDir(), { recursive: true })
+      const tmp = `${file}.tmp`
+      fs.writeFileSync(tmp, Buffer.from(match[1], 'base64'))
+      fs.renameSync(tmp, file)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  function readImageFile(id) {
+    const file = imageFile(id)
+    if (!file) return ''
+    try {
+      const buf = fs.readFileSync(file)
+      // نوع عکس از دو بایت اول (PNG یا JPEG)
+      const mime = buf[0] === 0x89 && buf[1] === 0x50 ? 'image/png' : 'image/jpeg'
+      return `data:${mime};base64,${buf.toString('base64')}`
+    } catch {
+      return ''
+    }
+  }
+
+  ipcMain.on('image:write', (event, id, dataUrl) => {
+    event.returnValue = writeImageFile(id, dataUrl)
+  })
+
+  ipcMain.on('image:read', (event, id) => {
+    event.returnValue = readImageFile(id)
+  })
+
+  ipcMain.handle('image:remove', (_event, id) => {
+    try {
+      fs.unlinkSync(imageFile(id))
+      return { ok: true }
+    } catch {
+      return { ok: false }
+    }
+  })
+
   // ---------------------------------------------------------- ذخیره‌سازی داده
   // داده‌های برنامه در پوشه‌ی کاربر (userData) به‌صورت فایل JSON نگه‌داری می‌شود، نه localStorage.
   // نوشتن اتمیک است (tmp + rename) و نسخه‌ی قبلی هر چند دقیقه یک بار در پوشه‌ی backups آرشیو می‌شود،

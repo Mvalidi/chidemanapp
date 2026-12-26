@@ -339,12 +339,101 @@ export function isDesktopStore() {
   return Boolean(desktopStore())
 }
 
+// ------------------------------------------------- عکس‌ها: فایل جدا از JSON (دسکتاپ)
+// عکس‌های کاربر (بافت چوب: woodImages و عکس‌های سند طرح: packImages) در نسخه‌ی دسکتاپ به‌جای
+// dataURL داخل JSON، در پوشه‌ی images کنار فایل داده ذخیره می‌شوند و در JSON فقط شناسه می‌ماند:
+// «w_<id>» برای کتابخانه‌ی چوب و «p_<هش>» برای عکس‌های سند. در حافظه همان شکل قبلی (dataURL)
+// برمی‌گردد تا بقیه‌ی برنامه دست‌نخورده بماند. در نسخه‌ی وب همه‌چیز مثل قبل داخل JSON است.
+function desktopImages() {
+  if (typeof window === 'undefined') return null
+  const bridge = window.cabinetDesktop
+  return bridge && bridge.images ? bridge.images : null
+}
+
+const writtenImages = new Set()
+
+// نام فایل پایدار برای عکس‌های بی‌شناسه (هش FNV-1a + طول) تا هر عکس یک بار نوشته شود
+export function packImageId(url) {
+  const text = String(url || '')
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return `p_${(h >>> 0).toString(36)}${text.length.toString(36)}`
+}
+
+export function dehydrateImages(data) {
+  const images = desktopImages()
+  if (!images) return data
+  const out = { ...data }
+  // بافت‌های چوب: شناسه‌ی خود رکورد، نام فایل است
+  out.woodImages = (data.woodImages || []).map((w) => {
+    if (!w || !w.data) return w
+    const fileId = `w_${w.id}`
+    if (!writtenImages.has(fileId)) {
+      if (!images.write(fileId, w.data)) return w
+      writtenImages.add(fileId)
+    }
+    const rest = { ...w }
+    delete rest.data
+    return rest
+  })
+  // عکس‌های سند تأیید طرح (iso/front)
+  out.projects = (data.projects || []).map((p) => {
+    if (!p || !p.packImages) return p
+    const pack = {}
+    Object.entries(p.packImages).forEach(([slot, value]) => {
+      const text = String(value || '')
+      if (!text.startsWith('data:')) {
+        pack[slot] = text
+        return
+      }
+      const fileId = packImageId(text)
+      if (!writtenImages.has(fileId)) {
+        if (!images.write(fileId, text)) {
+          pack[slot] = text
+          return
+        }
+        writtenImages.add(fileId)
+      }
+      pack[slot] = fileId
+    })
+    return { ...p, packImages: pack }
+  })
+  return out
+}
+
+// برگرداندن شناسه‌ها به dataURL (برای JSONهایی که با شناسه ذخیره شده‌اند؛ از جمله بکاپ خودکار)
+export function hydrateImages(data) {
+  const images = desktopImages()
+  if (!images) return data
+  const out = { ...data }
+  out.woodImages = (data.woodImages || []).map((w) => {
+    if (!w || w.data || !w.id) return w
+    const url = images.read(`w_${w.id}`)
+    return url ? { ...w, data: url } : w
+  })
+  out.projects = (data.projects || []).map((p) => {
+    if (!p || !p.packImages) return p
+    const pack = {}
+    Object.entries(p.packImages).forEach(([slot, value]) => {
+      const text = String(value || '')
+      if (!text) pack[slot] = ''
+      else if (text.startsWith('data:') || text.startsWith('http')) pack[slot] = text
+      else pack[slot] = images.read(text) || ''
+    })
+    return { ...p, packImages: pack }
+  })
+  return out
+}
+
 export function loadData() {
   try {
     const bridge = desktopStore()
     if (bridge) {
       const res = bridge.readSync()
-      if (res && res.json) return normalizeData(JSON.parse(res.json))
+      if (res && res.json) return normalizeData(hydrateImages(JSON.parse(res.json)))
     }
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return createDefaultData()
@@ -414,7 +503,8 @@ function writeNow() {
 export function saveData(data) {
   let json = ''
   try {
-    json = JSON.stringify(data)
+    // در دسکتاپ عکس‌ها اول به فایل منتقل می‌شوند و JSON فقط شناسه‌ی آن‌ها را می‌گیرد
+    json = JSON.stringify(dehydrateImages(data))
     localStorage.setItem(STORAGE_KEY, json)
   } catch {
     // حافظه پر است؛ نسخه‌ی دسکتاپ فایل جدا دارد
@@ -505,7 +595,8 @@ export function parseBackup(text) {
   // فایل باید دست‌کم یکی از بخش‌های شناخته‌شده‌ی برنامه را داشته باشد
   const known = ['projects', 'customers', 'inventory', 'cutRules', 'presets', 'profile', 'moduleLibrary']
   if (!known.some((key) => key in raw)) throw new Error('این فایل پشتیبان مربوط به این برنامه نیست.')
-  const data = normalizeData(raw)
+  // اگر پشتیبان با شناسه‌ی عکس ذخیره شده باشد (بکاپ خودکار)، عکس‌ها از پوشه‌ی images خوانده می‌شوند
+  const data = hydrateImages(normalizeData(raw))
   if (!Array.isArray(data.projects)) throw new Error('ساختار پروژه‌ها در فایل پیدا نشد.')
   return data
 }
