@@ -270,6 +270,8 @@ export function createDefaultData() {
     profile: { ...DEFAULT_PROFILE },
     // کتابخانه‌ی ماژول‌های کارگاه: هر ردیف { id, name, moduleId, width, height, depth, elevation, floors?, … }
     moduleLibrary: [],
+    // کتابخانه‌ی چوب (رندر واقع‌گرا): هر ردیف { id, name, data } — data همان dataURL عکس است
+    woodImages: [],
     // لایسنس مجموعه؛ تمدید فقط از پنل مدیر سرور انجام می‌شود
     license: { ...DEFAULT_LICENSE },
   }
@@ -310,6 +312,7 @@ export function normalizeData(parsed) {
     edgeBands: Array.isArray(src.edgeBands) ? src.edgeBands : defaults.edgeBands,
     presets: Array.isArray(src.presets) ? src.presets : defaults.presets,
     moduleLibrary: Array.isArray(src.moduleLibrary) ? src.moduleLibrary : defaults.moduleLibrary,
+    woodImages: Array.isArray(src.woodImages) ? src.woodImages : defaults.woodImages,
     showHardwareOnPlan: src.showHardwareOnPlan !== false,
     showHardwareIn3d: src.showHardwareIn3d !== false,
     showDimensions: src.showDimensions !== false,

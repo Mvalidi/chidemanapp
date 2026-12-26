@@ -10,6 +10,7 @@ import { fridgeFrameOutlines, fridgeFrameReturns, fridgeFrameCleats, FRIDGE_FRAM
 import { isApplianceModule } from './modules.js'
 import { roomGeometry } from './room.js'
 import { buildAppliance } from './appliances3d.js'
+import { woodSourceCanvas, woodColorKey, WOOD_TILE_MM } from './woodTextures.js'
 
 // ابعاد بر حسب mm. ظاهر شبیه SketchUp: پس‌زمینه‌ی روشن، لبه‌های تیره و سایه‌ی ملایم.
 const WALL_THICKNESS = 100
@@ -23,7 +24,8 @@ const GLASS_COLOR = 0x93c5fd
 const EDGE_COLOR = 0x1e293b
 const TOP_COLOR = 0xa8a29e
 const PLINTH_COLOR = 0x475569
-const CROWN_COLOR = 0xa8a29e
+// رنگ تاج عمداً کمی متفاوت از صفحه است تا بافت چوب «صفحه‌ی کابینتی» روی تاج ننشیند
+const CROWN_COLOR = 0xb0a9a3
 // قید (نوار اتصال بدنه‌ی یونیت‌های زمینی): در نمای سه‌بعدی آبی نمایش داده می‌شود
 const TIE_COLOR = 0x2563eb
 
@@ -228,12 +230,52 @@ function addEdges(geometry) {
   )
 }
 
-function addBox(group, size, center, color, opts = {}) {
-  const dims = size.map((v) => Math.max(1, Number(v) || 0))
-  const geometry = new THREE.BoxGeometry(dims[0], dims[1], dims[2])
+// ---------- بافت چوب (رندر واقع‌گرا) ----------
+// هر پروژه سه اسلات چوب دارد (نما/بدنه/صفحه)؛ هر اسلات روی رنگ همان بخش می‌نشیند تا بدون
+// دست‌زدن به همه‌ی box(...)ها، همه‌ی قطعه‌های همان رنگ بافت بگیرند.
+let woodMap = {}
+let woodImages = []
+const woodTextureCache = new Map()
+
+function setWoodContext(wood, colors = {}) {
+  woodMap = {}
+  const slots = wood && wood.slots ? wood.slots : null
+  if (!slots) return
+  woodImages = (wood && wood.images) || []
+  const put = (color, ref) => {
+    const key = woodColorKey(color)
+    if (key && ref) woodMap[key] = ref
+  }
+  put(colors.body || BUILT_COLOR, slots.body)
+  put(colors.facade || DOOR_COLOR, slots.facade)
+  put(TOP_COLOR, slots.sheet)
+}
+
+function woodTextureOf(ref) {
+  if (woodTextureCache.has(ref)) return woodTextureCache.get(ref)
+  const canvas = woodSourceCanvas(ref, woodImages)
+  if (!canvas) return null
+  const map = new THREE.CanvasTexture(canvas)
+  map.wrapS = THREE.RepeatWrapping
+  map.wrapT = THREE.RepeatWrapping
+  map.colorSpace = THREE.SRGBColorSpace
+  map.repeat.set(1 / WOOD_TILE_MM, 1 / WOOD_TILE_MM)
+  map.anisotropy = 8
+  // رگه‌ها به‌صورت برجستگی ملایم: همان تصویر به‌عنوان bump (رگه‌ی تیره = فرورفته)
+  const bump = new THREE.CanvasTexture(canvas)
+  bump.wrapS = THREE.RepeatWrapping
+  bump.wrapT = THREE.RepeatWrapping
+  bump.repeat.copy(map.repeat)
+  const out = { map, bump }
+  woodTextureCache.set(ref, out)
+  return out
+}
+
+// متریال قطعه‌ها در یک جا: اگر رنگ این قطعه بافت چوب دارد، بافت روی متریال می‌نشیند
+function materialFor(color, opts = {}) {
   const layer = Number(opts.offset) || 0
   const opacity = opts.opacity === undefined ? 1 : opts.opacity
-  const material = new THREE.MeshStandardMaterial({
+  const params = {
     color,
     roughness: opts.roughness ?? 0.78,
     metalness: opts.metalness ?? 0.04,
@@ -244,7 +286,62 @@ function addBox(group, size, center, color, opts = {}) {
     polygonOffset: layer > 0,
     polygonOffsetFactor: layer,
     polygonOffsetUnits: layer,
-  })
+  }
+  const ref = opts.wood === false ? '' : woodMap[woodColorKey(color)]
+  const tex = ref ? woodTextureOf(ref) : null
+  if (tex) {
+    // تصویر چوب جای رنگ پایه را می‌گیرد (سفید = بدون رنگ‌آمیزی روی بافت)
+    params.color = 0xffffff
+    params.map = tex.map
+    params.bumpMap = tex.bump
+    params.bumpScale = 0.35
+    params.roughness = 0.6
+    params.metalness = 0.02
+  }
+  return new THREE.MeshStandardMaterial(params)
+}
+
+// UV جعبه: بر حسب میلی‌متر واقعی (نه ۰..۱) تا تکرار چوب روی قطعه‌ی کوچک و بزرگ یک اندازه باشد؛
+// رگه (محور U بافت) در راستای ضلع بلندتر هر وجه می‌افتد: درب → عمودی، کف/سقف → افقی.
+function woodUVBox(geometry, size, vertical = false) {
+  const uv = geometry.attributes && geometry.attributes.uv
+  if (!uv || uv.count < 24) return
+  const [sx, sy, sz] = size
+  const faces = [
+    [sz, sy], [sz, sy], // ±X : (z, y)
+    [sx, sz], [sx, sz], // ±Y : (x, z)
+    [sx, sy], [sx, sy], // ±Z : (x, y)
+  ]
+  for (let f = 0; f < 6; f++) {
+    const [du, dv] = faces[f]
+    // درب (حتی درب پهن یک‌تکه) همیشه رگه‌ی عمودی می‌گیرد؛ بقیه: در راستای ضلع بلندتر وجه
+    const swap = vertical && f >= 4 ? true : du < dv
+    for (let i = 0; i < 4; i++) {
+      const k = f * 4 + i
+      const u = uv.getX(k) * du
+      const v = uv.getY(k) * dv
+      uv.setXY(k, swap ? v : u, swap ? u : v)
+    }
+  }
+  uv.needsUpdate = true
+}
+
+// اکسترودها UVشان از قبل بر حسب میلی‌متر است؛ فقط قطعه‌ی بلندتر از عرض، رگه‌ی عمودی می‌گیرد
+function woodUVExtrude(geometry, size, vertical = false) {
+  if (!(vertical || size[1] > size[0] * 1.15)) return
+  const uv = geometry.attributes && geometry.attributes.uv
+  if (!uv) return
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getY(i), uv.getX(i))
+  }
+  uv.needsUpdate = true
+}
+
+function addBox(group, size, center, color, opts = {}) {
+  const dims = size.map((v) => Math.max(1, Number(v) || 0))
+  const geometry = new THREE.BoxGeometry(dims[0], dims[1], dims[2])
+  woodUVBox(geometry, dims, Boolean(opts.isDoor))
+  const material = materialFor(color, opts)
   const mesh = new THREE.Mesh(geometry, material)
   mesh.position.set(center[0], center[1], center[2])
   mesh.castShadow = opts.castShadow !== false
@@ -267,19 +364,7 @@ function addBox(group, size, center, color, opts = {}) {
 // منشور اکسترودشده‌ی یک‌تکه: مقطع در صفحه‌ی u-v است و در عمق w0..w1 اکسترود می‌شود (لبه‌ها هم مثل
 // addBox رسم می‌شوند). هم برای حلقه‌ی قاب و هم برای ترکه‌های فارسی‌بر ۴۵° (چهارضلعی با سر مورب).
 function addExtrudedBox(group, geometry, center, color, opts = {}) {
-  const layer = Number(opts.offset) || 0
-  const opacity = opts.opacity === undefined ? 1 : opts.opacity
-  const material = new THREE.MeshStandardMaterial({
-    color,
-    roughness: opts.roughness ?? 0.78,
-    metalness: opts.metalness ?? 0.04,
-    transparent: opacity < 1 || Boolean(opts.transparent),
-    opacity,
-    depthWrite: opts.depthWrite === undefined ? true : opts.depthWrite,
-    polygonOffset: layer > 0,
-    polygonOffsetFactor: layer,
-    polygonOffsetUnits: layer,
-  })
+  const material = materialFor(color, opts)
   const mesh = new THREE.Mesh(geometry, material)
   mesh.position.set(center[0], center[1], center[2])
   mesh.castShadow = opts.castShadow !== false
@@ -315,6 +400,7 @@ function addRingBox(group, size, center, hole, color, opts = {}) {
   shape.holes.push(path)
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false, curveSegments: 1 })
   geometry.translate(0, 0, -d / 2)
+  woodUVExtrude(geometry, size, Boolean(opts.isDoor))
   return addExtrudedBox(group, geometry, center, color, opts)
 }
 
@@ -344,7 +430,7 @@ function addUBox(group, size, center, color, notch, opts = {}) {
   const shape = new THREE.Shape()
   shape.moveTo(-w / 2, -d / 2); shape.lineTo(-w / 2 + a, -d / 2); shape.lineTo(-w / 2 + a, -d / 2 + cut); shape.lineTo(-w / 2 + b, -d / 2 + cut); shape.lineTo(-w / 2 + b, -d / 2); shape.lineTo(w / 2, -d / 2); shape.lineTo(w / 2, d / 2); shape.lineTo(-w / 2, d / 2); shape.closePath()
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false }); geometry.rotateX(Math.PI / 2); geometry.translate(0, h / 2, 0)
-  const material = new THREE.MeshStandardMaterial({ color, roughness: opts.roughness ?? 0.78, metalness: opts.metalness ?? 0.04 })
+  const material = materialFor(color, opts)
   const mesh = new THREE.Mesh(geometry, material); mesh.position.set(center[0], center[1] - h / 2, center[2]); mesh.castShadow = opts.castShadow !== false; mesh.receiveShadow = true
   if (opts.placementId) mesh.userData.placementId = opts.placementId
   if (opts.label || opts.name) mesh.userData.name = opts.name || opts.label
@@ -456,19 +542,7 @@ function addPrism(group, size, center, profile, axis, color, opts = {}) {
     geometry.rotateX(Math.PI / 2)
     geometry.translate(0, length / 2, 0)
   }
-  const layer = Number(opts.offset) || 0
-  const opacity = opts.opacity === undefined ? 1 : opts.opacity
-  const material = new THREE.MeshStandardMaterial({
-    color,
-    roughness: opts.roughness ?? 0.78,
-    metalness: opts.metalness ?? 0.04,
-    transparent: opacity < 1 || Boolean(opts.transparent),
-    opacity,
-    depthWrite: opts.depthWrite === undefined ? true : opts.depthWrite,
-    polygonOffset: layer > 0,
-    polygonOffsetFactor: layer,
-    polygonOffsetUnits: layer,
-  })
+  const material = materialFor(color, opts)
   const mesh = new THREE.Mesh(geometry, material)
   mesh.position.set(center[0], center[1], center[2])
   mesh.castShadow = opts.castShadow !== false
@@ -1034,7 +1108,7 @@ function addCountertopPiece(parent, layout, run, color, label = 'صفحه کاب
   })
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: v1 - v0, bevelEnabled: false, curveSegments: 1 })
   geometry.rotateX(Math.PI / 2)
-  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.05 })
+  const material = materialFor(color, { roughness: 0.62, metalness: 0.05 })
   const mesh = new THREE.Mesh(geometry, material)
   mesh.position.set(0, v1, 0)
   mesh.castShadow = true
@@ -1240,6 +1314,8 @@ export function buildScene(layout, hidden, t, countertop, plinthSheet, crownShee
   const group = new THREE.Group()
   const hiddenMap = hidden || {}
   const onlyCountertop = Boolean(opts && opts.onlyCountertop)
+  // بافت چوب پروژه (اسلات‌های نما/بدنه/صفحه) روی رنگ همان بخش‌ها سوار می‌شود
+  setWoodContext(opts && opts.wood, colors)
 
   const grid = new THREE.GridHelper(Math.max(room.W, room.D) * 3, 30, 0x94a3b8, 0xcbd5e1)
   grid.position.set(room.minX + room.W / 2, 1, room.minY + room.D / 2)

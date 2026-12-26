@@ -40,6 +40,7 @@ import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage
 import { designChecklist } from '../src/lib/checklist.js'
 import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
 import { buildScene, cameraFor, roomSize, wallSpace } from '../src/lib/scene3d.js'
+import { WOOD_PRESETS, WOOD_SLOTS, WOOD_TILE_MM, paintWoodPreset, woodColorKey, woodOf, woodRefLabel } from '../src/lib/woodTextures.js'
 import { cabinetPieces, cabinetPartRows, createFloor, drawerFrontHeights, floorBands, floorsOf, normalizeFloor, isCabinetModule, createCoffeeFloors, coffeeNicheSpace, coffeeInsertShapes, coffeeNicheFloorIndex, shelfSpaceHeights, shelfPositions, shelfHeightMode } from '../src/lib/cabinet.js'
 import { MODULES, boxInsertOptions } from '../src/lib/modules.js'
 import { buildExplodedUnit } from '../src/lib/explode3d.js'
@@ -3514,4 +3515,98 @@ test('پیش‌فاکتور: کار CNC درب‌های سبک کلاسیک (ق�
   // ردیف CNC درست بعد از ردیف تاج می‌آید
   const keys = estDepth.rows.map((r) => r.key)
   assert.equal(keys.indexOf('doorCncDepth'), keys.findIndex((k) => k === 'crown' || k === 'crownProfile') + 1)
+})
+
+test('رندر واقع‌گرا: بافت چوب (اسلات‌ها، بافت آماده، متریال و UV میلی‌متری)', () => {
+  // --- مقدار امن اسلات‌ها و برچسب‌ها ---
+  assert.deepEqual(WOOD_SLOTS.map((s) => s.id), ['facade', 'body', 'sheet'])
+  assert.deepEqual(woodOf(null), { facade: '', body: '', sheet: '' })
+  assert.deepEqual(woodOf({ facade: 'preset:oak', body: 'img:abc', sheet: 'preset:nope' }), {
+    facade: 'preset:oak',
+    body: 'img:abc',
+    sheet: '',
+  })
+  assert.equal(woodRefLabel('preset:walnut'), 'گردو')
+  assert.equal(woodRefLabel('img:abc', [{ id: 'abc', name: 'چوب.jpg', data: 'x' }]), 'چوب.jpg')
+  assert.equal(woodRefLabel('img:gone'), 'عکس حذف‌شده')
+  assert.equal(woodRefLabel(''), 'بدون بافت (رنگ ساده)')
+  assert.equal(woodColorKey('#D6B98C'), '#d6b98c')
+  assert.equal(woodColorKey(0xa8a29e), '#a8a29e')
+  assert.equal(woodColorKey(''), '')
+
+  // --- کشیدن بافت آماده روی canvas (بدون WebGL) ---
+  const fakeCtx = () => {
+    const calls = { fillRect: 0, stroke: 0 }
+    return {
+      calls,
+      set fillStyle(v) {},
+      set strokeStyle(v) {},
+      set lineWidth(v) {},
+      set globalAlpha(v) {},
+      fillRect() { calls.fillRect++ },
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() { calls.stroke++ },
+    }
+  }
+  const oak = WOOD_PRESETS.find((p) => p.id === 'oak')
+  const ctx = fakeCtx()
+  paintWoodPreset(ctx, oak, 256)
+  assert.equal(ctx.calls.fillRect, 1)
+  assert.equal(ctx.calls.stroke, oak.lines * 3)
+  const white = fakeCtx()
+  paintWoodPreset(white, WOOD_PRESETS.find((p) => p.id === 'white'), 256)
+  assert.equal(white.calls.stroke, 0)
+
+  // --- متریال سه‌بعدی: قطعه‌ی هم‌رنگ اسلات بافت می‌گیرد و UV بر حسب میلی‌متر است ---
+  const layout = sampleLayout()
+  const hadDocument = Object.prototype.hasOwnProperty.call(globalThis, 'document')
+  const prevDocument = globalThis.document
+  globalThis.document = {
+    createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx() }),
+  }
+  const sceneWith = (slots) =>
+    buildScene(layout, {}, 18, DEFAULT_COUNTERTOP, DEFAULT_PLINTH_SHEET, DEFAULT_CROWN_SHEET, [], {}, DEFAULT_GAPS, DEFAULT_TIES, {
+      wood: { slots, images: [] },
+    })
+  const doorsOf = (scene) => {
+    const list = []
+    scene.traverse((obj) => {
+      if (obj.isMesh && obj.userData.isDoor && String(obj.userData.pieceKey || '').startsWith('piece-')) list.push(obj)
+    })
+    return list
+  }
+  const texturedCount = (scene) => {
+    let n = 0
+    scene.traverse((obj) => {
+      if (obj.isMesh && obj.material && obj.material.map) n++
+    })
+    return n
+  }
+  try {
+    const facadeOnly = sceneWith({ facade: 'preset:oak', body: '', sheet: '' })
+    const doors = doorsOf(facadeOnly)
+    assert.ok(doors.length > 0)
+    const door = doors[0]
+    assert.ok(door.material.map, 'درب بافت چوب می‌گیرد')
+    assert.equal(door.material.color.getHex(), 0xffffff)
+    assert.ok(door.material.bumpMap)
+    // THREE.RepeatWrapping = 1000 و تکرار بافت ۱/۶۰۰ متر (یک تکرار در ۶۰ سانتی‌متر)
+    assert.equal(door.material.map.wrapS, 1000)
+    assert.equal(Math.round(1 / door.material.map.repeat.x), WOOD_TILE_MM)
+    // UV بر حسب میلی‌متر است، نه ۰..۱
+    const uv = door.geometry.attributes.uv
+    let maxU = 0
+    for (let i = 0; i < uv.count; i++) maxU = Math.max(maxU, Math.abs(uv.getX(i)), Math.abs(uv.getY(i)))
+    assert.ok(maxU > 10, `UV میلی‌متری است (max=${maxU})`)
+    // اسلات بدنه خالی است → با اضافه‌شدن بافت بدنه، تعداد قطعه‌های بافت‌دار بیشتر می‌شود
+    const withBody = sceneWith({ facade: 'preset:oak', body: 'preset:oak', sheet: '' })
+    assert.ok(texturedCount(withBody) > texturedCount(facadeOnly))
+    // بدون هیچ اسلاتی هیچ بافتی ساخته نمی‌شود (مثل قبل، رنگ ساده)
+    assert.equal(texturedCount(sceneWith({ facade: '', body: '', sheet: '' })), 0)
+  } finally {
+    if (hadDocument) globalThis.document = prevDocument
+    else delete globalThis.document
+  }
 })

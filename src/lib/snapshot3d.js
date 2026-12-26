@@ -1,6 +1,7 @@
 // عکس‌های سه‌بعدی برای «سند تأیید طرح»: صحنه یک بار ساخته و از دو نما رندر می‌شود
 // و به شکل dataURL برمی‌گردد تا مستقیم در HTML/PDF بیاید (بدون دخالت کاربر).
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { roomSize, cameraFor, buildScene, hiddenWallsOf } from './scene3d.js'
 import { roomGeometry } from './room.js'
 
@@ -21,6 +22,8 @@ export function renderLayoutViews({
   crownProfile,
   plinthProfile,
   doorDecor = null,
+  // بافت چوب پروژه برای «رندر واقع‌گرا»: { slots: { facade, body, sheet }, images }
+  wood = null,
   views = ['iso', 'front'],
   width = 1400,
   height = 900,
@@ -40,14 +43,34 @@ export function renderLayoutViews({
   renderer.setPixelRatio(1)
   renderer.setSize(width, height, false)
   renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  // مثل نمای سه‌بعدی: tone mapping فیلمی تا عکس‌های سند تأیید طرح هم «عکس‌گونه» باشند
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.05
   renderer.setClearColor(BG_COLOR, 1)
 
   const scene = new THREE.Scene()
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.1))
-  const sun = new THREE.DirectionalLight(0xffffff, 1.2)
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 0.35))
+  const sun = new THREE.DirectionalLight(0xffffff, 2.6)
   sun.position.set(3000, 5000, 4000)
   sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.camera.left = -8000
+  sun.shadow.camera.right = 8000
+  sun.shadow.camera.top = 8000
+  sun.shadow.camera.bottom = -8000
+  sun.shadow.camera.near = 100
+  sun.shadow.camera.far = 30000
+  sun.shadow.bias = -0.0005
+  sun.shadow.normalBias = 20
   scene.add(sun)
+  // نور محیطی استودیو (همان چیزی که رندر را واقع‌گرا می‌کند)
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  const roomEnv = new RoomEnvironment()
+  scene.environment = pmrem.fromScene(roomEnv, 0.04).texture
+  if (roomEnv.dispose) roomEnv.dispose()
+  pmrem.dispose()
+  scene.environmentIntensity = 0.55
 
   const room = roomSize(layout)
   const camera = new THREE.PerspectiveCamera(45, width / height, 10, 100000)
@@ -115,7 +138,7 @@ export function renderLayoutViews({
       colors,
       gaps,
       ties,
-      { backGroove, handleProfile, frameProfile, crownProfile, plinthProfile, doorDecor },
+      { backGroove, handleProfile, frameProfile, crownProfile, plinthProfile, doorDecor, wood },
     )
     scene.add(content)
     renderer.render(scene, camera)

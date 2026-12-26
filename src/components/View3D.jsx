@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { DEFAULT_WOOD, prepareWoodImages } from '../lib/woodTextures.js'
 import { VIEWS, roomSize, cameraFor, buildScene, hiddenWallsOf, wallsKey, placementWorldBox } from '../lib/scene3d.js'
 import { roomGeometry, wallDirectionLabel } from '../lib/room.js'
 import HardwareLegend from './HardwareLegend.jsx'
@@ -29,6 +31,8 @@ import { num } from '../lib/format.js'
 import { spreadLabels } from '../lib/dimLabels.js'
 
 const BG_COLOR = 0xf1f5f9
+// آرایه‌ی ثابت (نه [] تازه در هر رندر) تا افکت دیکد عکس‌های چوب بی‌پایان تکرار نشود
+const NO_WOOD_IMAGES = []
 
 // کلیک چپ در هر حالت چه کاری کند. کلیک راست برعکس آن است.
 const MODES = {
@@ -89,7 +93,7 @@ function rebuild(engine, hidden) {
     facade: engine.facadeColor,
     back: engine.backColor,
     sheetColors: engine.sheetColors,
-  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly), backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile, crownProfile: engine.crownProfile, plinthProfile: engine.plinthProfile, doorDecor: engine.doorDecor })
+  }, engine.gaps, engine.ties, { onlyCountertop: Boolean(engine.sheetOnly), backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile, crownProfile: engine.crownProfile, plinthProfile: engine.plinthProfile, doorDecor: engine.doorDecor, wood: { slots: engine.wood, images: engine.woodImages } })
   content.name = 'content'
   fadeDoors(content, engine.doorsFaded)
   highlightPlacement(content, engine.picked)
@@ -109,16 +113,39 @@ function createEngine(container, onPick) {
   const renderer = new THREE.WebGLRenderer({ antialias: true })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  // رندر واقع‌گرا: tone mapping فیلمی (رنگ‌های روشن نسوزند و سایه‌ها نرم شوند)
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.05
   renderer.setClearColor(BG_COLOR, 1)
   container.appendChild(renderer.domElement)
 
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(45, 1, 10, 100000)
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.1))
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.1)
+  scene.add(hemi)
   const sun = new THREE.DirectionalLight(0xffffff, 1.2)
   sun.position.set(3000, 5000, 4000)
   sun.castShadow = true
+  // سایه‌ی نرم با کادر بزرگ (اتاق تا چند متر)؛ بدون این کادر سایه‌ها فقط گوشه‌ی صحنه می‌افتادند
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.camera.left = -8000
+  sun.shadow.camera.right = 8000
+  sun.shadow.camera.top = 8000
+  sun.shadow.camera.bottom = -8000
+  sun.shadow.camera.near = 100
+  sun.shadow.camera.far = 30000
+  sun.shadow.bias = -0.0005
+  sun.shadow.normalBias = 20
   scene.add(sun)
+  // نور محیطی استودیو: بازتاب و روشنایی نرم همه‌طرفه — بیشترین سهم را در «عکس‌گونه» شدن رندر دارد
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  const roomEnv = new RoomEnvironment()
+  const envMap = pmrem.fromScene(roomEnv, 0.04).texture
+  if (roomEnv.dispose) roomEnv.dispose()
+  pmrem.dispose()
+  scene.environment = envMap
+  scene.environmentIntensity = 0.55
 
   const controls = new OrbitControls(camera, renderer.domElement)
   // حرکت نرم‌تر و پاسخ سریع‌تر به ماوس
@@ -128,7 +155,18 @@ function createEngine(container, onPick) {
   controls.zoomSpeed = 2.2
   controls.panSpeed = 1.4
 
-  const engine = { renderer, scene, camera, controls, layout: null, hiddenKey: null, doorsFaded: false, picked: null }
+  const engine = { renderer, scene, camera, controls, layout: null, hiddenKey: null, doorsFaded: false, picked: null, realistic: true }
+  // کیفیت رندر: واقع‌گرا (نور محیطی + سایه‌ی نرم + tone mapping) یا سریع (مثل قبل، فقط رنگ ساده)
+  engine.setRealistic = (on) => {
+    const realistic = Boolean(on)
+    engine.realistic = realistic
+    scene.environment = realistic ? envMap : null
+    scene.environmentIntensity = realistic ? 0.55 : 0
+    renderer.toneMapping = realistic ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping
+    renderer.toneMappingExposure = realistic ? 1.05 : 1
+    hemi.intensity = realistic ? 0.35 : 1.1
+    sun.intensity = realistic ? 2.6 : 1.2
+  }
 
   const resize = () => {
     const w = container.clientWidth
@@ -178,6 +216,7 @@ function createEngine(container, onPick) {
     renderer.domElement.removeEventListener('pointerup', onUp)
     controls.dispose()
     renderer.dispose()
+    if (envMap) envMap.dispose()
     container.removeChild(renderer.domElement)
   }
   return engine
@@ -370,6 +409,9 @@ export default function View3D({
   plinthProfile = null,
   // عرض قاب درب قابدار (سبک کلاسیک، فاز ۲)؛ ۰ یعنی درب صاف
   doorDecor = null,
+  // بافت چوب پروژه (سه اسلات نما/بدنه/صفحه) + عکس‌های کتابخانه‌ی چوب برای «رندر واقع‌گرا»
+  wood = DEFAULT_WOOD,
+  woodImages = NO_WOOD_IMAGES,
   showHardware = true,
   onToggleHardware = () => {},
 }) {
@@ -392,6 +434,10 @@ export default function View3D({
   const [fixedWalls, setFixedWalls] = useState(false)
   // «نمایش خام صفحه»: فقط صفحه‌ی کابینتی با حفره‌های سینک/گاز و دوربرش ستون دیده می‌شود
   const [sheetOnly, setSheetOnly] = useState(false)
+  // کیفیت رندر: واقع‌گرا (نور محیطی استودیو، سایه‌ی نرم، tone mapping فیلمی) یا سریع
+  const [realistic, setRealistic] = useState(true)
+  // با دیکد شدن عکس‌های چوب یک بار زیاد می‌شود تا صحنه با بافت دوباره ساخته شود
+  const [woodTick, setWoodTick] = useState(0)
   const dimRefs = useRef({})
   const leaderRefs = useRef({})
 
@@ -404,6 +450,23 @@ export default function View3D({
       engineRef.current = null
     }
   }, [])
+
+  // کیفیت رندر با دکمه‌ی «رندر واقع‌گرا» عوض می‌شود
+  useEffect(() => {
+    const engine = engineRef.current
+    if (engine && engine.setRealistic) engine.setRealistic(realistic)
+  }, [realistic])
+
+  // عکس‌های کتابخانه‌ی چوب باید قبل از ساخت صحنه در حافظه دیکد شده باشند
+  useEffect(() => {
+    let cancelled = false
+    prepareWoodImages(woodImages).then(() => {
+      if (!cancelled) setWoodTick((n) => n + 1)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [woodImages])
 
   // با تغییر چیدمان یا نما، دوربین و صحنه به‌روز می‌شوند
   useEffect(() => {
@@ -430,13 +493,15 @@ export default function View3D({
     engine.crownProfile = crownProfile
     engine.plinthProfile = plinthProfile
     engine.doorDecor = doorDecor
+    engine.wood = wood
+    engine.woodImages = woodImages
     engine.sheetOnly = sheetOnly
     engine.camera.position.set(...cam.position)
     engine.controls.target.set(...cam.target)
     engine.controls.update()
     const hidden = fixedWalls ? {} : hiddenWallsOf(cam.position, room)
     rebuild(engine, hidden)
-  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, crownProfile, plinthProfile, doorDecor])
+  }, [layout, view, fixedWalls, sheetOnly, bodyThickness, countertop, plinthSheet, crownSheet, hardwareMarks, bodyColor, facadeColor, backColor, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, crownProfile, plinthProfile, doorDecor, wood, woodImages, woodTick])
 
   // تغییر کارکرد کلیک چپ
   useEffect(() => {
@@ -546,12 +611,15 @@ export default function View3D({
     return () => cancelAnimationFrame(frame)
   }, [dimSpecs])
 
-  // ذخیره‌ی عکس با کیفیت بالا (برای واتساپ/فایل مشتری)
+  // رندر و ذخیره‌ی عکس با کیفیت بالا: سه برابر رزولوشن نمایش، با نور محیطی/سایه‌ی نرم
+  // (حتی اگر حالت سریع روشن باشد، عکس خروجی همیشه واقع‌گرا گرفته می‌شود)
   function saveShot() {
     const engine = engineRef.current
     if (!engine) return
     const previous = engine.renderer.getPixelRatio()
-    engine.renderer.setPixelRatio(Math.max(2, previous))
+    const wasRealistic = engine.realistic !== false
+    engine.renderer.setPixelRatio(Math.max(3, previous))
+    engine.setRealistic(true)
     engine.renderer.render(engine.scene, engine.camera)
     let url = ''
     try {
@@ -560,6 +628,7 @@ export default function View3D({
       url = ''
     }
     engine.renderer.setPixelRatio(previous)
+    engine.setRealistic(wasRealistic)
     engine.renderer.render(engine.scene, engine.camera)
     if (!url) {
       setExportInfo('عکس گرفته نشد؛ دوباره تلاش کنید.')
@@ -632,7 +701,7 @@ export default function View3D({
       },
       engine.gaps,
       engine.ties,
-      { backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile, crownProfile: engine.crownProfile, plinthProfile: engine.plinthProfile, doorDecor: engine.doorDecor },
+      { backGroove: engine.backGroove, handleProfile: engine.handleProfile, frameProfile: engine.frameProfile, crownProfile: engine.crownProfile, plinthProfile: engine.plinthProfile, doorDecor: engine.doorDecor, wood: { slots: engine.wood, images: engine.woodImages } },
     )
   }
   function disposeScene(content) {
@@ -759,9 +828,12 @@ export default function View3D({
         >
           {sheetOnly ? 'نمایش کامل مدل' : 'فقط صفحه‌کابینتی (نمایش خام)'}
         </button>
+        <button type="button" className={realistic ? 'primary' : ''} onClick={() => setRealistic((v) => !v)}>
+          {realistic ? 'رندر واقع‌گرا روشن است' : 'رندر واقع‌گرا (نور محیطی و بافت چوب)'}
+        </button>
         <button type="button" onClick={saveShot}>
           <Icon name="camera" size={15} />
-          ذخیره‌ی عکس با کیفیت
+          رندر و ذخیره‌ی عکس (PNG با کیفیت)
         </button>
         <button type="button" className={present ? 'primary' : ''} onClick={() => setPresent((v) => !v)}>
           <Icon name="expand" size={15} />

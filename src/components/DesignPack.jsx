@@ -8,6 +8,7 @@ import { estimateRows, projectMeters } from '../lib/estimate.js'
 import { num, dimText, todayText } from '../lib/format.js'
 import { savePagePdf } from '../lib/storage.js'
 import { readImageAsDataUrl } from '../lib/imageFile.js'
+import { prepareWoodImages } from '../lib/woodTextures.js'
 import Icon from './Icon.jsx'
 
 const fmt = (n) => Math.round(n).toLocaleString('fa-IR')
@@ -31,6 +32,9 @@ export default function DesignPack({
   crownProfile,
   plinthProfile,
   doorDecor = null,
+  // بافت چوب پروژه و کتابخانه‌ی چوب برای عکس‌های واقع‌گرای سند
+  wood = null,
+  woodImages = [],
   sheetColors,
   hardwareList,
   estimate,
@@ -112,8 +116,16 @@ export default function DesignPack({
     if (!need.length) return undefined
     let cancelled = false
     import('../lib/snapshot3d.js')
-      .then(({ renderLayoutViews }) => {
+      .then(async ({ renderLayoutViews }) => {
         if (cancelled) return
+        // عکس‌های چوب باید قبل از ساخت صحنه دیکد شده باشند (ساخت صحنه هم‌زمان است)
+        if (wood && woodImages.length) {
+          try {
+            await prepareWoodImages(woodImages)
+          } catch {
+            // بی‌بافت هم عکس گرفته می‌شود
+          }
+        }
         const result = renderLayoutViews({
           layout,
           bodyThickness,
@@ -123,6 +135,7 @@ export default function DesignPack({
           crownProfile,
           plinthProfile,
           doorDecor,
+          wood: wood ? { slots: wood, images: woodImages } : null,
           colors: { facade: facadeColorOf(sheetColors, layout), sheetColors },
           gaps,
           ties,
@@ -142,7 +155,7 @@ export default function DesignPack({
     return () => {
       cancelled = true
     }
-  }, [layout, bodyThickness, countertop, plinthSheet, crownSheet, crownProfile, plinthProfile, doorDecor, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, customIso, customFront, frontPad])
+  }, [layout, bodyThickness, countertop, plinthSheet, crownSheet, crownProfile, plinthProfile, doorDecor, wood, woodImages, sheetColors, gaps, ties, backGroove, handleProfile, frameProfile, customIso, customFront, frontPad])
 
   // انتخاب عکس از فایل: کوچک و فشرده می‌شود تا در داده‌ی پروژه بماند
   async function pickShot(slot, event) {

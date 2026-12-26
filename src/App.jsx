@@ -33,11 +33,17 @@ import { cncMeters } from './lib/cnc.js'
 import { PROJECT_STYLES, styleConfigFor, profileName, styleOf } from './lib/profiles.js'
 import { DEFAULT_DOOR_DECOR } from './lib/classicDoor.js'
 import DoorDecorFields from './components/DoorDecorFields.jsx'
+import WoodFields from './components/WoodFields.jsx'
+import { woodOf, DEFAULT_WOOD } from './lib/woodTextures.js'
+import { readImageAsDataUrl } from './lib/imageFile.js'
 import packageInfo from '../package.json'
 
 // بخش‌های بخش کارفرما. بخش‌های بدون پیاده‌سازی در مراحل بعد تکمیل می‌شوند.
 // بخش‌های پنل کارفرما. بخش‌های لوازم اداری (خرید، برچسب، سند، پروفایل، پشتیبان) زیر
 // بخش‌های شماره‌دار قبلی می‌آیند تا شماره‌گذاری اصلی دست‌نخورده بماند.
+// آرایه‌ی ثابت (نه [] تازه در هر رندر) تا افکت‌های وابسته به کتابخانه‌ی چوب بی‌پایان اجرا نشوند
+const NO_IMAGES = []
+
 const SECTIONS = [
   { id: 'dashboard', label: 'داشبورد', icon: 'screens', group: 'شروع', ready: true },
   { id: 'customers', label: '۱. مشتریان', icon: 'users', group: 'فروش و انبار', ready: true },
@@ -78,6 +84,8 @@ function normalizeProject(p, profile = null) {
     style: styleOf(p),
     // تنظیمات دکور درب همین پروژه (قاب داخلی/خارجی، عمق داخلی/خارجی)؛ بدون مقدار = پیش‌فرض
     classic: classicStyleOf(p.classic),
+    // بافت چوب هر بخش برای «رندر واقع‌گرا» (نما/بدنه/صفحه)؛ بدون مقدار = رنگ ساده
+    wood: woodOf(p.wood),
   }
 }
 
@@ -300,6 +308,17 @@ export default function App() {
       ...prev,
       projects: prev.projects.map((p) => (p.id === selectedProjectId ? { ...normalizeProject(p), ...patch } : p)),
     }))
+  }
+
+  // افزودن عکس چوب دلخواه به کتابخانه‌ی چوب و سوارکردنش روی همان اسلات پروژه (forSlot = facade/body/sheet)
+  async function addWoodImage(file, forSlot = null) {
+    const dataUrl = await readImageAsDataUrl(file, { maxWidth: 1024, maxHeight: 1024, quality: 0.85 })
+    if (!dataUrl) return
+    const img = { id: createId(), name: String(file.name || 'عکس چوب').slice(0, 60), data: dataUrl }
+    setData((prev) => ({ ...prev, woodImages: [...(prev.woodImages || []), img] }))
+    if (forSlot && selectedProjectId) {
+      updateProject({ wood: { ...((selectedProject && selectedProject.wood) || DEFAULT_WOOD), [forSlot]: `img:${img.id}` } })
+    }
   }
 
   // شیار ورق پشت: عرض شیار = ضخامت ورق پشتی که برای همین پروژه انتخاب شده (پیش‌فرض ۳ میلی)
@@ -530,6 +549,13 @@ export default function App() {
               ? `تاج: ${profileName(projectStyle.crownProfile, 'crown')} · پاخور: ${profileName(projectStyle.plinthProfile, 'plinth')} — مدل و قیمت پروفیل از «موجودی انبار» خوانده می‌شود.`
               : 'تاج و پاخور از ورق ساده و درب‌ها صاف ساخته می‌شوند (ردیف‌های متر مربعی در لیست قطعات و پیش‌فاکتور).'}
           </p>
+          {/* بافت چوب برای «رندر واقع‌گرا»: بافت آماده یا عکس چوب کاربر برای نما/بدنه/صفحه */}
+          <WoodFields
+            value={selectedProject.wood || DEFAULT_WOOD}
+            images={data.woodImages || NO_IMAGES}
+            onChange={(patch) => updateProject({ wood: { ...(selectedProject.wood || DEFAULT_WOOD), ...patch } })}
+            onAddImage={addWoodImage}
+          />
         </div>
         {copyForm && copyForm.sourceId === selectedProjectId && (
           <form className="card form-grid" onSubmit={submitCopyForm}>
@@ -627,6 +653,9 @@ export default function App() {
       crownProfile: projectStyle.crownProfile,
       plinthProfile: projectStyle.plinthProfile,
       doorDecor: projectStyle.doorDecor,
+      // بافت چوب و کتابخانه‌ی چوب برای «رندر واقع‌گرا»
+      wood: (selectedProject && selectedProject.wood) || DEFAULT_WOOD,
+      woodImages: data.woodImages || NO_IMAGES,
     }
   }
 
@@ -797,6 +826,8 @@ export default function App() {
         customerName: selectedProjectCustomer ? selectedProjectCustomer.name : '',
         profile: data.profile,
         // عکس‌های انتخابی و فاصله‌ی دوربین نمای روبه‌رو، همراه پروژه ذخیره می‌شوند
+        wood: (selectedProject && selectedProject.wood) || DEFAULT_WOOD,
+        woodImages: data.woodImages || NO_IMAGES,
         packImages: (selectedProject && selectedProject.packImages) || {},
         onPackImage: (slot, url) =>
           updateProject({
