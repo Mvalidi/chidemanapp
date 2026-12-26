@@ -2146,34 +2146,103 @@ tr.cutlist-active td { background: rgba(77, 141, 255, 0.2) !important; }
 .reminder-form-card { position:relative; overflow:hidden; background:radial-gradient(circle at 100% 0,rgba(77,141,255,.12),transparent 34%),linear-gradient(150deg,var(--surface-1),#0b1a31); }.reminder-form-card::before { content:''; position:absolute; inset-inline-start:0; top:0; width:4px; height:100%; background:linear-gradient(180deg,var(--accent-2),var(--accent)); }.reminder-form-card .dashboard-card-head { padding-bottom:13px; border-bottom:1px solid rgba(77,141,255,.18); }.reminder-form-card .dashboard-form { gap:13px; }.reminder-form-card .dashboard-form label { color:#b7cae2; }.reminder-form-card .dashboard-submit { min-height:44px; border:1px solid rgba(52,211,224,.35); background:linear-gradient(135deg,#2563eb,#0891b2); box-shadow:0 12px 25px -16px #22d3ee; }.reminder-form-card .dashboard-submit:hover { background:linear-gradient(135deg,#3478f0,#0eabc8); transform:translateY(-1px); }.reminder-form-card .dashboard-submit:disabled { opacity:.48; cursor:not-allowed; transform:none; }.reminder-form-card .dashboard-form input,.reminder-form-card .dashboard-form select,.reminder-form-card .dashboard-form textarea { border-color:rgba(77,141,255,.38); border-radius:11px; }.reminder-form-card .dashboard-form input:hover,.reminder-form-card .dashboard-form select:hover,.reminder-form-card .dashboard-form textarea:hover { border-color:rgba(52,211,224,.55); }
 
 
-/* کتابخانه‌ی چوب (رندر واقع‌گرا): کادر نمونه‌ی رنگ/طرح + ردیف نمونه‌های کوچک برای انتخاب سریع */
-.wood-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.wood-title { font-size: 12px; color: var(--text-2); }
-.wood-pick { display: flex; align-items: center; gap: 8px; }
-.wood-pick select { flex: 1 1 auto; min-width: 0; }
+/* نوار «سبک پروژه»: سرصفحه، نشان‌ها، انتخاب سبک/دکور درب و کارت‌های بافت چوب */
+.project-style { display: flex; flex-direction: column; gap: 14px; }
+.style-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.style-head h3 { margin: 0; font-size: 15px; color: var(--text); }
+.style-head-text .hint { margin: 2px 0 0; font-size: 11.5px; }
+.style-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.style-badge {
+  padding: 4px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  max-width: 340px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.style-badge.is-classic { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.style-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.style-note { margin: 0; }
+
+/* بافت چوب (رندر واقع‌گرا): کارت هر بخش با کادر نمونه‌ی بزرگ + ردیف نمونه‌های کوچک قابل کلیک */
+.wood-block { border-top: 1px dashed var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.wood-block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.wood-block-head strong { font-size: 13px; color: var(--text); }
+.wood-block-head .hint { margin: 0; font-size: 11.5px; }
+.wood-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+.wood-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.wood-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.wood-head-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.wood-head-text strong { font-size: 12.5px; color: var(--text); }
+.wood-name { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wood-swatch {
   flex: none;
-  width: 46px;
-  height: 46px;
-  border-radius: 10px;
-  border: 1px solid var(--line-strong);
-  background: #e2e8f0 center / cover no-repeat;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
+  overflow: hidden;
+  background-color: var(--surface-3);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28), 0 8px 16px -10px rgba(0, 0, 0, 0.65);
 }
 .wood-swatch.is-none,
 .wood-chip.is-none {
-  background: repeating-linear-gradient(45deg, rgba(148, 163, 184, 0.2) 0 5px, rgba(148, 163, 184, 0.38) 5px 10px);
+  /* «بدون بافت»: خط مورب ملایم روی سطح تیره/روشن پوسته (نه کادر سفید) */
+  background-image: linear-gradient(135deg, transparent 46%, var(--line-strong) 46%, var(--line-strong) 54%, transparent 54%);
 }
-.wood-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wood-chips { display: flex; gap: 5px; }
 .wood-chip {
-  width: 32px;
-  height: 32px;
+  /* کشیده/جمع می‌شوند تا همه‌ی نمونه‌ها در یک ردیف کارت جا شوند (بی‌شکستن به ردیف بعد) */
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 34px;
+  height: 28px;
   padding: 0;
-  border-radius: 8px;
-  border: 2px solid transparent;
-  background: #e2e8f0 center / cover no-repeat;
+  border: 0;
+  border-radius: 7px;
+  background-color: var(--surface-3);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
   cursor: pointer;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.26);
+  transition: transform 120ms var(--ease), box-shadow 120ms var(--ease);
 }
-.wood-chip:hover { border-color: var(--line-strong); }
-.wood-chip.is-active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.wood-chip:hover { transform: translateY(-1px); box-shadow: 0 0 0 1px var(--muted); }
+.wood-chip.is-active { box-shadow: 0 0 0 2px var(--accent), 0 6px 12px -8px var(--accent); }
+.wood-foot { display: flex; align-items: center; gap: 8px; }
+.wood-foot select {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 7px 10px;
+  padding-inline-end: 30px;
+  min-height: 34px;
+  background-color: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(0% + 14px) calc(50% + 1px), calc(0% + 19px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+.wood-foot select:hover { border-color: var(--muted); }
+.wood-foot select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+.wood-foot button { flex: none; min-height: 34px; padding: 6px 11px; font-size: 12.5px; }

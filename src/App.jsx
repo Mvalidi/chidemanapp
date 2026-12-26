@@ -31,7 +31,7 @@ import { nowMs, clockText } from './lib/format.js'
 import { readNavCollapsed, saveNavCollapsed } from './lib/theme.js'
 import { cncMeters } from './lib/cnc.js'
 import { PROJECT_STYLES, styleConfigFor, profileName, styleOf } from './lib/profiles.js'
-import { DEFAULT_DOOR_DECOR } from './lib/classicDoor.js'
+import { DEFAULT_DOOR_DECOR, doorDecorText } from './lib/classicDoor.js'
 import DoorDecorFields from './components/DoorDecorFields.jsx'
 import WoodFields from './components/WoodFields.jsx'
 import { woodOf, DEFAULT_WOOD } from './lib/woodTextures.js'
@@ -528,34 +528,61 @@ export default function App() {
     const style = styleOf(selectedProject)
     return (
       <>
-        {/* سبک و دکور درب همین پروژه: مدرن (ورق ساده و درب صاف) یا کلاسیک (پروفیل تزئینی + دکور درب) */}
-        <div className="card form-grid no-print project-style">
-          <label>
-            سبک پروژه
-            <select value={style} onChange={(e) => setProjectStyle(e.target.value)}>
-              {PROJECT_STYLES.map((s) => (
-                <option key={s.id} value={s.id}>{s.label}</option>
-              ))}
-            </select>
-          </label>
-          {style === 'classic' && (
-            <DoorDecorFields
-              value={selectedProject.classic || DEFAULT_DOOR_DECOR}
-              onChange={(patch) => setProjectStyle(style, patch)}
-            />
-          )}
-          <p className="hint">
+        {/* نوار سبک پروژه: مدرن (ورق ساده و درب صاف) یا کلاسیک (پروفیل تزئینی + دکور درب) + بافت چوب رندر */}
+        <div className="card no-print project-style">
+          <div className="style-head">
+            <div className="style-head-text">
+              <h3>سبک پروژه</h3>
+              <p className="hint">سبک و دکور درب روی قطعه‌ها، لیست برش و پیش‌فاکتور همین پروژه اثر دارد.</p>
+            </div>
+            <div className="style-badges">
+              <span className={`style-badge${style === 'classic' ? ' is-classic' : ''}`}>
+                {style === 'classic' ? 'کلاسیک' : 'مدرن'}
+              </span>
+              {style === 'classic' && (
+                <span className="style-badge" title={doorDecorText(projectStyle.doorDecor)}>
+                  {doorDecorText(projectStyle.doorDecor)}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="form-grid style-grid">
+            <label>
+              سبک پروژه
+              <select value={style} onChange={(e) => setProjectStyle(e.target.value)}>
+                {PROJECT_STYLES.map((s) => (
+                  <option key={s.id} value={s.id}>{s.label}</option>
+                ))}
+              </select>
+              <span className="hint">با تغییر سبک، ردیف‌های تاج/پاخور و دکور درب‌ها بازتولید می‌شوند.</span>
+            </label>
+            {style === 'classic' && (
+              <DoorDecorFields
+                value={selectedProject.classic || DEFAULT_DOOR_DECOR}
+                onChange={(patch) => setProjectStyle(style, patch)}
+              />
+            )}
+          </div>
+          <p className="hint style-note">
             {style === 'classic'
               ? `تاج: ${profileName(projectStyle.crownProfile, 'crown')} · پاخور: ${profileName(projectStyle.plinthProfile, 'plinth')} — مدل و قیمت پروفیل از «موجودی انبار» خوانده می‌شود.`
               : 'تاج و پاخور از ورق ساده و درب‌ها صاف ساخته می‌شوند (ردیف‌های متر مربعی در لیست قطعات و پیش‌فاکتور).'}
           </p>
           {/* بافت چوب برای «رندر واقع‌گرا»: بافت آماده یا عکس چوب کاربر برای نما/بدنه/صفحه */}
-          <WoodFields
-            value={selectedProject.wood || DEFAULT_WOOD}
-            images={data.woodImages || NO_IMAGES}
-            onChange={(patch) => updateProject({ wood: { ...(selectedProject.wood || DEFAULT_WOOD), ...patch } })}
-            onAddImage={addWoodImage}
-          />
+          <div className="wood-block">
+            <div className="wood-block-head">
+              <strong>بافت چوب (رندر واقع‌گرا)</strong>
+              <span className="hint">
+                روی هر نمونه بزن تا انتخاب شود؛ یا با «عکس چوب…» عکس چوب خودت را اضافه کن (تکرار ۶۰ سانتی‌متر، رگه‌ی درب عمودی).
+              </span>
+            </div>
+            <WoodFields
+              value={selectedProject.wood || DEFAULT_WOOD}
+              images={data.woodImages || NO_IMAGES}
+              onChange={(patch) => updateProject({ wood: { ...(selectedProject.wood || DEFAULT_WOOD), ...patch } })}
+              onAddImage={addWoodImage}
+            />
+          </div>
         </div>
         {copyForm && copyForm.sourceId === selectedProjectId && (
           <form className="card form-grid" onSubmit={submitCopyForm}>
