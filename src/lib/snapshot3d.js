@@ -46,12 +46,12 @@ export function renderLayoutViews({
   renderer.shadowMap.type = THREE.PCFShadowMap
   // مثل نمای سه‌بعدی: tone mapping فیلمی تا عکس‌های سند تأیید طرح هم «عکس‌گونه» باشند
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.05
+  renderer.toneMappingExposure = 0.92
   renderer.setClearColor(BG_COLOR, 1)
 
   const scene = new THREE.Scene()
   scene.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 0.35))
-  const sun = new THREE.DirectionalLight(0xffffff, 2.6)
+  const sun = new THREE.DirectionalLight(0xffffff, 1.9)
   sun.position.set(3000, 5000, 4000)
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
@@ -70,7 +70,7 @@ export function renderLayoutViews({
   scene.environment = pmrem.fromScene(roomEnv, 0.04).texture
   if (roomEnv.dispose) roomEnv.dispose()
   pmrem.dispose()
-  scene.environmentIntensity = 0.55
+  scene.environmentIntensity = 0.5
 
   const room = roomSize(layout)
   const camera = new THREE.PerspectiveCamera(45, width / height, 10, 100000)

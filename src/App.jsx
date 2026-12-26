@@ -312,7 +312,7 @@ export default function App() {
 
   // افزودن عکس چوب دلخواه به کتابخانه‌ی چوب و سوارکردنش روی همان اسلات پروژه (forSlot = facade/body/sheet)
   async function addWoodImage(file, forSlot = null) {
-    const dataUrl = await readImageAsDataUrl(file, { maxWidth: 1024, maxHeight: 1024, quality: 0.85 })
+    const dataUrl = await readImageAsDataUrl(file, { maxWidth: 1280, maxHeight: 1280, quality: 0.88 })
     if (!dataUrl) return
     const img = { id: createId(), name: String(file.name || 'عکس چوب').slice(0, 60), data: dataUrl }
     setData((prev) => ({ ...prev, woodImages: [...(prev.woodImages || []), img] }))

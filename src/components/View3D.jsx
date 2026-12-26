@@ -116,7 +116,7 @@ function createEngine(container, onPick) {
   renderer.shadowMap.type = THREE.PCFShadowMap
   // رندر واقع‌گرا: tone mapping فیلمی (رنگ‌های روشن نسوزند و سایه‌ها نرم شوند)
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.05
+  renderer.toneMappingExposure = 0.92
   renderer.setClearColor(BG_COLOR, 1)
   container.appendChild(renderer.domElement)
 
@@ -145,7 +145,7 @@ function createEngine(container, onPick) {
   if (roomEnv.dispose) roomEnv.dispose()
   pmrem.dispose()
   scene.environment = envMap
-  scene.environmentIntensity = 0.55
+  scene.environmentIntensity = 0.5
 
   const controls = new OrbitControls(camera, renderer.domElement)
   // حرکت نرم‌تر و پاسخ سریع‌تر به ماوس
@@ -161,11 +161,11 @@ function createEngine(container, onPick) {
     const realistic = Boolean(on)
     engine.realistic = realistic
     scene.environment = realistic ? envMap : null
-    scene.environmentIntensity = realistic ? 0.55 : 0
+    scene.environmentIntensity = realistic ? 0.5 : 0
     renderer.toneMapping = realistic ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping
-    renderer.toneMappingExposure = realistic ? 1.05 : 1
+    renderer.toneMappingExposure = realistic ? 0.92 : 1
     hemi.intensity = realistic ? 0.35 : 1.1
-    sun.intensity = realistic ? 2.6 : 1.2
+    sun.intensity = realistic ? 1.9 : 1.2
   }
 
   const resize = () => {

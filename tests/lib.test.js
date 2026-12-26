@@ -40,7 +40,7 @@ import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage
 import { designChecklist } from '../src/lib/checklist.js'
 import { resolveTemplates, applyTemplate, summarize } from '../src/lib/templates.js'
 import { buildScene, cameraFor, roomSize, wallSpace } from '../src/lib/scene3d.js'
-import { WOOD_PRESETS, WOOD_SLOTS, WOOD_TILE_MM, paintWoodPreset, woodColorKey, woodOf, woodRefLabel } from '../src/lib/woodTextures.js'
+import { WOOD_PRESETS, WOOD_SLOTS, WOOD_TILE_MM, paintWoodPreset, woodColorKey, woodOf, woodRefLabel, woodSwatchUrl } from '../src/lib/woodTextures.js'
 import { cabinetPieces, cabinetPartRows, createFloor, drawerFrontHeights, floorBands, floorsOf, normalizeFloor, isCabinetModule, createCoffeeFloors, coffeeNicheSpace, coffeeInsertShapes, coffeeNicheFloorIndex, shelfSpaceHeights, shelfPositions, shelfHeightMode } from '../src/lib/cabinet.js'
 import { MODULES, boxInsertOptions } from '../src/lib/modules.js'
 import { buildExplodedUnit } from '../src/lib/explode3d.js'
@@ -3554,10 +3554,19 @@ test('رندر واقع‌گرا: بافت چوب (اسلات‌ها، بافت 
   const ctx = fakeCtx()
   paintWoodPreset(ctx, oak, 256)
   assert.equal(ctx.calls.fillRect, 1)
-  assert.equal(ctx.calls.stroke, oak.lines * 3)
+  // هر نوار/رگه سه بار (خودش و دو نسخه‌ی جابه‌جا برای تکرار بی‌درز) و هر منفذ یک خط کوتاه
+  assert.equal(ctx.calls.stroke, (oak.bands + oak.lines) * 3 + oak.pores)
+  // کتابخانه چند بافت آماده دارد و همه برچسب/رنگ معتبر دارند
+  assert.ok(WOOD_PRESETS.length >= 8)
+  for (const preset of WOOD_PRESETS) {
+    assert.ok(preset.label && /^#[0-9a-f]{6}$/i.test(preset.base), preset.id)
+  }
   const white = fakeCtx()
   paintWoodPreset(white, WOOD_PRESETS.find((p) => p.id === 'white'), 256)
   assert.equal(white.calls.stroke, 0)
+  // عکس کتابخانه: نمونه‌اش همان dataURL خودش است (بدون canvas)
+  assert.equal(woodSwatchUrl('img:abc', [{ id: 'abc', name: 'x', data: 'data:image/jpeg;base64,AAA' }]), 'data:image/jpeg;base64,AAA')
+  assert.equal(woodSwatchUrl(''), '')
 
   // --- متریال سه‌بعدی: قطعه‌ی هم‌رنگ اسلات بافت می‌گیرد و UV بر حسب میلی‌متر است ---
   const layout = sampleLayout()
