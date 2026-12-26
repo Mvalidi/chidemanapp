@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { DEFAULT_WOOD, prepareWoodImages } from '../lib/woodTextures.js'
 import { ENV_PRESETS, envPresetOf } from '../lib/renderEnvs.js'
-import { encodeGif } from '../lib/gif.js'
+import { SPIN_VIDEO, pickSpinVideoMime, spinQualityFor, spinVideoExt } from '../lib/spinVideo.js'
 import { VIEWS, roomSize, cameraFor, buildScene, hiddenWallsOf, wallsKey, placementWorldBox } from '../lib/scene3d.js'
 import { roomGeometry, wallDirectionLabel } from '../lib/room.js'
 import HardwareLegend from './HardwareLegend.jsx'
@@ -243,9 +243,11 @@ function createEngine(container, onPick) {
 
   let frame
   const animate = () => {
-    controls.update()
-    refreshWalls(engine)
-    renderer.render(scene, camera)
+    if (!engine.suspend) {
+      controls.update()
+      refreshWalls(engine)
+      renderer.render(scene, camera)
+    }
     frame = requestAnimationFrame(animate)
   }
   animate()
@@ -725,17 +727,25 @@ export default function View3D({
     setExportInfo('عکس سه‌بعدی ذخیره شد.')
   }
 
-  // چرخش ۳۶۰ درجه: دوربین دور هدف می‌چرخد، از هر زاویه یک فریم گرفته می‌شود و به GIF
-  // تبدیل می‌شود (برای فرستادن به مشتری در واتس‌اپ). دیوارهای پشت دوربین در هر فریم خودکار پنهان می‌شوند.
+  // چرخش ۳۶۰ درجه: ویدیوی کوتاه و آرام (پیش‌فرض ۱۲ ثانیه برای یک دور کامل) از دوربین که دور
+  // کابینت می‌چرخد؛ با MediaRecorder از خود بوم سه‌بعدی ضبط می‌شود (اول MP4/H.264، بعد WebM).
+  // کیفیت (۱۹۲۰×۱۰۸۰ یا پایین‌تر) بر اساس سرعت رندر همین دستگاه انتخاب می‌شود تا ویدیو روان بماند.
   async function exportSpin() {
     const engine = engineRef.current
     if (!engine || !engine.layout) return
-    setExportInfo('در حال ساخت چرخش ۳۶۰ درجه…')
+    const canvas = engine.renderer.domElement
+    if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
+      setExportInfo('این نسخه ضبط ویدیو را پشتیبانی نمی‌کند.')
+      return
+    }
+    const mime = pickSpinVideoMime((type) => MediaRecorder.isTypeSupported(type))
+    if (!mime) {
+      setExportInfo('ضبط ویدیو در این نسخه پشتیبانی نمی‌شود.')
+      return
+    }
+    setExportInfo('در حال ساخت ویدیوی چرخش ۳۶۰ درجه…')
     // یک لحظه صبر تا پیام روی صفحه بیاید
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    const W = 520
-    const H = 360
-    const COUNT = 28
+    await new Promise((resolve) => setTimeout(resolve, 40))
     const room = roomSize(engine.layout)
     const prevPos = engine.camera.position.clone()
     const prevTarget = engine.controls.target.clone()
@@ -743,42 +753,75 @@ export default function View3D({
     const prevRatio = engine.renderer.getPixelRatio()
     const prevFixed = engine.fixedWalls
     const wasRealistic = engine.realistic !== false
+    engine.suspend = true
     engine.fixedWalls = false
     engine.setRealistic(true)
     engine.renderer.setPixelRatio(1)
-    engine.renderer.setSize(W, H, false)
-    engine.camera.aspect = W / H
-    engine.camera.updateProjectionMatrix()
-    const gl = engine.renderer.getContext()
-    const buf = new Uint8Array(W * H * 4)
-    const frames = []
     const offset = prevPos.clone().sub(prevTarget)
+    const place = (angle) => {
+      const cos = Math.cos(angle)
+      const sin = Math.sin(angle)
+      engine.camera.position.set(
+        prevTarget.x + offset.x * cos + offset.z * sin,
+        prevTarget.y + offset.y,
+        prevTarget.z - offset.x * sin + offset.z * cos,
+      )
+      engine.camera.lookAt(prevTarget)
+    }
+    // دیوارهای پشت دوربین این زاویه پنهان/آشکار می‌شوند (چند بار در طول یک دور کامل)
+    const showWalls = () => {
+      const hidden = hiddenWallsOf(engine.camera.position.toArray(), room)
+      if (wallsKey(hidden) !== engine.hiddenKey) rebuild(engine, hidden)
+    }
+    const sizeFor = (q) => {
+      engine.renderer.setSize(q.width, q.height, false)
+      engine.camera.aspect = q.width / q.height
+      engine.camera.updateProjectionMatrix()
+    }
+    let chunks = []
     try {
-      for (let i = 0; i < COUNT; i++) {
-        const angle = (i / COUNT) * Math.PI * 2
-        const cos = Math.cos(angle)
-        const sin = Math.sin(angle)
-        engine.camera.position.set(
-          prevTarget.x + offset.x * cos + offset.z * sin,
-          prevTarget.y + offset.y,
-          prevTarget.z - offset.x * sin + offset.z * cos,
-        )
-        engine.camera.lookAt(prevTarget)
-        // دیوارهای پشت دوربین این فریم پنهان می‌شوند تا داخل اتاق دیده شود
-        const hidden = hiddenWallsOf(engine.camera.position.toArray(), room)
-        if (wallsKey(hidden) !== engine.hiddenKey) rebuild(engine, hidden)
-        engine.renderer.render(engine.scene, engine.camera)
-        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf)
-        // WebGL تصویر را از پایین به بالا می‌دهد؛ GIF باید از بالا به پایین باشد
-        const rgba = new Uint8ClampedArray(W * H * 4)
-        for (let y = 0; y < H; y++) {
-          const from = (H - 1 - y) * W * 4
-          rgba.set(buf.subarray(from, from + W * 4), y * W * 4)
-        }
-        frames.push(rgba)
+      // انتخاب کیفیت: چند فریم آزمایشی در ۱۰۸۰p رندر و زمان‌گیری می‌شود
+      place(0)
+      showWalls()
+      const q0 = spinQualityFor(0)
+      sizeFor(q0)
+      engine.renderer.render(engine.scene, engine.camera)
+      const t0 = performance.now()
+      for (let i = 0; i < 4; i++) engine.renderer.render(engine.scene, engine.camera)
+      const msPerFrame = (performance.now() - t0) / 4
+      const quality = spinQualityFor(msPerFrame)
+      sizeFor(quality)
+      engine.renderer.render(engine.scene, engine.camera)
+      // شروع ضبط از همین بوم؛ نرخ بیت بالا برای کیفیت خوب
+      const stream = canvas.captureStream(SPIN_VIDEO.fps)
+      const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: quality.bitrate })
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size) chunks.push(event.data)
       }
+      const stopped = new Promise((resolve) => {
+        recorder.onstop = resolve
+      })
+      recorder.start()
+      await new Promise((resolve) => {
+        const start = performance.now()
+        const total = SPIN_VIDEO.durationSec * 1000
+        const tick = () => {
+          const t = Math.min(1, (performance.now() - start) / total)
+          place(t * Math.PI * 2)
+          showWalls()
+          engine.renderer.render(engine.scene, engine.camera)
+          if (t < 1) requestAnimationFrame(tick)
+          else resolve()
+        }
+        requestAnimationFrame(tick)
+      })
+      // کمی صبر تا آخرین فریم‌ها ثبت شوند
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      recorder.stop()
+      await stopped
+      stream.getTracks().forEach((track) => track.stop())
     } finally {
-      // برگرداندن دوربین، اندازه‌ی رندرر و دیوارها به حالت قبل
+      // برگرداندن دوربین، اندازه‌ی رندرر، دیوارها و حلقه‌ی رندر به حالت قبل
       engine.camera.position.copy(prevPos)
       engine.controls.target.copy(prevTarget)
       engine.camera.aspect = prevAspect
@@ -789,23 +832,24 @@ export default function View3D({
       engine.fixedWalls = prevFixed
       engine.controls.update()
       rebuild(engine, prevFixed ? {} : hiddenWallsOf(prevPos.toArray(), room))
+      engine.suspend = false
       engine.renderer.render(engine.scene, engine.camera)
     }
-    if (!frames.length) {
-      setExportInfo('چرخش ساخته نشد؛ دوباره تلاش کنید.')
+    if (!chunks.length) {
+      setExportInfo('ویدیو ساخته نشد؛ دوباره تلاش کنید.')
       return
     }
-    const gif = encodeGif({ width: W, height: H, frames, delayMs: 90 })
-    const blob = new Blob([gif], { type: 'image/gif' })
+    const blob = new Blob(chunks, { type: mime })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `${(projectName || 'cabinet').replace(/\s+/g, '-')}-360.gif`
+    link.download = `${(projectName || 'cabinet').replace(/\s+/g, '-')}-360.${spinVideoExt(mime)}`
     document.body.appendChild(link)
     link.click()
     link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 3000)
-    setExportInfo(`چرخش ۳۶۰ درجه ساخته شد (${COUNT} فریم، ${Math.max(1, Math.round(gif.length / 1024))} کیلوبایت).`)
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+    const mb = Math.round((blob.size / 1024 / 1024) * 10) / 10
+    setExportInfo(`ویدیوی چرخش ۳۶۰ درجه ساخته شد (${SPIN_VIDEO.durationSec} ثانیه، ${mb} مگابایت).`)
   }
 
   // یونیت انتخاب‌شده (کلیک روی مدل) با رنگ آبی مشخص می‌شود
@@ -1012,7 +1056,7 @@ export default function View3D({
         </button>
         <button type="button" onClick={exportSpin}>
           <Icon name="refresh" size={15} />
-          چرخش ۳۶۰° (GIF برای واتس‌اپ)
+          چرخش ۳۶۰° (ویدیو برای واتس‌اپ)
         </button>
         <button type="button" className={present ? 'primary' : ''} onClick={() => setPresent((v) => !v)}>
           <Icon name="expand" size={15} />

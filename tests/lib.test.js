@@ -51,7 +51,7 @@ import { hardwareMarkers } from '../src/lib/hardware.js'
 import { partStates, revertPart, reviewParts, flaggedRows } from '../src/lib/review.js'
 import { controlSummaryCsvRows, nestDxf } from '../src/lib/cutListExport.js'
 import { QR_MAX_BYTES, qrCapacity, qrMatrix, qrSvg, readQr } from '../src/lib/qr.js'
-import { encodeGif, lzwEncode } from '../src/lib/gif.js'
+import { SPIN_VIDEO_TYPES, pickSpinVideoMime, spinQualityFor, spinVideoExt } from '../src/lib/spinVideo.js'
 import { DEFAULT_HARDWARE_RULES } from '../src/lib/hardwareConfig.js'
 import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX } from '../src/lib/snap.js'
 import { fitLabel } from '../src/lib/format.js'
@@ -3738,84 +3738,19 @@ test('عکس‌ها از JSON بیرون می‌مانند: جابه‌جایی 
 })
 
 
-// رمزگشای کوچک LZW گیف فقط برای تست رفت‌وبرگشت
-function gifDecodeLzw(bytes, minCodeSize = 8) {
-  const clear = 1 << minCodeSize
-  const end = clear + 1
-  let codeSize = minCodeSize + 1
-  let dict = []
-  const reset = () => {
-    dict = []
-    for (let i = 0; i < clear; i++) dict.push([i])
-    dict.push(null, null)
-    codeSize = minCodeSize + 1
-  }
-  reset()
-  let bitPos = 0
-  const read = () => {
-    let code = 0
-    for (let i = 0; i < codeSize; i++) {
-      const byte = bytes[bitPos >> 3] || 0
-      code |= ((byte >> (bitPos & 7)) & 1) << i
-      bitPos++
-    }
-    return code
-  }
-  const out = []
-  let prev = null
-  for (;;) {
-    const code = read()
-    if (code === clear) {
-      reset()
-      prev = null
-      continue
-    }
-    if (code === end) break
-    let entry
-    if (code < dict.length && dict[code]) entry = dict[code]
-    else if (prev) entry = [...prev, prev[0]]
-    else break
-    out.push(...entry)
-    if (prev && dict.length < 4096) dict.push([...prev, entry[0]])
-    prev = entry
-    if (dict.length === 1 << codeSize && codeSize < 12) codeSize++
-  }
-  return out
-}
-
-test('GIF چرخش ۳۶۰°: ساختار فایل و رفت‌وبرگشت LZW', () => {
-  // رشتهٔ شاخص‌ها با تکرار و تنوع (شبیه تصویر واقعی) → کدگذاری و رمزگشایی دوباره
-  const indices = new Uint8Array(6000)
-  let seed = 7
-  for (let i = 0; i < indices.length; i++) {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff
-    indices[i] = i % 97 === 0 ? 3 : seed % 40
-  }
-  const encoded = Uint8Array.from(lzwEncode(indices, 8))
-  assert.deepEqual(gifDecodeLzw(encoded, 8), Array.from(indices))
-
-  // فایل کامل: سرصفحه GIF89a، ابعاد کم‌ارزش‌اول، حلقهٔ بی‌پایان، یک GCE به ازای هر فریم و پایان 0x3b
-  const W = 16
-  const H = 12
-  const frames = []
-  for (let f = 0; f < 3; f++) {
-    const rgba = new Uint8ClampedArray(W * H * 4)
-    for (let i = 0; i < W * H; i++) {
-      rgba[i * 4] = (i * 7 + f * 40) % 256
-      rgba[i * 4 + 1] = (i * 3) % 256
-      rgba[i * 4 + 2] = f * 80
-      rgba[i * 4 + 3] = 255
-    }
-    frames.push(rgba)
-  }
-  const gif = encodeGif({ width: W, height: H, frames, delayMs: 100 })
-  assert.equal(String.fromCharCode(...gif.slice(0, 6)), 'GIF89a')
-  assert.equal(gif[6] + (gif[7] << 8), W)
-  assert.equal(gif[8] + (gif[9] << 8), H)
-  assert.equal(gif[gif.length - 1], 0x3b)
-  let gce = 0
-  for (let i = 0; i + 3 < gif.length; i++) if (gif[i] === 0x21 && gif[i + 1] === 0xf9 && gif[i + 2] === 0x04) gce++
-  assert.equal(gce, frames.length)
-  const text = Array.from(gif, (b) => String.fromCharCode(b)).join('')
-  assert.ok(text.includes('NETSCAPE2.0'))
+test('ویدیوی چرخش ۳۶۰°: انتخاب فرمت (MP4 اول) و کیفیت بر اساس سرعت رندر', () => {
+  // اول MP4/H.264 اگر پشتیبانی شود، وگرنه WebM
+  assert.equal(pickSpinVideoMime((t) => t.startsWith('video/mp4')), 'video/mp4;codecs=avc1')
+  assert.equal(pickSpinVideoMime(() => false), '')
+  assert.equal(pickSpinVideoMime((t) => t === 'video/webm;codecs=vp9'), 'video/webm;codecs=vp9')
+  assert.equal(pickSpinVideoMime(() => {
+    throw new Error('boom')
+  }), '')
+  assert.equal(spinVideoExt('video/mp4;codecs=avc1'), 'mp4')
+  assert.equal(spinVideoExt('video/webm;codecs=vp9'), 'webm')
+  // رندر سریع → ۱۰۸۰p، متوسط → ۷۲۰p، کند → ۵۴۰p
+  assert.equal(spinQualityFor(8).height, 1080)
+  assert.equal(spinQualityFor(25).height, 720)
+  assert.equal(spinQualityFor(120).height, 540)
+  assert.ok(SPIN_VIDEO_TYPES[0].startsWith('video/mp4'))
 })
