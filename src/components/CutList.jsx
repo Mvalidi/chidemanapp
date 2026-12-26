@@ -3,7 +3,7 @@ import { nestParts, aggregateParts, aggregateKey, codesByAggregateKey, bandUsage
 import { MATERIAL_LABELS } from '../lib/parts.js'
 import { DEFAULT_SHEET_COLOR, grainLabel } from '../lib/sheets.js'
 import { num, dimText, todayStamp, todayText, dateTimeText } from '../lib/format.js'
-import { aggregateCsvRows, controlSummaryCsvRows, cutSequenceCsvRows, detailCsvRows, leftoversCsvRows, toCsv } from '../lib/cutListExport.js'
+import { aggregateCsvRows, controlSummaryCsvRows, cutSequenceCsvRows, detailCsvRows, leftoversCsvRows, nestDxf, toCsv } from '../lib/cutListExport.js'
 import { flaggedRows, reviewParts } from '../lib/review.js'
 import ReviewCard from './ReviewCard.jsx'
 import Icon from './Icon.jsx'
@@ -384,8 +384,8 @@ export default function CutList({
   const signature = `${nest.totals.partCount}|${nest.totals.sheetCount}|${nest.totals.usedArea.toFixed(2)}`
   const lockStale = Boolean(cutListLock && cutListLock.signature && cutListLock.signature !== signature)
 
-  function downloadCsv(name, rows) {
-    const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' })
+  function downloadText(name, text, type, note) {
+    const blob = new Blob([text], { type })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -394,7 +394,16 @@ export default function CutList({
     link.click()
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1500)
-    setMessage(`فایل ${name} ساخته شد.`)
+    setMessage(note || `فایل ${name} ساخته شد.`)
+  }
+
+  function downloadCsv(name, rows) {
+    downloadText(name, toCsv(rows), 'text/csv;charset=utf-8')
+  }
+
+  // خروجی DXF چیدمان ورق‌ها برای CNC (هر ورق با قطعه‌ها، حفره‌ها، شیارها و کد قطعه)
+  function downloadDxf() {
+    downloadText(`cutlist-${stamp}.dxf`, nestDxf(nest, { projectName }), 'application/dxf', 'فایل DXF چیدمان ورق‌ها برای CNC ساخته شد.')
   }
 
   function regenerate() {
@@ -510,6 +519,10 @@ export default function CutList({
         <button type="button" onClick={() => downloadCsv(`cutlist-leftovers-${stamp}.csv`, leftoversCsvRows(nest))}>
           <Icon name="download" size={15} />
           خروجی CSV باقی‌مانده‌ها
+        </button>
+        <button type="button" onClick={downloadDxf}>
+          <Icon name="download" size={15} />
+          خروجی DXF برای CNC
         </button>
         <button
           type="button"

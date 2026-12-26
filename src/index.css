@@ -1944,12 +1944,18 @@ body.pro-resizing, body.pro-resizing * { cursor: col-resize; user-select: none; 
   padding: 8px 9px;
   min-height: 92px;
   display: grid;
+  /* بدنه‌ی برچسب + کادر QR کنار آن */
+  grid-template-columns: minmax(0, 1fr) auto;
   align-content: start;
-  gap: 2px;
+  align-items: start;
+  column-gap: 6px;
   background: #ffffff;
   color: #0f172a;
   break-inside: avoid;
 }
+.label-body { display: grid; align-content: start; gap: 2px; min-width: 0; }
+.label-qr { width: 58px; line-height: 0; }
+.label-qr svg { display: block; width: 100%; height: auto; }
 .label-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .label-code {
   font-family: 'Vazirmatn Variable', Tahoma, sans-serif;
@@ -1963,6 +1969,7 @@ body.pro-resizing, body.pro-resizing * { cursor: col-resize; user-select: none; 
 .label-meta { display: flex; justify-content: space-between; gap: 6px; font-size: 10px; color: #64748b; }
 .label-edges { font-size: 10px; color: #334155; }
 .label-sheet.is-compact .label-card { min-height: 70px; padding: 6px 8px; }
+.label-sheet.is-compact .label-qr { width: 42px; }
 .label-sheet.is-compact .label-code { font-size: 15px; }
 .label-sheet.is-compact .label-name { font-size: 11px; }
 

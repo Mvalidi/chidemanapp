@@ -46,7 +46,8 @@ import { MODULES, boxInsertOptions } from '../src/lib/modules.js'
 import { buildExplodedUnit } from '../src/lib/explode3d.js'
 import { hardwareMarkers } from '../src/lib/hardware.js'
 import { partStates, revertPart, reviewParts, flaggedRows } from '../src/lib/review.js'
-import { controlSummaryCsvRows } from '../src/lib/cutListExport.js'
+import { controlSummaryCsvRows, nestDxf } from '../src/lib/cutListExport.js'
+import { QR_MAX_BYTES, qrCapacity, qrMatrix, qrSvg, readQr } from '../src/lib/qr.js'
 import { DEFAULT_HARDWARE_RULES } from '../src/lib/hardwareConfig.js'
 import { snapEdgeToBounds, yellowSpansAt, verticalSnapLevels, YELLOW_RELEASE_PX } from '../src/lib/snap.js'
 import { fitLabel } from '../src/lib/format.js'
@@ -3618,4 +3619,63 @@ test('رندر واقع‌گرا: بافت چوب (اسلات‌ها، بافت 
     if (hadDocument) globalThis.document = prevDocument
     else delete globalThis.document
   }
+})
+
+
+test('برچسب QR: تولید و خواندن دوبارهٔ رمز (نسخه‌های ۱ تا ۱۰)', () => {
+  // ظرفیت بایت استاندارد برای سطح تصحیح خطای L
+  assert.equal(qrCapacity(1), 17)
+  assert.equal(qrCapacity(5), 106)
+  assert.equal(qrCapacity(10), 271)
+  assert.equal(QR_MAX_BYTES, 271)
+  const texts = [
+    'F-12',
+    'F-12 | facade',
+    'سلام',
+    'پروژه: آشپزخانه واحد ۴\nقطعه: درب لولا افقی\nابعاد: ۷۱۸×۵۹۸ mm\nF-12',
+    'x'.repeat(120),
+    'F-12 | ' + 'x'.repeat(200) + ' | پروژه: آشپزخانه',
+  ]
+  for (const text of texts) {
+    const qr = qrMatrix(text)
+    assert.ok(qr, `QR برای ${text.length} نویسه ساخته می‌شود`)
+    assert.equal(qr.size, qr.version * 4 + 17)
+    assert.equal(readQr(qr), text, `خواندن QR نسخه ${qr.version}`)
+    const svg = qrSvg(text, { size: 80 })
+    assert.ok(svg.startsWith('<svg') && svg.includes('<path') && svg.endsWith('</svg>'))
+  }
+  // متن بزرگ‌تر از ظرفیت نسخه‌ی ۱۰
+  assert.equal(qrMatrix('x'.repeat(300)), null)
+  assert.equal(qrSvg('x'.repeat(300)), '')
+  // الگوهای ثابت: گوشه‌ی یابنده تیره، ردیف زمان‌بندی یک‌درمیان
+  const qr = qrMatrix('F-12')
+  assert.equal(qr.modules[0][0], true)
+  assert.equal(qr.modules[6][8], true)
+  assert.equal(qr.modules[6][9], false)
+})
+
+test('خروجی DXF برای CNC: کادر ورق‌ها، قطعه‌ها، حفره/شیار و کد قطعه', () => {
+  const layout = sampleLayout()
+  const parts = partsOf(layout)
+  const nest = nestParts(parts, SHEET_MAP)
+  const dxf = nestDxf(nest, { projectName: 'آشپزخانه تست' })
+  // DXF نسخه ۱۲ فقط ASCII است (نام فارسی با ? جایگزین می‌شود) و با EOF تمام می‌شود
+  assert.ok(/^[\x00-\x7f]*$/.test(dxf), 'DXF باید ASCII باشد')
+  assert.ok(dxf.startsWith('0\r\nSECTION\r\n2\r\nHEADER'))
+  assert.ok(dxf.trimEnd().endsWith('EOF'))
+  const lines = dxf.split('\r\n')
+  // شمارش POLYLINEها به تفکیک لایه
+  const polylines = (layer) => {
+    let count = 0
+    for (let i = 0; i + 3 < lines.length; i++) {
+      if (lines[i] === '0' && lines[i + 1] === 'POLYLINE' && lines[i + 2] === '8' && lines[i + 3] === layer) count++
+    }
+    return count
+  }
+  assert.equal(polylines('SHEET'), nest.totals.sheetCount)
+  assert.equal(polylines('PART'), nest.totals.partCount)
+  // کد و ابعاد هر قطعه به‌صورت TEXT آمده است
+  const first = nest.materials.flatMap((m) => m.sheets.flatMap((sh) => sh.placements))[0]
+  assert.ok(dxf.includes(`${first.code} ${Math.round(first.length)}x${Math.round(first.width)}`))
+  assert.ok(dxf.includes('AC1009'))
 })

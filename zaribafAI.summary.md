@@ -3,7 +3,13 @@
 ## هدف
 نرم‌افزار طراحی/تولید کابینت (React + Vite + Three.js، دسکتاپ Electron با لایسنس). آخرین نسخه‌ی منتشرشده `v1.2.3`؛ کارهای این دور روی `main` کامیت و push شده ولی هنوز تگ/نسخه نخورده.
 
-## آخرین کار: رندر واقع‌گرا (نور استودیو + بافت چوب)
+## آخرین کار: خروجی DXF برای CNC + برچسب QR
+- `src/lib/qr.js` (جدید، بدون وابستگی): رمزگذار QR حالت byte، سطح L، نسخه‌های ۱ تا ۱۰ (ظرفیت ۱۷ تا ۲۷۱ بایت) — `qrMatrix`/`qrSvg`/`readQr`/`qrCapacity`/`utf8Bytes`/`QR_MAX_BYTES`. الگوها+BCH فرمت/نسخه+Reed–Solomon (0x11D/0x537/0x1F25)+درهم‌بافی+زیگزاگ+انتخاب ماسک با جریمه. خروجی با دیکودر واقعی macOS Vision تست شد (v1, v6, v9, v10 و متن فارسی چندخطی).
+- `Labels.jsx`: هر برچسب QR دارد (`qrPayload`: «کد LxW material» + نام + ماژول؛ کوتاه تا نسخه‌ی QR پایین بماند)، دکمه‌ی QR روشن/خاموش، `.label-card` دو ستونی شد (`.label-body` + `.label-qr` ۵۸px/۴۲px)، آیکون `qr` در `Icon.jsx`. از اسکرین‌شات واقعی UI هم با Vision دیکود شد.
+- `cutListExport.js`: `nestDxf(nest, {projectName})` → DXF R12 ASCII با POLYLINE لایه‌های SHEET/TRIM/PART/HOLE/GROOVE و TEXT کد+ابعاد؛ `CutList.jsx`: دکمه‌ی «خروجی DXF برای CNC» (`downloadText` جایگزین `downloadCsv` پایه).
+- تست‌ها: ۱۲۷ (۱۲۶ سبز، ۱ skip) — تست‌های QR (ظرفیت/رفت‌وبرگشت/الگوها/v10/سرریز) و DXF (ASCII، شمارش POLYLINEها، متن کد قطعه).
+
+## کار قبلی: رندر واقع‌گرا (نور استودیو + بافت چوب)
 - `src/lib/woodTextures.js` (جدید، بدون three): `WOOD_PRESETS` (۱۰ بافت پروسیجرال canvas ۱۰۲۴: bands+lines+pores)، `woodSwatchUrl` (نمونه‌ی ۹۶px/۶۴px کش‌شده)، `WOOD_SLOTS` (facade/body/sheet)، `WOOD_TILE_MM=600`، `woodOf` (نرمال‌سازی `project.wood`)، `woodRefLabel`، `woodColorKey`، `paintWoodPreset`، `prepareWoodImages`/`loadWoodImage`/`woodSourceCanvas`. ارجاع بافت: `''` | `preset:<id>` | `img:<id>`.
 - `scene3d.js`: `setWoodContext(opts.wood, colors)` در `buildScene`، `materialFor` (یک‌جا برای addBox/addExtrudedBox/addUBox/addPrism/صفحه)، `woodUVBox` (UV میلی‌متری + رگه در راستای ضلع بلندتر؛ درب‌ها با `opts.isDoor` همیشه عمودی)، `woodUVExtrude`؛ `CROWN_COLOR` کمی از `TOP_COLOR` جدا شد تا بافت صفحه روی تاج ننشیند. `opts.wood = { slots, images }`.
 - `View3D.jsx`: `RoomEnvironment`+`PMREMGenerator` (environmentIntensity 0.55)، `ACESFilmicToneMapping` (exposure ۰٫۹۲، sun ۱٫۹، env ۰٫۵)، `PCFShadowMap` (⚠️ `PCFSoftShadowMap` در r187 حذف شده)، سایه mapSize 2048 با کادر ±۸۰۰۰، sun 2.6/hemi 0.35، کلید «رندر واقع‌گرا» (`engine.setRealistic`)، `saveShot` با pixelRatio 3 و همیشه واقع‌گرا، پاک‌کردن عکس‌های چوب با `prepareWoodImages`+`woodTick`.
@@ -17,8 +23,8 @@
 - پل اسکچ‌آپ (`sketchup/chideman_sketchup.rb` + `sketchupBridge.js` + `addCustomGeometry`).
 
 ## بررسی‌ها
-- lint ۰/۰؛ تست **۱۲۵ (۱۲۴ سبز، ۱ skip)**؛ build سبز؛ selftest الکترون سالم.
-- تست تازه: «رندر واقع‌گرا: بافت چوب» (اسلات‌ها/برچسب/کلید رنگ، کشیدن بافت آماده با ctx تقلبی، متریال بافت‌دار + UV میلی‌متری + بدون بافت = رنگ ساده).
+- lint ۰/۰؛ تست **۱۲۷ (۱۲۶ سبز، ۱ skip)**؛ build سبز؛ selftest الکترون سالم.
+- تست‌های تازه: QR (رفت‌وبرگشت متن با `readQr`، ظرفیت استاندارد نسخه‌ها، سرریز) و DXF (ASCII بودن، تعداد POLYLINEها = ورق‌ها/قطعه‌ها، متن کد قطعه).
 - probe تصویری دستی (bundling با vite در `/tmp`، رندر در Electron با `env -u ELECTRON_RUN_AS_NODE`): رگه‌ی عمودی روی درب‌ها، چوب گردو روی نما و بلوط روی بدنه درست نشست.
 
 ## نکته‌های کلیدی
